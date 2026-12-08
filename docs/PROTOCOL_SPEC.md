@@ -2,20 +2,21 @@
 
 **English** | [简体中文](PROTOCOL_SPEC.zh-CN.md)
 
-- **Document Status**: `v0.4.2-proto-ready` (incorporating the second-round `2026-12-08` Opus review `REVIEW-v0.4.1.md` on top of `2026-12-08-crypto-review-v04`; ready for Phase 2 synthetic-data Go prototyping and cross-verification; NOT approved for production—open pre-production obligations remain tracked in §9)
+- **Document Status**: `v0.4.3-proto-ready` (incorporating Opus's third-round `2026-12-08` review refinements, `z2` peer correlation telemetry, and the pure-Go `SessionGuard` host barrier interface; ready for Phase 2 synthetic-data Go prototyping and cross-verification; NOT approved for production—open pre-production obligations remain tracked in §9)
 - **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library)
 - **Integration Target**: Planned for `mpc-node-api` and `go-mpc-sdk`, with unmodified `github.com/cloudflare/circl/sign/mldsa` as the reference verification oracle
 
 ---
 
-## Changelog (`v0.4.1-proto-ready` -> `v0.4.2-proto-ready`)
+## Changelog (`v0.4.2-proto-ready` -> `v0.4.3-proto-ready`)
 
-| Review ID | Severity | Resolution Summary in `v0.4.2-proto-ready` | Target Section |
+| Review ID | Severity | Resolution Summary in `v0.4.3-proto-ready` | Target Section |
 | :--- | :---: | :--- | :--- |
-| **OP2-P1-A** | P1 | Retracted the invalid claim that `650,000 / 110,000` per-party $\ell_\infty$ bounds stop spike DoS; explicitly documented that 1–2 malicious parties can craft 100%-compliant responses causing near-100% `ErrMaxBatchesExhausted` without triggering `IdentifiableAbort`; retained `650,000 / 110,000` strictly as overflow guards and malformed-response sanity bounds; added component-wise $L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) to deterministically catch full-budget `flat-z2` attacks while noting aligned-sign attacks within honest norms remain unattributable; added non-aborting `SuspectEvidence` telemetry on `z1inf` rejections, Round 1/2/3 host-signature guidance for transferable evidence, and concrete host alerting thresholds (`N = 2` or `3` consecutive `ErrMaxBatchesExhausted` sessions). | §2.1, §3.3, §7.3, §7.4, §8, §9 |
-| **OP2-P2-4** | P2 | Verified against local `circl/sign/mldsa/mldsa65/dilithium.go` that `(*mldsa65.PublicKey).ComputeMu(msg, ctx)` and `mldsa65.Verify(pk, msg, ctx, sig)` are exported while `VerifyMu` is unexported; recorded the exact method names in §7.4. | §7.4 |
+| **OP3-W1** | Note | Clarified that `"near-100% ErrMaxBatchesExhausted"` applies specifically to `z1` spike attacks; 2 colluding parties aligning `z2` signs within the `400,000` component-$L_2$ cap substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot) rather than guaranteeing ~100% failure. | §2.1, §7.4 |
+| **OP3-W2 + Telemetry** | Note | Clarified that `z1_inf` `SuspectEvidence` triggers ONLY on `z1` infinity-norm rejections (hint inflation alone produces zero `z1_inf` events); added lightweight non-aborting **`z2` peer correlation telemetry** (`Reason: "z2_corr"`): honest receivers compute the Pearson correlation coefficient between the two remote peers' `z2` vectors (honest std $\approx 0.026$) and emit a `SuspectEvidence` event whenever `corr > 0.3`. | §2.1, §7.4, §8, §9 |
+| **Host Guard API** | Design | Added pure-Go optional `SessionGuard` interface (`ReserveSession`, `ConsumeBatch`) with an in-memory `InMemoryGuard` default (`NewInMemoryGuard()`) so hosts (e.g., `mpc-node-api` SQLite transactions) cleanly enforce §2.2's non-rollbackable quota and `Consumed` boundaries without adding I/O coupling. | §8 |
 
-*(Prior `v0.4 -> v0.4.1` fixes (`OP-P1-B` security-strength baseline, `OP-P2-1..3` `ErrEmptyPath` / 32B salts / `export-K/v4` / exhaustive `MakeHint` check) and `v0.3 -> v0.4` fixes (`R3-01`, `R3-02`, frozen `v0.4` P2 contracts) remain preserved below.)*
+*(Prior `v0.4.1 -> v0.4.2` (`OP2-P1-A`, `OP2-P2-4`), `v0.4 -> v0.4.1` (`OP-P1-B`, `OP-P2-1..3`), and `v0.3 -> v0.4` (`R3-01`, `R3-02`, frozen `v0.4` P2 contracts) fixes remain preserved below.)*
 
 ---
 
@@ -41,7 +42,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 | Phase / Aspect | Security Model in `v0.4` | Explicit Scope & Caveats |
 | :--- | :--- | :--- |
 | **DKG (`Mode A`)** | **Semi-honest / trusted norm compliance** with Commit-Reveal + Echo rogue-key protection | Does **NOT** include lattice ZK range proofs for $\|s^{(i)}\|_\infty \le \eta_{\text{share}}$ or spectral compliance, and does **NOT** claim covert detection probability. Malicious DKG defense is deferred beyond `v0.4`. |
-| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000`) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Inherent Residual DoS Risk**: because $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ and honest $E[h] \approx 53$ sits near $\omega = 55$, **1–2 malicious parties can send 100%-compliant responses (e.g., `z1` spikes $\le 649{,}999$ or colluding aligned-sign `z2` within honest norms) forcing `ErrMaxBatchesExhausted` at near-100% probability without triggering `IdentifiableAbort`**; defense relies on `SuspectEvidence` telemetry and concrete host failure-rate alerting/quarantine (§7.4, §9). Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
+| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000`) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Inherent Residual DoS Risk**: because $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ and honest $E[h] \approx 53$ sits near $\omega = 55$, compliant responses cannot guarantee DoS attribution: `z1` spike attacks ($\le 649{,}999$) cause **near-100% `ErrMaxBatchesExhausted`**, while 2 colluding parties aligning `z2` signs within `||z2^(j)||_2 <= 400,000` **substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot)** without triggering `IdentifiableAbort`. Defense relies on `SuspectEvidence` telemetry (`"z1_inf"` and `"z2_corr"`) and concrete host failure-rate alerting/quarantine (§7.4, §9). Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
 | **Concurrency** | **Strict per-key sequential signing** | Concurrent signing sessions on the same `KeyShare` (or child `chainPath` share) are **disallowed in `v0.4`**. This restriction is enforced for **nonce / `Consumed` / quota state safety** (Commit-Reveal, `EchoComHash`, and self-computed $c$ already prevent ROS-style concurrency attacks). Same-process atomic `Consumed` state guards duplicate calls; rollback/snapshot/clone safety is conditional on a host-persisted non-rollbackable barrier. |
 | **Query Budget** | **Per-key limit $Q_{\text{sign}} \le 2^{30}$ (Session-Reservation Model)** | Keyed independently by `(keyContext, pathBytes)` (using `pathBytes = uint32BE(0)` for the root key). Each new signing session atomically reserves **1 unit of $Q_{\text{sign}}$** (`ErrQuotaExhausted` if $\ge 2^{30}$) prior to Round 3; non-refundable across failures, disconnects, or restarts with a new `sessionID`. Up to `MaxBatches * K` slots inside one reserved session do NOT re-charge $Q_{\text{sign}}$, keeping $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$. |
 | **Side-Channel / Timing** | **Non-constant-time floating-point sampling caveat** | `float64` Box-Muller / division sampling in `v0.4` is **NOT constant-time**; fixed-point / constant-time hardening is required before production. |
@@ -310,9 +311,14 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
        if any per-party check fails for party j:
            return IdentifiableAbort(j)
 
+       // Compute Pearson correlation between the two remote peers' z2 vectors (non-aborting telemetry):
+       if corr := pearsonCorr(z2_peer1, z2_peer2); corr > 0.3 {
+           record SuspectEvidence{Batch: b, Slot: m, Reason: "z2_corr", Z2Corr: corr}
+       }
+
        // Aggregate exact integers z1^(m), z2^(m) and run global FIPS 204 checks:
        if ||z1^(m)||_inf >= gamma1 - beta:
-           record SuspectEvidence{Batch: b, Slot: m, Coord: argmax, PartyContribs: [3]int32{...}} // non-aborting telemetry
+           record SuspectEvidence{Batch: b, Slot: m, Reason: "z1_inf", Coord: argmax, PartyContribs: [3]int32{...}} // non-aborting telemetry
            continue // normal global rejection path, try slot m+1
        if ||z2^(m) - c^(m)*t0||_inf > gamma2:
            continue // normal global rejection, try slot m+1
@@ -331,11 +337,11 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
    ```
    *(Note: Normal global rejections in slot `m` are NOT per-party cheating and MUST continue to `m + 1`. Self-verification failure preserves `Consumed` state and NEVER reuses slot nonces.)*
 
-   - **Receiver Bounds, False-Blame Rates & Inherent Unattributable DoS Risk (`OP2-P1-A`)**:
+   - **Receiver Bounds, False-Blame Rates & Inherent Unattributable DoS Risk (`OP2-P1-A`, `OP3-W1/W2`)**:
      - The per-party $\ell_\infty$ limits (`650,000 / 110,000`) are strictly **overflow guards and malformed-response sanity bounds (NOT DoS protection)**: because $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$, any $\ell_\infty$ cap high enough to avoid false-blaming honest parties permits single-coordinate spikes inside the cap. Component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) deterministically trigger `IdentifiableAbort(j)` on full-budget `flat-z2` norm-stuffing attacks.
      - Under Layer A (including $0.5$ rounding margin and spherical-cap terms), combined honest per-party false-blame across $\ell_\infty$ + component-$L_2$ checks is: `ML-DSA-65-Default`: $\le 2^{-99.68}$ ($\ell_\infty$), $\le 2^{-103.87}$ ($\|z_2\|_2$), $\le 2^{-128.72}$ ($\|z_1\|_2$) — combined **$\le 2^{-99.60}$/slot** and **$\le 2^{-60.60}$** over $L = 2^{39}$; `ML-DSA-65-ExportCompat`: $\le 2^{-104.42}$ ($\ell_\infty$), $\le 2^{-152.41}$ ($\|z_2\|_2$), $\le 2^{-173.09}$ ($\|z_1\|_2$) — combined **$\le 2^{-104.42}$/slot** and **$\le 2^{-67.10}$** over $L = 160 \cdot 2^{30}$.
-     - **Inherent Residual DoS Risk & Evidence-Based Detection**: 1–2 malicious parties can emit 100%-compliant responses (`z1` spikes $\le 649{,}999$, or aligned-sign `z2` kept within honest norms $\le 400{,}000$) that force `ErrMaxBatchesExhausted` at near-100% probability without triggering `IdentifiableAbort`. Because honest `z1inf` failure is only $\sim 3\times 10^{-5}$/slot, `Finalize` records `SuspectEvidence` without aborting so hosts can correlate repeat offenders; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts must sign **Round 1, Round 2, and Round 3** frames.
-   - **Self-Verification Interface (`OP2-P2-4`)**: Verified against local `circl/sign/mldsa/mldsa65/dilithium.go` that `(*mldsa65.PublicKey).ComputeMu(msg, ctx)` and `mldsa65.Verify(pk, msg, ctx, sig)` are exported while `VerifyMu` is **not** exported. Therefore `VerifyFIPS204` uses `mldsa65.Verify` for Pure ML-DSA mode and implements standard FIPS 204 `VerifyMu(pk, mu, sig)` (`ML-DSA.Verify_internal`) internally for External-$\mu$ mode, cross-tested against `(*mldsa65.PublicKey).ComputeMu` + `mldsa65.Verify` to guarantee bit-exact equivalence.
+     - **Inherent Residual DoS Risk & Telemetry Scope**: Under 100%-compliant responses without triggering `IdentifiableAbort`, `z1` spike attacks ($\le 649{,}999$) cause **near-100% `ErrMaxBatchesExhausted`**, whereas 2 colluding parties aligning `z2` signs within `||z2^(j)||_2 <= 400,000` substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot). Crucially, **`"z1_inf"` `SuspectEvidence` triggers ONLY on `z1` infinity-norm rejections**—hint-weight inflation alone produces zero `"z1_inf"` events, so an absence of `"z1_inf"` events MUST NOT be interpreted as absence of attack. To help surface colluding hint-inflation attacks, honest receivers additionally compute the Pearson correlation coefficient between the two remote peers' `z2` vectors (honest std $\approx 0.026$) and emit non-aborting **`"z2_corr"` `SuspectEvidence`** whenever `corr > 0.3`. If third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts must sign **Round 1, Round 2, and Round 3** frames.
+   - **Self-Verification Interface (`OP2-P2-4`)**: Verified against locked `github.com/cloudflare/circl v1.6.5` (`sign/mldsa/mldsa65/dilithium.go`) that `mldsa65.Verify(pk, msg, ctx, sig)` and `mldsa65.SignTo` are exported while **neither** `VerifyMu` nor `ComputeMu` is exported. Therefore `VerifyFIPS204` uses `mldsa65.Verify` for Pure ML-DSA mode and implements both standard FIPS 204 `ComputeMu` and `VerifyMu(pk, mu, sig)` (`ML-DSA.Verify_internal`) internally for External-$\mu$ mode, cross-testing `VerifyMu(pk, ComputeMu(tr, msg, ctx), sig)` against `circl v1.6.5`'s `mldsa65.Verify(pk, msg, ctx, sig)` to guarantee bit-exact equivalence.
 
 ---
 
@@ -370,8 +376,16 @@ var (
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
 )
 
-func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte) (SignSession, error)
-func NewExternalMuSignSession(share *KeyShare, sessionID [32]byte, mu []byte) (SignSession, error)
+// SessionGuard enforces §2.2 non-rollbackable quota reservation and atomic batch consumption boundaries.
+// Pure state-machine callers may pass nil to use an isolated per-session InMemoryGuard, or supply a durable host implementation.
+type SessionGuard interface {
+	ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, maxQ uint64) error
+	ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error
+}
+
+func NewInMemoryGuard() SessionGuard
+func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, guard SessionGuard) (SignSession, error)
+func NewExternalMuSignSession(share *KeyShare, sessionID [32]byte, mu []byte, guard SessionGuard) (SignSession, error)
 
 type PartyID uint8 // 1, 2, 3
 
@@ -382,12 +396,14 @@ type RoundMessage struct {
 	Payload   []byte
 }
 
-// SuspectEvidence records non-aborting per-coordinate attribution telemetry on rare global z1inf rejections.
+// SuspectEvidence records non-aborting telemetry on rare global z1inf rejections or high z2 peer correlation.
 type SuspectEvidence struct {
 	Batch         uint32
 	Slot          uint32
-	Coord         uint16   // offending z1 coordinate index in [0, 1280)
-	PartyContribs [3]int32 // exact per-party z1^(j)[Coord] values (ordered by partyID 1..3)
+	Reason        string   // "z1_inf" or "z2_corr"
+	Coord         uint16   // offending z1 coordinate index in [0, 1280) when Reason == "z1_inf"
+	PartyContribs [3]int32 // exact per-party z1^(j)[Coord] values when Reason == "z1_inf"
+	Z2Corr        float64  // remote peers' z2 Pearson correlation when Reason == "z2_corr" (triggered at > 0.3)
 }
 
 // DKGSession drives the explicit 4-phase DKG state machine.
@@ -406,19 +422,19 @@ type SignSession interface {
 	AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error)          // Round 2: RevealW + EchoComHash
 	AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error)          // Verify echo & coms, mark Consumed, zeroize y/delta, local check
 	Finalize(r3 [2]RoundMessage) (sig []byte, retry bool, err error) // Per-party verify + global check + fail-closed Verify
-	SuspectEvents() []SuspectEvidence                                // Non-aborting host telemetry emitted on z1inf global rejections
+	SuspectEvents() []SuspectEvidence                                // Non-aborting host telemetry emitted on z1_inf or z2_corr > 0.3
 	Zeroize()
 }
 ```
 
 ---
 
-## 9. `v0.4.2` Phase 2 Prototype Scope & Open Pre-Production Obligations
+## 9. `v0.4.3` Phase 2 Prototype Scope & Open Pre-Production Obligations
 
-Following `2026-12-08-crypto-review-v04`, the first Opus review (`REVIEW.md`), and the second Opus review (`REVIEW-v0.4.1.md`), `v0.4.2-proto-ready` resolves all identified P1 and P2 specification gaps (with inherent unattributable DoS risk transparently bounded) and is cleared for **Phase 2 synthetic-data Go prototyping** (ring arithmetic, deterministic state transitions, boundary/alias/overflow/exhaustive-`MakeHint` regression vectors, and `circl` interoperability).
+Following `2026-12-08-crypto-review-v04` and Opus's three review rounds, `v0.4.3-proto-ready` resolves all identified P1 and P2 specification gaps (with `z1` vs `z2` residual DoS scope, `"z1_inf"` vs `"z2_corr"` telemetry boundaries, and `SessionGuard` cleanly defined) and is cleared for **Phase 2 synthetic-data Go prototyping** (ring arithmetic, deterministic state transitions, boundary/alias/overflow/exhaustive-`MakeHint` regression vectors, and `circl` interoperability).
 
 **Open Pre-Production Obligations** (must close before any production security claim):
 1. Formal finite-precision `float64` / fixed-point sampling & norm rounding proof + constant-time sampling upgrade (`V-01`);
 2. Full-transcript security composition covering opened/rejected commitments $w$;
 3. Fixed-version `lattice-estimator` primal/dual/hybrid evaluation—explicitly including hybrid and dual attacks on both ternary ($\eta_{\text{share}} = 1$) and $\eta_{\text{share}} = 2$ spectrally conditioned share distributions ($\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$);
-4. End-to-end host verification of the durable non-rollbackable `Consumed` & `Q_sign` quota barrier (`ErrQuotaExhausted`), concrete DoS alerting/quarantine (**alert and isolate the party set on $N = 2$ or $3$ consecutive `ErrMaxBatchesExhausted` sessions** given honest `p_fail_model(32) ≈ 3.17e-5`, or anomalous `SuspectEvidence` (`z1inf`) rates), and Round 1/2/3 frame signing if transferable arbitration evidence is required.
+4. End-to-end host verification of the durable non-rollbackable `Consumed` & `Q_sign` quota barrier (`ErrQuotaExhausted`, backed by a persistent `SessionGuard`), concrete DoS alerting/quarantine (**alert and isolate the party set on $N = 2$ or $3$ consecutive `ErrMaxBatchesExhausted` sessions** given honest `p_fail_model(32) ≈ 3.17e-5`, or anomalous `"z1_inf"` / `"z2_corr"` `SuspectEvidence` rates), and Round 1/2/3 frame signing if transferable arbitration evidence is required.
