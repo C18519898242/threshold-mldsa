@@ -2,21 +2,21 @@
 
 **English** | [简体中文](PROTOCOL_SPEC.zh-CN.md)
 
-- **Document Status**: `v0.4-proto-ready` (P2 contracts frozen against `2026-12-08-crypto-review-v04`; ready for Phase 2 synthetic-data Go prototyping and cross-verification; NOT approved for production—open pre-production obligations remain tracked in §9)
+- **Document Status**: `v0.4.1-proto-ready` (incorporating the `2026-12-08` Opus independent review on top of `2026-12-08-crypto-review-v04`; ready for Phase 2 synthetic-data Go prototyping and cross-verification; NOT approved for production—open pre-production obligations remain tracked in §9)
 - **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library)
 - **Integration Target**: Planned for `mpc-node-api` and `go-mpc-sdk`, with unmodified `github.com/cloudflare/circl/sign/mldsa` as the reference verification oracle
 
 ---
 
-## Changelog (`v0.3-draft` -> `v0.4-proto-ready`)
+## Changelog (`v0.4-proto-ready` -> `v0.4.1-proto-ready`)
 
-| Review ID | Severity | Resolution Summary in `v0.4-proto-ready` | Target Section |
+| Review ID | Severity | Resolution Summary in `v0.4.1-proto-ready` | Target Section |
 | :--- | :---: | :--- | :--- |
-| **R3-01** | P1 | Restored mandatory pre-protocol `len(ctx) <= 255` check (`ErrContextTooLong`) and explicit mode-separated constructors (`NewPureSignSession` vs `NewExternalMuSignSession` requiring 64B `mu`) prior to any nonce sampling or Round 1 output, plus `len(ctx) = 0, 255, 256` regression tests. | §7.1, §8 |
-| **R3-02** | P1 | Replaced single-slot wording in `Finalize` / `Combine` with the explicit loop over all `m = 0 .. K-1` slots (skipping local aborts, reporting `IdentifiableAbort(j)` on cheating, continuing past normal global rejections, failing closed on `ErrInternalSelfVerifyFailed`, returning `retry` or `ErrMaxBatchesExhausted`). | §7.4, §8 |
-| **P2 Items** | P2 | Tightened host-signature / reliable-broadcast wording; froze session-reservation quota model keyed by `(keyContext, pathBytes)` (`ErrQuotaExhausted`); froze canonical serialization, `parameterHash` golden vectors, overflow guards (`ErrCounterOverflow`), and `ErrMissingRootSeed`; specified `SHAKE256-XOF` streaming with exact `coeff = int32(eta_share) - int32(t)` mapping + persisted `ctr`; aligned `NewExternalMuSignSession(..., mu []byte)` with `ErrInvalidMuLength`; added overflow-safe `int64` receiver norm check (`|z1_j| <= 6R, |z2_j| <= R`, `sum(z1^2) + 36*sum(z2^2) <= 36*R^2`). | §2.1, §2.2, §2.4, §3.3, §4.1, §4.3, §6.2, §7.1, §7.4, §8 |
+| **OP-P1-A** | P1 | Tightened per-party receiver $\ell_\infty$ bounds in `Finalize` to `|z1_j| <= 650,000` and `|z2_j| <= 110,000` (`IdentifiableAbort(j)`), with exact honest false-blame probabilities; documented residual unattributable global-rejection DoS and required host failure-rate monitoring. | §2.1, §3.3, §7.3, §7.4 |
+| **OP-P1-B** | P1 | Added standard single-party ML-DSA-65 ($\eta=4, \beta\approx 624, \sim 182.2\text{ bit}$) reference baseline and `ExportCompat` no-collusion aggregated key strength ($\beta\approx 566, \sim 165.3\text{ bit}$); explicitly restricted `ExportCompat` to testing/migration; added ternary hybrid/dual attacks to §9 item 3. | §3.3, §9 |
+| **OP-P2-1..4** | P2 | Rejected empty derivation path (`ErrEmptyPath`); unified 32B salts, `uint8(i)`, `uint8(round)` in Round 1 commitment, and `Commitments^(j)` concatenation in `EchoComHash`; defined `prfKeyShare` $K^{(i)}$ export synthesis `K = SHAKE256("mldsa-tss/export-K/v4" || keyContext || pathBytes || K^(1) || K^(2) || K^(3), 32)`; specified internal FIPS 204 `VerifyMu` cross-tested against `circl` `ComputeMu`+`Verify`, exhaustive all-$q$ `MakeHintFromLowBits` Go test, and state-safety rationale for sequential signing. | §2.1, §2.4, §4.1, §4.3, §5, §6, §7.2, §7.4, §8 |
 
-*(Prior `v0.2-draft -> v0.3-draft` fixes—`R2-01` negacyclic roots & FFT screening, `R2-02` Layer A/B split, `R2-03` 48B `SHAKE256` challenge seed, and $Q_{\text{sign}} \le 2^{30}$ Rényi diagnostics—remain preserved below.)*
+*(Prior `v0.3-draft -> v0.4-proto-ready` fixes—`R3-01` pre-protocol `len(ctx) <= 255` rejection, `R3-02` full `m = 0..K-1` combiner loop, and frozen `v0.4` P2 contracts—as well as `v0.2-draft -> v0.3-draft` fixes remain preserved below.)*
 
 ---
 
@@ -42,8 +42,8 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 | Phase / Aspect | Security Model in `v0.4` | Explicit Scope & Caveats |
 | :--- | :--- | :--- |
 | **DKG (`Mode A`)** | **Semi-honest / trusted norm compliance** with Commit-Reveal + Echo rogue-key protection | Does **NOT** include lattice ZK range proofs for $\|s^{(i)}\|_\infty \le \eta_{\text{share}}$ or spectral compliance, and does **NOT** claim covert detection probability. Malicious DKG defense is deferred beyond `v0.4`. |
-| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic & norm **Identifiable Abort** in Round 3. Host-signed Round 1 frames provide verifiable provenance / equivocation evidence, NOT a reliable broadcast protocol. |
-| **Concurrency** | **Strict per-key sequential signing** | Concurrent signing sessions on the same `KeyShare` (or child `chainPath` share) are **disallowed in `v0.4`**. Same-process atomic `Consumed` state guards duplicate calls; rollback/snapshot/clone safety is conditional on a host-persisted non-rollbackable barrier. |
+| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, $\ell_\infty$, and weighted $L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ + weighted $L_2$ checks block blatant single-coordinate spike attacks, **but global-rejection DoS caused by subtle multi-coordinate statistical bias cannot be attributed; hosts MUST monitor per-key signing failure/rejection rates**. Host-signed Round 1 frames provide verifiable provenance / equivocation evidence, NOT a reliable broadcast protocol. |
+| **Concurrency** | **Strict per-key sequential signing** | Concurrent signing sessions on the same `KeyShare` (or child `chainPath` share) are **disallowed in `v0.4`**. This restriction is enforced for **nonce / `Consumed` / quota state safety** (Commit-Reveal, `EchoComHash`, and self-computed $c$ already prevent ROS-style concurrency attacks). Same-process atomic `Consumed` state guards duplicate calls; rollback/snapshot/clone safety is conditional on a host-persisted non-rollbackable barrier. |
 | **Query Budget** | **Per-key limit $Q_{\text{sign}} \le 2^{30}$ (Session-Reservation Model)** | Keyed independently by `(keyContext, pathBytes)` (using `pathBytes = uint32BE(0)` for the root key). Each new signing session atomically reserves **1 unit of $Q_{\text{sign}}$** (`ErrQuotaExhausted` if $\ge 2^{30}$) prior to Round 3; non-refundable across failures, disconnects, or restarts with a new `sessionID`. Up to `MaxBatches * K` slots inside one reserved session do NOT re-charge $Q_{\text{sign}}$, keeping $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$. |
 | **Side-Channel / Timing** | **Non-constant-time floating-point sampling caveat** | `float64` Box-Muller / division sampling in `v0.4` is **NOT constant-time**; fixed-point / constant-time hardening is required before production. |
 | **Static vs Adaptive** | **Static corruption assumed** | General adaptive security reductions are not claimed in `v0.4`. |
@@ -65,7 +65,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
 - **Canonical Wire & Context Serialization**:
-  - Lengths, counters, batch/slot indices, and path elements use `uint32BE` (`uint32BE(len(walletInstanceID)) || walletInstanceID`); `profileID`, `partyID`, `round`, `phase`, and `msgMode` use `uint8`; wire signed polynomial coefficients in `Round3Msg` use canonical `int32LE`.
+  - Lengths, counters, batch/slot indices, and path elements use `uint32BE` (`uint32BE(len(walletInstanceID)) || walletInstanceID`); `profileID`, `partyID`, `round`, `phase`, and `msgMode` use `uint8`; all party indices in DKG, Derive, and Sign hashes are encoded as `uint8(i)`; all commitment salts (`salt_seed^(i)`, `salt_T^(i)`, `salt^(i,m)`) are **32 bytes**; wire signed polynomial coefficients in `Round3Msg` use canonical `int32LE`.
   - **Layer Separation & Overflow Guards**: FIPS 204 `MPrime` strictly uses single-byte `uint8(len(ctx))` (with `len(ctx) <= 255`), NEVER general wire `uint32BE` length prefixes. Any `uint32` length or `ctr` overflow MUST return an error (`ErrCounterOverflow`), never truncate or wrap around.
 - **Canonical `suiteID` & `parameterHash` Encoding (41-Byte Preimage -> 32-Byte Hash)**:
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
@@ -144,7 +144,9 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 | :--- | :--- | :--- |
 | **Share distribution & deterministic screening** | Uniform $[-2, 2]$ ($\eta_{\text{share}} = 2$), $\widehat{B}_{\text{spec}} \le 690 - 10^{-3}$ | Ternary $\{-1, 0, 1\}$ ($\eta_{\text{share}} = 1$), $\widehat{B}_{\text{spec}} \le 405 - 10^{-3}$ |
 | **Corrected-root screening pass rate & support min-entropy change** *(10k MC; NOT a full lattice bound)* | $98.03\%$ ($\approx 0.0287\text{ bits}$) | $98.72\%$ ($\approx 0.0186\text{ bits}$) |
-| **2-party collusion heuristic workload** *(simplified primal-uSVP/GSA on unconditioned shares; dual/hybrid & conditioned-share `lattice-estimator` still pending)* | $\beta_{\text{BKZ}} \approx 566$ (~165.3 bit leading / ~179.6 bit w/ $\log_2(8d)$) | $\beta_{\text{BKZ}} \approx 519$ (~151.5 bit leading / ~165.8 bit w/ $\log_2(8d)$ — **reduced security**) |
+| **Standard single-party ML-DSA-65 ($\eta=4$) reference** *(same simplified primal-uSVP/GSA sanity check)* | $\beta_{\text{BKZ}} \approx 624$ (~182.2 bit classical core-SVP) | $\beta_{\text{BKZ}} \approx 624$ (~182.2 bit classical core-SVP) |
+| **2-party collusion heuristic workload** *(simplified primal-uSVP/GSA on unconditioned shares; dual/hybrid & conditioned-share `lattice-estimator` still pending)* | $\beta_{\text{BKZ}} \approx 566$ (~165.3 bit leading, **~17 bit below standard ML-DSA-65** / ~179.6 bit w/ $\log_2(8d)$) | $\beta_{\text{BKZ}} \approx 519$ (~151.5 bit leading, **~31 bit below standard ML-DSA-65** / ~165.8 bit w/ $\log_2(8d)$ — **reduced security**) |
+| **No-collusion aggregated secret strength** *(same primal-uSVP/GSA sanity check against standard ML-DSA-65 ~182.2 bit)* | Sum of 3 uniform $[-2, 2]$ shares (variance $6$, close to standard $\eta=4$ variance $6.67$) | Sum of 3 ternary shares (variance $2$): **$\beta_{\text{BKZ}} \approx 566$ (~165.3 bit leading, ~17 bit below standard ML-DSA-65 even with zero collusion)** |
 | **Unbalancing factor $\nu$** | $6$ | $6$ |
 | **Continuous rejection radius $r$ / outer sampling radius $r'$** | $r = 480{,}000$ / $r' = 480{,}195$ | $r = 470{,}000$ / $r' = 470{,}115$ |
 | **Parallel slots $K$ / `MaxBatches`** | $K = 16$ / `MaxBatches = 32` | $K = 10$ / `MaxBatches = 16` |
@@ -153,11 +155,13 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 | **Spherical-cap $\phi$ & $\log_2(\epsilon)$** | $\phi = 3.547$, $\log_2(\epsilon) = -173.6$ | $\phi = 3.527$, $\log_2(\epsilon) = -175.6$ |
 | **Local ideal real-number $z$/ABORT composition bound** *(does NOT cover opened/rejected $w$ or `float64` error)* | $L \log_2(1 + \epsilon/(M-1)) \approx \mathbf{2^{-135.1}\text{ bits}}$ | $L \log_2(1 + \epsilon/(M-1)) \approx \mathbf{2^{-137.7}\text{ bits}}$ |
 | **Theorem A.1 additive smoothing diagnostic** *(heuristic reference from Mithril Appendix A.1; NOT a complete `v0.4` bound)* | $L \cdot \frac{3M-2}{M-1} \cdot \frac{2\epsilon}{1-\epsilon} \approx \mathbf{2^{-131.8}}$ | $L \cdot \frac{3M-2}{M-1} \cdot \frac{2\epsilon}{1-\epsilon} \approx \mathbf{2^{-135.2}}$ |
-| **Receiver integer norm bound** ($\delta_{\text{round}} = 19.8214$) | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 480{,}020$ | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 470{,}020$ |
+| **Receiver integer norm bound** ($\delta_{\text{round}} = 19.8214$) | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 480{,}020$; $\|z_1^{(j)}\|_\infty \le 650{,}000$, $\|z_2^{(j)}\|_\infty \le 110{,}000$ (honest false-blame $\le 2^{-99.68}$/slot, $\le 2^{-60.68}$/lifetime) | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 470{,}020$; $\|z_1^{(j)}\|_\infty \le 650{,}000$, $\|z_2^{(j)}\|_\infty \le 110{,}000$ (honest false-blame $\le 2^{-104.42}$/slot, $\le 2^{-67.10}$/lifetime) |
 | **Honest-execution model extrapolation** *(ideal sphere + uniform $w, t_0$; NOT valid for malicious aborts)* | $E[h] \approx 53.3$, `p_slot ≈ 0.0200`, `p_batch ≈ 0.277`, `p_fail_model(32) ≈ 3.17e-5` | $E[h] \approx 52.8$, `p_slot ≈ 0.0820`, `p_batch ≈ 0.575`, `p_fail_model(16) ≈ 1.14e-6` |
 | **Round 3 `int32` wire size** *(11,264 B / accepted slot)* | ~57.5 KB avg / 180.2 KB max per frame (~115 KB avg / 360 KB max 2-peer egress per batch) | ~56.5 KB avg / 112.6 KB max per frame (~113 KB avg / 225 KB max 2-peer egress per batch) |
 | **Standard FIPS 204 Verify compatibility** | **100% compatible** | **100% compatible** |
 | **4032B Standard `PackLeqEta` private key export** | Extended export format only ($s \in [-6, 6]$) | **Native 4032B FIPS 204 export** ($s \in [-3, 3] \subseteq [-4, 4]$) |
+
+> **Security Strength Caveat (`OP-P1-B`)**: Neither 3-of-3 profile equals the full secret-key strength of standard single-party ML-DSA-65 ($\eta=4, \beta_{\text{BKZ}} \approx 624, \sim 182.2\text{ bit}$). In particular, `ML-DSA-65-ExportCompat` ($\eta_{\text{share}}=1$) drops to ~165.3 bit even against external attackers with zero collusion, and ~151.5 bit under 2-party collusion. Therefore, `ML-DSA-65-Default` remains the **primary** profile, while `ML-DSA-65-ExportCompat` is restricted strictly to testing and migration setups (not recommended as a default).
 
 ---
 
@@ -168,9 +172,9 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 **Inputs**: `profile` (`MLDSA65Default` or `MLDSA65ExportCompat`), `walletInstanceID`, ordered `partyIDs = [1, 2, 3]`, `sessionID` (32B), party index $i \in \{1, 2, 3\}$, and optional `rootSeed^{(i)}` (32B).
 
 - **Phase 1 — `CommitSeeds`**
-  1. Generate fresh 32B $\rho^{(i)}$, $\text{cc}^{(i)}$, and $\text{salt}_{\text{seed}}^{(i)}$. *(Do NOT sample secret shares yet.)*
+  1. Generate fresh 32B $\rho^{(i)}$, $\text{cc}^{(i)}$, and 32B $\text{salt}_{\text{seed}}^{(i)}$. *(Do NOT sample secret shares yet.)*
   2. Broadcast 64-byte commitment:
-     $$\text{com}_{\text{seed}}^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/dkg-p1/v4"} \parallel \text{suiteID} \parallel \text{walletInstanceID} \parallel \text{sessionID} \parallel i \parallel \text{salt}_{\text{seed}}^{(i)} \parallel \rho^{(i)} \parallel \text{cc}^{(i)},\; 64\big)$$
+     $$\text{com}_{\text{seed}}^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/dkg-p1/v4"} \parallel \text{suiteID} \parallel \text{walletInstanceID} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_{\text{seed}}^{(i)} \parallel \rho^{(i)} \parallel \text{cc}^{(i)},\; 64\big)$$
   - *Receive Barrier*: Wait for all 3 `com_seed^{(j)}`.
 
 - **Phase 2 — `RevealSeeds` (+ `EchoSeedComHash`)**
@@ -197,7 +201,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
        followed by 32 bytes for $K^{(i)}$ from the same XOF stream. (If `ctr` overflows `uint32`, return `ErrCounterOverflow`.)
      - Accept the first $\text{ctr}$ satisfying $\widehat{B}_{\text{spec}}(s^{(i)}) \le B_{\max} - 10^{-3}$ (Section 3.3), and **record `rootCtr = ctr`** inside `KeyShare`.
   4. Expand $A = \text{ExpandA}(\rho)$, compute $T^{(i)} = A s_1^{(i)} + s_2^{(i)} \pmod q$, sample 32B $\text{salt}_T^{(i)}$, and broadcast:
-     $$\text{com}_T^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/dkg-p3/v4"} \parallel \text{keyContext} \parallel \text{sessionID} \parallel i \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T^{(i)}),\; 64\big)$$
+     $$\text{com}_T^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/dkg-p3/v4"} \parallel \text{keyContext} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T^{(i)}),\; 64\big)$$
   - *Receive Barrier*: Wait for all 3 `com_T^{(j)}`.
 
 - **Phase 4 — `RevealT` (+ `EchoTComHash`) & `Finalize`**
@@ -212,14 +216,15 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 Same as `v0.2`: splits 32B seed $\xi$ or expanded FIPS 204 $\text{sk}$ into 3 additive integer shares with precomputed $T^{(i)}$, strictly scoped for functional testing, `circl` cross-verification, and reduced-threat migration (Section 2.3).
 
 ### 4.3 Local Persistent `KeyShare` Structure
-- **Secret Fields** (encrypted at rest; zeroized after use): `s1Share`, `s2Share` (signed integers), `prfKeyShare` ($K^{(i)}$), optional `rootSeed` (32B).
+- **Secret Fields** (encrypted at rest; zeroized after use): `s1Share`, `s2Share` (signed integers), `prfKeyShare` ($K^{(i)}$, 32B — **NOT used during MPC signing**, which draws fresh `crypto/rand` nonces; retained solely to deterministically synthesize the FIPS 204 `K` field on full private-key export), optional `rootSeed` (32B).
 - **Public Metadata & Context**: `suiteID`, `profileID`, `parameterHash` (`[32]byte`), `walletInstanceID`, `orderedPartyIDs`, `partyID`, `rootCtr` (`uint32`), `rho`, `chainCode`, `keyContext`, `t1`, `t0`, `tr`, `pk`, `pkHash` (`SHAKE256(pk, 64)`), `partyPublicT` (`[3]VecK`).
 
 ---
 
 ## 5. Private Key Export & Native `circl` Cross-Verification
 
-1. Gather $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$, sum over $\mathbb{Z}$ ($s_1 = \sum s_1^{(i)}, s_2 = \sum s_2^{(i)}$), verify per-party $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$ and $A s_1 + s_2 \equiv t \pmod q$.
+1. Gather $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$, sum over $\mathbb{Z}$ ($s_1 = \sum s_1^{(i)}, s_2 = \sum s_2^{(i)}$), verify per-party $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$ and $A s_1 + s_2 \equiv t \pmod q$, and deterministically synthesize the 32B FIPS 204 `K` field (with `pathBytes = uint32BE(0)` for the root key):
+   $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
 2. If $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ (`ML-DSA-65-ExportCompat` and `Mode B`), pack standard 4032B FIPS 204 expanded key $\text{sk}_{\text{std}}$; otherwise reject standard encoding (`ErrExceedsStandardEta`) and export using the explicit signed-`int8` Extended Recovery Format.
 3. Verify 100% of MPC signatures via unmodified `circl` `mldsa65.Verify`, plus full `UnmarshalBinary` + two-way `SignTo`/`Verify` loop for `ExportCompat` and `Mode B`.
 
@@ -228,7 +233,7 @@ Same as `v0.2`: splits 32B seed $\xi$ or expanded FIPS 204 $\text{sk}$ into 3 ad
 ## 6. Distributed Hardened Path Derivation (`chainPath`) & Mnemonic Backup
 
 Given a root `KeyShare` and `path []uint32`:
-0. **Root Seed Check**: If `share.rootSeed` is absent, return **`ErrMissingRootSeed`** immediately (NEVER substitute an all-zero seed; root signing remains unaffected).
+0. **Empty Path & Root Seed Check**: If `len(path) == 0`, return **`ErrEmptyPath`** immediately (preventing collision with the root key's `pathBytes = uint32BE(0)` quota key). If `share.rootSeed` is absent, return **`ErrMissingRootSeed`** immediately (NEVER substitute an all-zero seed; root signing remains unaffected).
 1. $\text{pathBytes} = \text{uint32BE}(\text{len}(path)) \parallel \text{uint32BE}(path[0]) \parallel \dots$ (returning an error on `uint32` length overflow).
 2. $\rho_{\text{path}} = \text{SHAKE256}(\text{"mldsa-tss/hd-rho/v4"} \parallel \text{keyContext} \parallel \text{pathBytes},\; 32)$; expand $A_{\text{path}} = \text{ExpandA}(\rho_{\text{path}})$.
 3. Iterate $\text{ctr} = 0, 1, \dots$ opening a **`SHAKE256-XOF` streaming reader** seeded with $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$ using the exact same polynomial-major, coefficient-major rejection order, `coeff = int32(eta_share) - int32(t)` mapping, and $K^{(i,\text{path})}$ draw as §4.1 until $\widehat{B}_{\text{spec}}(s^{(i,\text{path})}) \le B_{\max} - 10^{-3}$; persist `pathCtr` and public child context `(T_path, pk_path, tr_path)` in backup metadata.
@@ -256,7 +261,7 @@ Given a root `KeyShare` and `path []uint32`:
   - `DecomposeFIPS(r, gamma2) -> (r1, r0)` (FIPS 204 Algorithm 36, **high-first**).
   - `MakeHintFIPS(z, r, gamma2)` (FIPS 204 Algorithm 39): `z = f mod q`, `r = w'`.
   - `MakeHintFromLowBits(z0ModQ, w1, gamma2)` (`circl` optimization): strictly requires **canonical mod-$q$ integer `z0ModQ = (w0 - f) mod q` $\in [0, q)$** and original high bits `w1`, returning `0` iff $z_0 \le \gamma_2 \lor z_0 > q - \gamma_2 \lor (z_0 = q - \gamma_2 \land w_1 = 0)$, else `1`.
-- **Mandatory Vectors**: (1) `w=523776, (w1,w0)=(1,0), f=261888 => h=1`; (2) `w=8118529=q-gamma2, (w1,w0)=(0,-261888), f=0 => h=0`.
+- **Mandatory Vectors**: (1) `w=523776, (w1,w0)=(1,0), f=261888 => h=1`; (2) `w=8118529=q-gamma2, (w1,w0)=(0,-261888), f=0 => h=0`. In addition, Phase 2 unit tests MUST run an exhaustive verification over all $q = 8{,}380{,}417$ values of $w \in \mathbb{Z}_q$ confirming `MakeHintFromLowBits` matches `MakeHintFIPS` and `UseHint` (including `w1` wrap-around between `15` and `0`, boundary `z0 = q - gamma2`, and negative control `f = gamma2 + 1`).
 
 ### 7.3 Two-Layer Sampling & Rejection Specification (`R2-02`, `V-01` Remains Open)
 
@@ -277,17 +282,17 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
        $$z^{(i,m)} := y^{(i,m)} + v^{(i,m)} \in \mathbb{Z}^D$$
        *(The prototype **ALWAYS outputs $z^{(i,m)} = y^{(i,m)} + v^{(i,m)}$ directly and NEVER re-rounds `float64(z) + delta_frac`**; `v0.2`'s claim that `floor(float64(z) + delta_frac + 0.5) == y + v` was refuted in IEEE-754 at `y_tilde = nextafter(1.5, -inf)`.)*
      - Compute the finite-precision latent approximation $\tilde{z}_{\text{approx}}^{(i,m)} = \text{float64}(z^{(i,m)}) + \delta_{\text{frac}}^{(i,m)}$ solely for evaluating the norm test $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$, then **immediately zeroize** $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$.
-  4. **Receiver Bound**: Receivers check canonical integer norm $\|z^{(j,m)}\|_{\nu, 2} \le r + 20$.
+  4. **Receiver Bound**: Receivers check canonical integer weighted $L_2$ norm $\|z^{(j,m)}\|_{\nu, 2} \le r + 20$ **and** per-party $\ell_\infty$ bounds $|z_1^{(j,m)}| \le 650{,}000$, $|z_2^{(j,m)}| \le 110{,}000$ without altering honest parties' Round 3 hyperball rejection domain.
 
 > **Open `V-01` Proof Status**: **Layer A (ideal real-number flow) is aligned; `V-01` remains OPEN at the finite-precision and full-transcript level.** Specifically, before any production claim: (1) PRNG discretization, Box-Muller `float64` approximation, and `float64` norm/sum rounding error must be formally bounded inside the total query budget; (2) full-transcript simulation must compose opened/rejected commitments $w^{(i)}$ (distinguishing rejected-commitment indistinguishability from posterior share Hint-MLWE) rather than citing only the local $z$/ABORT Rényi bound.
 
 ### 7.4 Complete 3-Round Signing Flow
 
-1. **Round 1 (`CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, and broadcast 64-byte commitments:
-   $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v4"} \parallel \text{signCtx} \parallel b \parallel m \parallel i \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
+1. **Round 1 (`CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, sample 32-byte $\text{salt}^{(i,m)}$, and broadcast 64-byte commitments:
+   $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{uint32BE}(m) \parallel \text{uint8}(1) \parallel \text{uint8}(i) \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
 2. **Round 2 (`RevealW + EchoComHash`)**: Compute and broadcast 64-byte echo:
-   $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v4"} \parallel \text{signCtx} \parallel b \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
-   along with $(WShares, Salts)$. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), transition slots to `R2Opened`, aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 48-byte challenge seed** (no custom fields appended!):
+   $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
+   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party), along with $(WShares, Salts)$. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), transition slots to `R2Opened`, aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 48-byte challenge seed** (no custom fields appended!):
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; 48\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, 49)$$
 3. **Round 3 (`Respond & Reject`)**: Atomically transition batch slots to `Consumed` before reading secrets; compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast canonical `int32` responses `(Z1, Z2)` for accepted slots or `{Accepted: false}`.
 4. **Finalize / Combine (`R3-02` & Overflow-Safe `int64` Norm Check)**:
@@ -298,7 +303,8 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
            continue // normal local rejection
        // Per-party overflow-safe integer norm check (R = r + 20) & algebraic check:
        // 1) Widen each int32 coeff to int64 FIRST (never abs(int32));
-       // 2) Pre-check |z1_j| <= 6*R and |z2_j| <= R for all coordinates;
+       // 2) Pre-check |z1_j| <= 650,000 and |z2_j| <= 110,000 for all coordinates
+       //    (blocks single-coordinate spike DoS AND guarantees no int64 overflow);
        // 3) Check int64: sum(z1_j^2) + 36*sum(z2_j^2) <= 36*R^2 (guaranteed no int64 overflow);
        // 4) Check A*z1^(j,m) + z2^(j,m) == w^(j,m) + c^(m)*T^(j) (mod q).
        if any per-party check fails for party j:
@@ -321,6 +327,9 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
    return ErrMaxBatchesExhausted
    ```
    *(Note: Normal global rejections in slot `m` are NOT per-party cheating and MUST continue to `m + 1`. Self-verification failure preserves `Consumed` state and NEVER reuses slot nonces.)*
+
+   - **Per-Party $\ell_\infty$ Bound, False-Blame Rates & Residual DoS Scope (`OP-P1-A`)**: Under Layer A (including $0.5$ rounding margin), the honest per-party false-blame probability for `|z1_j| > 650,000` ($\approx 12\sigma$) or `|z2_j| > 110,000` ($\approx 12\sigma$) is $\le 2^{-99.83}$ (`z1`) and $\le 2^{-102.98}$ (`z2`)—combined $\le 2^{-99.68}$ per slot and $\le 2^{-60.68}$ over $L = 2^{39}$ for `ML-DSA-65-Default`; and $\le 2^{-104.56}$ (`z1`) and $\le 2^{-107.86}$ (`z2`)—combined $\le 2^{-104.42}$ per slot and $\le 2^{-67.10}$ over $L = 160 \cdot 2^{30}$ for `ML-DSA-65-ExportCompat`. Subtle multi-coordinate statistical bias causing elevated global rejections cannot be attributed to a specific party; hosts MUST monitor per-key failure/rejection rates.
+   - **Self-Verification Interface (`OP-P2-4`)**: Because `github.com/cloudflare/circl/sign/mldsa/mldsa65` does **not** expose a public `VerifyMu` API, `VerifyFIPS204` uses `circl`'s `mldsa65.Verify` for Pure ML-DSA mode and implements standard FIPS 204 `VerifyMu(pk, mu, sig)` (`ML-DSA.Verify_internal`) internally for External-$\mu$ mode, cross-tested against `circl`'s `ComputeMu` + `Verify` to guarantee bit-exact equivalence.
 
 ---
 
@@ -350,6 +359,7 @@ var (
 	ErrMaxBatchesExhausted       = errors.New("mldsa: max signing batches exhausted")
 	ErrInternalSelfVerifyFailed  = errors.New("mldsa: internal self-verify failed")
 	ErrMissingRootSeed           = errors.New("mldsa: deterministic path derivation requires root seed")
+	ErrEmptyPath                 = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow           = errors.New("mldsa: uint32 counter or length overflow")
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
 )
@@ -388,12 +398,12 @@ type SignSession interface {
 
 ---
 
-## 9. `v0.4` Phase 2 Prototype Scope & Open Pre-Production Obligations
+## 9. `v0.4.1` Phase 2 Prototype Scope & Open Pre-Production Obligations
 
-Following `2026-12-08-crypto-review-v03`, `v0.4-proto-ready` closes the remaining P1 specification gaps (`R3-01` pre-protocol `len(ctx) <= 255` rejection, `R3-02` full `m = 0..K-1` combiner loop) and is cleared for **Phase 2 synthetic-data Go prototyping** (ring arithmetic, deterministic state transitions, boundary/alias/overflow regression vectors, and `circl` interoperability).
+Following `2026-12-08-crypto-review-v04` and the `2026-12-08` Opus independent review, `v0.4.1-proto-ready` resolves all identified P1 and P2 specification gaps and is cleared for **Phase 2 synthetic-data Go prototyping** (ring arithmetic, deterministic state transitions, boundary/alias/overflow/exhaustive-`MakeHint` regression vectors, and `circl` interoperability).
 
 **Open Pre-Production Obligations** (must close before any production security claim):
 1. Formal finite-precision `float64` / fixed-point sampling & norm rounding proof + constant-time sampling upgrade (`V-01`);
 2. Full-transcript security composition covering opened/rejected commitments $w$;
-3. Fixed-version `lattice-estimator` primal/dual/hybrid evaluation of the spectrally conditioned share distributions ($\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$);
-4. End-to-end host verification of the durable non-rollbackable `Consumed` & `Q_sign` quota barrier (`ErrQuotaExhausted`).
+3. Fixed-version `lattice-estimator` primal/dual/hybrid evaluation—explicitly including hybrid and dual attacks on both ternary ($\eta_{\text{share}} = 1$) and $\eta_{\text{share}} = 2$ spectrally conditioned share distributions ($\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$);
+4. End-to-end host verification of the durable non-rollbackable `Consumed` & `Q_sign` quota barrier (`ErrQuotaExhausted`) and per-key failure/rejection rate monitoring.
