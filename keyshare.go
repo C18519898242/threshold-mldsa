@@ -2,6 +2,7 @@ package mldsa
 
 import (
 	"bytes"
+	"crypto/sha3"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -42,7 +43,7 @@ type KeyShare struct {
 
 	// Public metadata & context.
 	Profile          Profile
-	Origin           KeyOrigin
+	origin           KeyOrigin
 	SuiteID          [59]byte
 	ParameterHash    [32]byte
 	WalletInstanceID []byte
@@ -84,6 +85,34 @@ func (k *KeyShare) PublicKeyBytes() []byte {
 // HasRootSeed reports whether deterministic chainPath derivation is enabled for this share.
 func (k *KeyShare) HasRootSeed() bool {
 	return k != nil && k.hasRootSeed
+}
+
+// Origin returns how this KeyShare was created (Mode A DKG, Mode A Derive, or Mode B Import).
+func (k *KeyShare) Origin() KeyOrigin {
+	if k == nil {
+		return 0
+	}
+	return k.origin
+}
+
+func regenerateRootShareFromSeed(params ProfileParams, partyID PartyID, keyContext, rootSeed [32]byte, shareCtr uint32) (s1 ring.IntVecL, s2 ring.IntVecK, prfKey [32]byte, err error) {
+	defer clear(rootSeed[:])
+
+	pByte := [1]byte{byte(partyID)}
+	rootTag := appendUint32BE(nil, 4)
+	rootTag = append(rootTag, []byte("root")...)
+	var ctrBE [4]byte
+	binary.BigEndian.PutUint32(ctrBE[:], shareCtr)
+
+	xof := sha3.NewSHAKE256()
+	_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+	_, _ = xof.Write(rootSeed[:])
+	_, _ = xof.Write(pByte[:])
+	_, _ = xof.Write(keyContext[:])
+	_, _ = xof.Write(rootTag)
+	_, _ = xof.Write(ctrBE[:])
+
+	return ring.SampleShareFromXOF(xof, int(params.EtaShare))
 }
 
 func computeKeyContext(suiteID [59]byte, walletID []byte, rho, chainCode [32]byte) (kc [32]byte, err error) {
@@ -136,7 +165,7 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !k.Origin.Valid() || !k.PartyID.Valid() {
+	if !k.origin.Valid() || !k.PartyID.Valid() {
 		return nil, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
 	}
 	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
@@ -149,13 +178,13 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	if !slices.Equal(k.Path, pathFromBytes) {
 		return nil, fmt.Errorf("%w: KeyShare Path and PathBytes mismatch", ErrInvalidMessage)
 	}
-	if (k.Origin == KeyOriginModeADerive) == isRoot {
-		return nil, fmt.Errorf("%w: KeyShare Origin %d inconsistent with PathBytes", ErrInvalidMessage, k.Origin)
+	if (k.origin == KeyOriginModeADerive) == isRoot {
+		return nil, fmt.Errorf("%w: KeyShare Origin %d inconsistent with PathBytes", ErrInvalidMessage, k.origin)
 	}
-	if k.Origin == KeyOriginModeBImport && (k.Profile != MLDSA65Default || !isRoot || k.hasRootSeed) {
+	if k.origin == KeyOriginModeBImport && (k.Profile != MLDSA65Default || !isRoot || k.hasRootSeed) {
 		return nil, fmt.Errorf("%w: invalid Mode B KeyShare metadata", ErrInvalidMessage)
 	}
-	if k.hasRootSeed && k.Origin != KeyOriginModeADKG {
+	if k.hasRootSeed && k.origin != KeyOriginModeADKG {
 		return nil, fmt.Errorf("%w: rootSeed only permitted on Mode A root KeyShare", ErrInvalidMessage)
 	}
 	if ring.InfNormIntVecL(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVecK(k.s2Share) > int64(params.EtaShare) {
@@ -186,7 +215,7 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 
 	buf := make([]byte, 0, totalLen)
 	buf = append(buf, keyShareMagic...)
-	buf = append(buf, keyShareFormatVersion, byte(k.Profile), byte(k.Origin), byte(k.PartyID), flags)
+	buf = append(buf, keyShareFormatVersion, byte(k.Profile), byte(k.origin), byte(k.PartyID), flags)
 	buf = appendUint32BE(buf, k.ShareCtr)
 	buf = append(buf, walletPrefixed...)
 	buf = append(buf, pathPrefixed...)
@@ -365,6 +394,17 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	off += 32
 	if hasRootSeed {
 		copy(rootSeed[:], data[off:off+32])
+		s1Rec, s2Rec, prfRec, rErr := regenerateRootShareFromSeed(params, partyID, keyContext, rootSeed, shareCtr)
+		matched := rErr == nil && s1Rec == s1 && s2Rec == s2 && prfRec == prfKey
+		ring.ZeroizeIntVecL(&s1Rec)
+		ring.ZeroizeIntVecK(&s2Rec)
+		clear(prfRec[:])
+		if rErr != nil {
+			return nil, rErr
+		}
+		if !matched {
+			return nil, fmt.Errorf("%w: KeyShare rootSeed does not regenerate share at ShareCtr=%d", ErrInvalidMessage, shareCtr)
+		}
 	}
 
 	matA := fips204.ExpandA(rho)
@@ -402,7 +442,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 		prfKeyShare:      prfKey,
 		hasRootSeed:      hasRootSeed,
 		Profile:          params.Profile,
-		Origin:           origin,
+		origin:           origin,
 		SuiteID:          params.SuiteID,
 		ParameterHash:    params.ParameterHash,
 		WalletInstanceID: walletID,
@@ -646,7 +686,7 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 	if err != nil {
 		return ordered, s1, s2, prfK, err
 	}
-	if !ref.Origin.Valid() || ref.SuiteID != params.SuiteID || ref.ParameterHash != params.ParameterHash || ref.OrderedPartyIDs != orderedPartyIDsFixed {
+	if !ref.origin.Valid() || ref.SuiteID != params.SuiteID || ref.ParameterHash != params.ParameterHash || ref.OrderedPartyIDs != orderedPartyIDsFixed {
 		return ordered, s1, s2, prfK, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
 	}
 
@@ -658,10 +698,10 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 	if err != nil {
 		return ordered, s1, s2, prfK, err
 	}
-	if !slices.Equal(ref.Path, pathFromBytes) || (ref.Origin == KeyOriginModeADerive) == isRoot {
+	if !slices.Equal(ref.Path, pathFromBytes) || (ref.origin == KeyOriginModeADerive) == isRoot {
 		return ordered, s1, s2, prfK, fmt.Errorf("%w: share path metadata mismatch", ErrInvalidMessage)
 	}
-	if ref.Origin == KeyOriginModeBImport && (ref.Profile != MLDSA65Default || !isRoot) {
+	if ref.origin == KeyOriginModeBImport && (ref.Profile != MLDSA65Default || !isRoot) {
 		return ordered, s1, s2, prfK, fmt.Errorf("%w: invalid Mode B share metadata", ErrInvalidMessage)
 	}
 
@@ -682,7 +722,7 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 	for idx := 1; idx < 3; idx++ {
 		cur := ordered[idx]
 		if cur.Profile != ref.Profile ||
-			cur.Origin != ref.Origin ||
+			cur.origin != ref.origin ||
 			cur.SuiteID != ref.SuiteID ||
 			cur.ParameterHash != ref.ParameterHash ||
 			!bytes.Equal(cur.WalletInstanceID, ref.WalletInstanceID) ||
@@ -761,7 +801,7 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 		return ordered, s1, s2, prfK, fmt.Errorf("%w: share TR/PKHash inconsistent with PK", ErrInternalSelfVerifyFailed)
 	}
 
-	if ref.Origin == KeyOriginModeBImport {
+	if ref.origin == KeyOriginModeBImport {
 		for j := 0; j < 32; j++ {
 			prfK[j] = ordered[0].prfKeyShare[j] ^ ordered[1].prfKeyShare[j] ^ ordered[2].prfKeyShare[j]
 		}

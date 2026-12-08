@@ -517,7 +517,7 @@ func buildKeyShare(
 		prfKeyShare:      prfKey,
 		hasRootSeed:      hasRootSeed,
 		Profile:          params.Profile,
-		Origin:           origin,
+		origin:           origin,
 		SuiteID:          params.SuiteID,
 		ParameterHash:    params.ParameterHash,
 		WalletInstanceID: append([]byte(nil), walletID...),
@@ -568,21 +568,7 @@ func RecoverRootShare(
 		return nil, err
 	}
 
-	pByte := [1]byte{byte(partyID)}
-	rootTag := appendUint32BE(nil, 4)
-	rootTag = append(rootTag, []byte("root")...)
-	var ctrBE [4]byte
-	binary.BigEndian.PutUint32(ctrBE[:], rootCtr)
-
-	xof := sha3.NewSHAKE256()
-	_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
-	_, _ = xof.Write(rootSeed[:])
-	_, _ = xof.Write(pByte[:])
-	_, _ = xof.Write(keyContext[:])
-	_, _ = xof.Write(rootTag)
-	_, _ = xof.Write(ctrBE[:])
-
-	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	s1, s2, prfKey, err := regenerateRootShareFromSeed(params, partyID, keyContext, rootSeed, rootCtr)
 	defer func() {
 		ring.ZeroizeIntVecL(&s1)
 		ring.ZeroizeIntVecK(&s2)

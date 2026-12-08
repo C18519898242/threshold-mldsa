@@ -194,8 +194,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ### 4.3 本地持久化 `KeyShare` 结构与序列化
 - **机密字段**：`s1Share`、`s2Share`（受 `±eta_share` 约束）、`prfKeyShare`（$K^{(i)}$，32B —— **门限签名阶段不使用**，仅用于完整导出私钥时合成/还原 FIPS 204 `K` 字段）、可选 `rootSeed`（用后清零，静态加密存储）。
-- **公共元信息与上下文**：`origin`（`KeyOrigin`：`1=ModeADKG`、`2=ModeADerive`、`3=ModeBImport`）、`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`shareCtr`（`uint32`：根分片为 `rootCtr`，子分片为 `pathCtr`）、`path`、`pathBytes`、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`、`pkHash`、`partyPublicT`。
-- **带版本号的规范持久化格式（`MLDSAKS1` v1）**：宿主通过 `(*KeyShare).MarshalBinary()` 加密落盘（布局：`"MLDSAKS1" || uint8(1) || profile || origin || partyID || flags || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed]`）。`UnmarshalKeyShare` 加载时拒绝截断/尾部冗余、系数超 `eta_share`、非法路径/`origin`、`keyContext` 或子路径 `rho` 不匹配、$A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$ 以及不一致的 `PK`/`TR`。
+- **公共元信息与上下文**：`origin`（通过只读访问器 `Origin() KeyOrigin` 暴露：`1=ModeADKG`、`2=ModeADerive`、`3=ModeBImport`）、`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`shareCtr`（`uint32`：根分片为 `rootCtr`，子分片为 `pathCtr`）、`path`、`pathBytes`、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`、`pkHash`、`partyPublicT`。
+- **带版本号的规范持久化格式（`MLDSAKS1` v1）**：宿主通过 `(*KeyShare).MarshalBinary()` 加密落盘（布局：`"MLDSAKS1" || uint8(1) || profile || origin || partyID || flags || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed]`）。`UnmarshalKeyShare` 加载时拒绝截断/尾部冗余、系数超 `eta_share`、非法路径/`origin`、`keyContext` 或子路径 `rho` 不匹配、带有 `rootSeed` 但不能在 `ShareCtr` 下确定性重生成 `(s1Share, s2Share, prfKeyShare)` 的损坏分片、$A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$ 以及不一致的 `PK`/`TR`。
 
 ---
 
@@ -360,6 +360,7 @@ const (
 	KeyOriginModeBImport KeyOrigin = 3 // 仅限功能测试与 circl 交叉验证
 )
 
+func (k *KeyShare) Origin() KeyOrigin
 func (k *KeyShare) MarshalBinary() ([]byte, error)
 func UnmarshalKeyShare(data []byte) (*KeyShare, error)
 

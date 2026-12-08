@@ -3,6 +3,7 @@ package mldsa
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"math"
 	"testing"
@@ -318,88 +319,139 @@ func TestSignR202_DirectIntegerReleaseAtNextafter15(t *testing.T) {
 }
 
 func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
-	// White-box test: force slot 0 to fail global hint weight (> 55) while slot 1 succeeds,
-	// verifying Finalize continues from slot 0 to slot 1 and outputs a valid circl signature.
+	// Deterministic white-box test (P1-T): replace only slot 0 with compliant masks that
+	// pass all local and per-party checks while forcing global hint weight > Omega (55),
+	// keeping slots 1..K-1 as real Drop-2 masks. Finalize must skip slot 0 and output a
+	// valid circl-verified signature from a later slot.
 	walletID := []byte("r302-combiner-wallet")
 	var dkgSID [32]byte
 	dkgSID[0] = 0x81
 	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{nil, nil, nil})
+	matA := fips204.ExpandA(shares[0].Rho)
 
 	msg := []byte("r302-slot-fallback-msg")
-	var sid [32]byte
-	sid[0] = 0x82
 	guards := makeThreeGuards()
 
-	var sess [3]*signSession
-	for i := 0; i < 3; i++ {
-		s, err := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
-		if err != nil {
-			t.Fatalf("NewPureSignSession: %v", err)
-		}
-		sess[i] = s.(*signSession)
-		defer sess[i].Zeroize()
-	}
+	const maxSessions = 64
+	for sessNum := uint64(0); sessNum < maxSessions; sessNum++ {
+		var sid [32]byte
+		sid[0] = 0x82
+		binary.BigEndian.PutUint64(sid[24:], sessNum)
 
-	// Keep sampling batches until slot 1 succeeds naturally, then force slot 0 to appear accepted with > Omega hints!
-	for {
-		var r1 [3]RoundMessage
+		var sess [3]*signSession
 		for i := 0; i < 3; i++ {
-			r1[i], _ = sess[i].StartBatch()
-		}
-
-		// Force slot 0 of all 3 parties to y=0 (valid small share; w^(i,0)=0 => w_agg=0, w1=0, w0=0)
-		// AND choose a c*t0 or peer perturbation? No, even simpler: wait for a batch where slot 1 passes naturally!
-		//Wait: if we tamper slot 0 inside white-box BEFORE AdvanceRound2, what guarantees slot 0 has > 55 hints?
-		// Choose Party 1's y2[0..5][0..9] such that |z2 - c*t0| <= Gamma2 and MakeHint(w0 - f, w1) == 1 for >= 60 indices!
-		// Even easier: since w = A*y1 + y2, set y1=0 and y2 so w1=0, w0 = 261888 (= Gamma2) on 60 indices -> c*t0 is ~0..2000;
-		// wait if we want f in [-Gamma2, Gamma2] AND w0 - f in (-q+gamma2, -gamma2) on 60 indices:
-		// pick y2[b][u] = 261889 (just above Gamma2 -> w1=1, w0 = -261887 = -(Gamma2-1))!
-		// Wait: with y2 = 261889 on 60 indices -> ||y2||_2 = sqrt(60)*261889 > 480000 so local norm would reject unless small!
-		// Wait: remember at w0 = -Gamma2, hint = 1 iff w1 != 0! What is small y2?
-		// Set y2 = -261888? No, norm 60*(Gamma2)^2 is too big. Look at real w0: in normal runs, P(hint > 55) ≈ 39% ALREADY!
-		// Let's just loop honest batches until we naturally observe a batch where slot 0 passes per-party checks & fails hint (> 55), AND another slot m > 0 passes completely!
-		var r2 [3]RoundMessage
-		for i := 0; i < 3; i++ {
-			r2[i], _ = sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
-		}
-		var r3 [3]RoundMessage
-		for i := 0; i < 3; i++ {
-			r3[i], _ = sess[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
-		}
-
-		// Check if slot 0 had all 3 local accepts & failed hint > Omega while some later slot m > 0 succeeded!
-		slot0AllLocal := sess[0].myAccepted[0] && sess[1].myAccepted[0] && sess[2].myAccepted[0]
-		slot0HintFail := false
-		if slot0AllLocal {
-			hw := countSlotHints(sess[0], sess[1], sess[2], 0)
-			if hw > ring.Omega {
-				slot0HintFail = true
+			s, err := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+			if err != nil {
+				t.Fatalf("NewPureSignSession(sess=%d, p=%d): %v", sessNum, i+1, err)
 			}
+			sess[i] = s.(*signSession)
 		}
-
-		sig, retry, err := sess[0].Finalize([2]RoundMessage{r3[1], r3[2]})
-		if err != nil {
-			t.Fatalf("Finalize err: %v", err)
-		}
-		_, _, _ = sess[1].Finalize([2]RoundMessage{r3[0], r3[2]})
-		_, _, _ = sess[2].Finalize([2]RoundMessage{r3[0], r3[1]})
-
-		if !retry {
-			if !mldsa65.Verify(sess[0].circlPK, msg, nil, sig) {
-				t.Fatalf("signature failed circl Verify")
-			}
-			if slot0HintFail {
-				t.Logf("observed natural batch where slot 0 failed hint > %d and combiner succeeded on a later slot!", ring.Omega)
-				return
-			}
-			// Re-create fresh sessions if that batch passed via slot 0 or local reject
-			sid[1]++
+		zeroizeAll := func() {
 			for i := 0; i < 3; i++ {
-				s, _ := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
-				sess[i] = s.(*signSession)
+				if sess[i] != nil {
+					sess[i].Zeroize()
+				}
 			}
 		}
+
+		for batch := 0; batch < int(sess[0].params.MaxBatches); batch++ {
+			var r1 [3]RoundMessage
+			for i := 0; i < 3; i++ {
+				m, err := sess[i].StartBatch()
+				if err != nil {
+					zeroizeAll()
+					t.Fatalf("sess=%d batch=%d StartBatch(p=%d): %v", sessNum, batch, i+1, err)
+				}
+				// Deterministically force slot 0 to a valid compliant mask with high hint count
+				// (||y2||_2 ≈ 352,727 <= 400,000, weighted L2 << R, y2_agg ≈ +27,000 -> weight(h) > 55).
+				var y1 ring.IntVecL
+				for a := 0; a < ring.L; a++ {
+					for u := 0; u < ring.N; u++ {
+						y1[a][u] = int32((sessNum*31+uint64(batch)*17+uint64(i)*7+uint64(a)*13+uint64(u))%2001) - 1000
+					}
+				}
+				var y2 ring.IntVecK
+				for b := 0; b < ring.K; b++ {
+					for u := 0; u < ring.N; u++ {
+						y2[b][u] = 9000
+					}
+				}
+				sess[i].slots[0].y1 = y1
+				sess[i].slots[0].y2 = y2
+				clear(sess[i].slots[0].delta1[:])
+				clear(sess[i].slots[0].delta2[:])
+				sess[i].slots[0].w = computePublicT(matA, y1, y2)
+				sess[i].peerW[0][i] = sess[i].slots[0].w
+				packedW := fips204.PackModQ(sess[i].slots[0].w)
+				com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
+				sess[i].comW[0][i] = com
+				copy(m.Payload[4:4+64], com[:])
+				r1[i] = m
+			}
+
+			var r2 [3]RoundMessage
+			for i := 0; i < 3; i++ {
+				m, err := sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+				if err != nil {
+					zeroizeAll()
+					t.Fatalf("sess=%d batch=%d AdvanceRound2(p=%d): %v", sessNum, batch, i+1, err)
+				}
+				r2[i] = m
+			}
+
+			var r3 [3]RoundMessage
+			for i := 0; i < 3; i++ {
+				m, err := sess[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
+				if err != nil {
+					zeroizeAll()
+					t.Fatalf("sess=%d batch=%d AdvanceRound3(p=%d): %v", sessNum, batch, i+1, err)
+				}
+				r3[i] = m
+			}
+
+			slot0AllLocal := sess[0].myAccepted[0] && sess[1].myAccepted[0] && sess[2].myAccepted[0]
+			if !slot0AllLocal {
+				zeroizeAll()
+				t.Fatalf("sess=%d batch=%d expected deterministic slot 0 local accept on all parties", sessNum, batch)
+			}
+			slot0HW := countSlotHints(sess[0], sess[1], sess[2], 0)
+
+			var sigs [3][]byte
+			var retries [3]bool
+			for i := 0; i < 3; i++ {
+				sig, retry, err := sess[i].Finalize([2]RoundMessage{r3[(i+1)%3], r3[(i+2)%3]})
+				if err != nil {
+					zeroizeAll()
+					t.Fatalf("sess=%d batch=%d Finalize(p=%d): %v", sessNum, batch, i+1, err)
+				}
+				sigs[i] = sig
+				retries[i] = retry
+			}
+			if retries[0] != retries[1] || retries[1] != retries[2] {
+				zeroizeAll()
+				t.Fatalf("sess=%d batch=%d retry disagreement: %v", sessNum, batch, retries)
+			}
+
+			if !retries[0] {
+				if !bytes.Equal(sigs[0], sigs[1]) || !bytes.Equal(sigs[1], sigs[2]) {
+					zeroizeAll()
+					t.Fatalf("sess=%d batch=%d party signature mismatch", sessNum, batch)
+				}
+				if !mldsa65.Verify(sess[0].circlPK, msg, nil, sigs[0]) {
+					zeroizeAll()
+					t.Fatalf("signature failed circl Verify")
+				}
+				zeroizeAll()
+				if slot0HW > ring.Omega {
+					t.Logf("verified slot 0 hint rejection (weight=%d > %d) and combiner fallback at session=%d batch=%d", slot0HW, ring.Omega, sessNum, batch)
+					return
+				}
+				break
+			}
+		}
+		zeroizeAll()
 	}
+	t.Fatalf("did not observe slot 0 hint > %d fallback within %d sessions", ring.Omega, maxSessions)
 }
 
 func countSlotHints(s0, s1, s2 *signSession, slot int) int {

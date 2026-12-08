@@ -521,7 +521,7 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s[%d] UnmarshalKeyShare: %v", tc.name, i, err)
 			}
-			if ks.Origin != tc.wantOrigin || ks.HasRootSeed() != tc.wantSeed || ks.ShareCtr != tc.shares[i].ShareCtr ||
+			if ks.Origin() != tc.wantOrigin || ks.HasRootSeed() != tc.wantSeed || ks.ShareCtr != tc.shares[i].ShareCtr ||
 				ks.KeyContext != tc.shares[i].KeyContext || ks.PK != tc.shares[i].PK || ks.TR != tc.shares[i].TR {
 				t.Fatalf("%s[%d] metadata mismatch after reload", tc.name, i)
 			}
@@ -534,6 +534,11 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 
 	// Mnemonic root reloaded from bytes must still derive the exact same child shares.
 	rawMnem, _ := mnemRoots[0].MarshalBinary()
+	rawMnemBadSeed := append([]byte(nil), rawMnem...)
+	rawMnemBadSeed[len(rawMnemBadSeed)-1] ^= 0x01
+	if _, err := UnmarshalKeyShare(rawMnemBadSeed); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("expected ErrInvalidMessage when mnemonic rootSeed is tampered, got %v", err)
+	}
 	reloadedMnem, err := UnmarshalKeyShare(rawMnem)
 	if err != nil {
 		t.Fatalf("UnmarshalKeyShare(mnemRoots[0]): %v", err)

@@ -230,8 +230,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ### 4.3 Local Persistent `KeyShare` Structure & Binary Persistence
 - **Secret Fields** (encrypted at rest; zeroized after use): `s1Share`, `s2Share` (signed integers bounded by $\pm \eta_{\text{share}}$), `prfKeyShare` ($K^{(i)}$, 32B — **NOT used during MPC signing**, which draws fresh `crypto/rand` nonces; retained solely for FIPS 204 `K` synthesis/restoration on full private-key export), optional `rootSeed` (32B).
-- **Public Metadata & Context**: `origin` (`KeyOrigin`: `1=ModeADKG`, `2=ModeADerive`, `3=ModeBImport`), `suiteID`, `profileID`, `parameterHash` (`[32]byte`), `walletInstanceID`, `orderedPartyIDs`, `partyID`, `shareCtr` (`uint32` — `rootCtr` for root shares, `pathCtr` for derived child shares), `path`, `pathBytes`, `rho`, `chainCode`, `keyContext`, `t1`, `t0`, `tr`, `pk`, `pkHash` (`SHAKE256(pk, 64)`), `partyPublicT` (`[3]VecK`).
-- **Versioned Canonical Persistence (`MLDSAKS1` v1)**: Hosts persist `(*KeyShare).MarshalBinary()` encrypted at rest (`"MLDSAKS1" || uint8(1) || uint8(profile) || uint8(origin) || uint8(partyID) || uint8(flags) || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed if flags&1]`). `UnmarshalKeyShare` rejects trailing/truncated bytes, out-of-range coefficients (`> eta_share`), non-canonical paths, inconsistent origin/seed flags, `keyContext` / child `rho` derivation mismatches, $A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$, or mismatched `PK`/`TR`.
+- **Public Metadata & Context**: `origin` (exposed read-only via `Origin() KeyOrigin`: `1=ModeADKG`, `2=ModeADerive`, `3=ModeBImport`), `suiteID`, `profileID`, `parameterHash` (`[32]byte`), `walletInstanceID`, `orderedPartyIDs`, `partyID`, `shareCtr` (`uint32` — `rootCtr` for root shares, `pathCtr` for derived child shares), `path`, `pathBytes`, `rho`, `chainCode`, `keyContext`, `t1`, `t0`, `tr`, `pk`, `pkHash` (`SHAKE256(pk, 64)`), `partyPublicT` (`[3]VecK`).
+- **Versioned Canonical Persistence (`MLDSAKS1` v1)**: Hosts persist `(*KeyShare).MarshalBinary()` encrypted at rest (`"MLDSAKS1" || uint8(1) || uint8(profile) || uint8(origin) || uint8(partyID) || uint8(flags) || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed if flags&1]`). `UnmarshalKeyShare` rejects trailing/truncated bytes, out-of-range coefficients (`> eta_share`), non-canonical paths, inconsistent origin/seed flags, `keyContext` / child `rho` derivation mismatches, invalid `rootSeed` values that do not deterministically regenerate `(s1Share, s2Share, prfKeyShare)` at `ShareCtr`, $A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$, or mismatched `PK`/`TR`.
 
 ---
 
@@ -415,6 +415,7 @@ const (
 	KeyOriginModeBImport KeyOrigin = 3 // functional testing & circl cross-verify only
 )
 
+func (k *KeyShare) Origin() KeyOrigin
 func (k *KeyShare) MarshalBinary() ([]byte, error)
 func UnmarshalKeyShare(data []byte) (*KeyShare, error)
 
