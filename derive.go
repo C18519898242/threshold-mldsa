@@ -1,0 +1,328 @@
+package mldsa
+
+import (
+	"crypto/rand"
+	"crypto/sha3"
+	"encoding/binary"
+	"fmt"
+	"math"
+
+	"github.com/C18519898242/threshold-mldsa/internal/fips204"
+	"github.com/C18519898242/threshold-mldsa/internal/ring"
+)
+
+const (
+	derivePhase1CommitT uint8 = 11
+	derivePhase2RevealT uint8 = 12
+)
+
+// DeriveSession drives the 2-phase hardened child public-key aggregation for chainPath (§6).
+type DeriveSession interface {
+	Phase1CommitT() (RoundMessage, error)
+	Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error)
+	Finalize(p2 [2]RoundMessage) (*KeyShare, error)
+	Zeroize()
+}
+
+type deriveSession struct {
+	root      *KeyShare
+	params    ProfileParams
+	path      []uint32
+	pathBytes []byte
+	sessionID [32]byte
+	rhoPath   [32]byte
+	pathCtr   uint32
+
+	step     uint8 // 0=init, 1=p1_done, 2=p2_done, 3=finalized
+	s1Share  ring.IntVecL
+	s2Share  ring.IntVecK
+	prfKey   [32]byte
+	saltT    [32]byte
+	myT      ring.VecK
+	comT     [3][64]byte
+	echoTCom [64]byte
+}
+
+// NewDeriveSession starts deterministic hardened path derivation from a mnemonic root KeyShare (§6).
+// Immediately returns ErrEmptyPath if len(path) == 0, or ErrMissingRootSeed if root has no rootSeed.
+func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (DeriveSession, error) {
+	if len(path) == 0 {
+		return nil, ErrEmptyPath
+	}
+	if root == nil || !root.PartyID.Valid() {
+		return nil, fmt.Errorf("%w: invalid root KeyShare", ErrInvalidMessage)
+	}
+	if !root.hasRootSeed {
+		return nil, ErrMissingRootSeed
+	}
+	params, err := GetParams(root.Profile)
+	if err != nil {
+		return nil, err
+	}
+	pathBytes, err := EncodePathBytes(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var rhoPath [32]byte
+	shake256Fixed(rhoPath[:], []byte("mldsa-tss/hd-rho/v4"), root.KeyContext[:], pathBytes)
+
+	ds := &deriveSession{
+		root:      root,
+		params:    params,
+		path:      append([]uint32(nil), path...),
+		pathBytes: pathBytes,
+		sessionID: sessionID,
+		rhoPath:   rhoPath,
+	}
+	if err := ds.sampleChildShare(); err != nil {
+		return nil, err
+	}
+	matA := fips204.ExpandA(ds.rhoPath)
+	ds.myT = computePublicT(matA, ds.s1Share, ds.s2Share)
+	return ds, nil
+}
+
+func (d *deriveSession) Zeroize() {
+	if d == nil {
+		return
+	}
+	ring.ZeroizeIntVecL(&d.s1Share)
+	ring.ZeroizeIntVecK(&d.s2Share)
+	clear(d.prfKey[:])
+	clear(d.saltT[:])
+}
+
+func (d *deriveSession) sampleChildShare() error {
+	pByte := [1]byte{byte(d.root.PartyID)}
+	for ctr := uint64(0); ctr <= math.MaxUint32; ctr++ {
+		var ctrBE [4]byte
+		binary.BigEndian.PutUint32(ctrBE[:], uint32(ctr))
+
+		xof := sha3.NewSHAKE256()
+		_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+		_, _ = xof.Write(d.root.rootSeed[:])
+		_, _ = xof.Write(pByte[:])
+		_, _ = xof.Write(d.root.KeyContext[:])
+		_, _ = xof.Write(d.rhoPath[:])
+		_, _ = xof.Write(d.pathBytes)
+		_, _ = xof.Write(ctrBE[:])
+
+		s1, s2, prfK, err := ring.SampleShareFromXOF(xof, int(d.params.EtaShare))
+		if err != nil {
+			return err
+		}
+		if ring.PassesSpectralScreening(s1, s2, int(d.params.Nu), ring.Tau, int(d.params.BMax)) {
+			d.s1Share = s1
+			d.s2Share = s2
+			d.prfKey = prfK
+			d.pathCtr = uint32(ctr)
+			return nil
+		}
+	}
+	return ErrCounterOverflow
+}
+
+func (d *deriveSession) comTForParty(party PartyID, salt, packedT []byte) (com [64]byte) {
+	pByte := [1]byte{byte(party)}
+	shake256Fixed(
+		com[:],
+		[]byte("mldsa-tss/hd-p1/v4"),
+		d.root.KeyContext[:],
+		d.pathBytes,
+		d.sessionID[:],
+		pByte[:],
+		salt,
+		packedT,
+	)
+	return com
+}
+
+func (d *deriveSession) Phase1CommitT() (RoundMessage, error) {
+	if d.step != 0 {
+		return RoundMessage{}, fmt.Errorf("%w: derive Phase1 already executed", ErrInvalidMessage)
+	}
+	if _, err := rand.Read(d.saltT[:]); err != nil {
+		return RoundMessage{}, err
+	}
+	packedT := fips204.PackModQ(d.myT)
+	com := d.comTForParty(d.root.PartyID, d.saltT[:], packedT)
+	d.comT[int(d.root.PartyID)-1] = com
+	d.step = 1
+
+	payload := make([]byte, 64)
+	copy(payload, com[:])
+	return RoundMessage{
+		SessionID: d.sessionID,
+		From:      d.root.PartyID,
+		Phase:     derivePhase1CommitT,
+		Payload:   payload,
+	}, nil
+}
+
+func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) {
+	if d.step != 1 {
+		return RoundMessage{}, fmt.Errorf("%w: derive Phase2 out of order", ErrInvalidMessage)
+	}
+	ordered, err := validatePeerMessages(d.sessionID, d.root.PartyID, derivePhase1CommitT, p1)
+	if err != nil {
+		return RoundMessage{}, err
+	}
+	for _, m := range ordered {
+		if len(m.Payload) != 64 {
+			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "invalid derive Phase 1 commitment length"}
+		}
+		copy(d.comT[int(m.From)-1][:], m.Payload)
+	}
+
+	shake256Fixed(
+		d.echoTCom[:],
+		[]byte("mldsa-tss/hd-echo/v4"),
+		d.root.KeyContext[:],
+		d.pathBytes,
+		d.sessionID[:],
+		d.comT[0][:],
+		d.comT[1][:],
+		d.comT[2][:],
+	)
+	d.step = 2
+
+	packedT := fips204.PackModQ(d.myT)
+	payload := make([]byte, fips204.PackedModQSize+32+64)
+	copy(payload[:fips204.PackedModQSize], packedT)
+	copy(payload[fips204.PackedModQSize:fips204.PackedModQSize+32], d.saltT[:])
+	copy(payload[fips204.PackedModQSize+32:], d.echoTCom[:])
+	return RoundMessage{
+		SessionID: d.sessionID,
+		From:      d.root.PartyID,
+		Phase:     derivePhase2RevealT,
+		Payload:   payload,
+	}, nil
+}
+
+func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
+	if d.step != 2 {
+		return nil, fmt.Errorf("%w: derive Finalize out of order", ErrInvalidMessage)
+	}
+	ordered, err := validatePeerMessages(d.sessionID, d.root.PartyID, derivePhase2RevealT, p2)
+	if err != nil {
+		return nil, err
+	}
+
+	var partyPublicT [3]ring.VecK
+	partyPublicT[int(d.root.PartyID)-1] = d.myT
+
+	wantLen := fips204.PackedModQSize + 32 + 64
+	for _, m := range ordered {
+		if len(m.Payload) != wantLen {
+			return nil, &IdentifiableAbortError{Party: m.From, Reason: "invalid derive Phase 2 payload length"}
+		}
+		var peerEcho [64]byte
+		copy(peerEcho[:], m.Payload[fips204.PackedModQSize+32:])
+		if peerEcho != d.echoTCom {
+			return nil, ErrEquivocationDetected
+		}
+		packedT := m.Payload[:fips204.PackedModQSize]
+		salt := m.Payload[fips204.PackedModQSize : fips204.PackedModQSize+32]
+		gotCom := d.comTForParty(m.From, salt, packedT)
+		if gotCom != d.comT[int(m.From)-1] {
+			return nil, &IdentifiableAbortError{Party: m.From, Reason: "derive Phase 2 T commitment mismatch"}
+		}
+		peerT, err := fips204.UnpackModQ(packedT)
+		if err != nil {
+			return nil, &IdentifiableAbortError{Party: m.From, Reason: "non-canonical derive Phase 2 T encoding"}
+		}
+		partyPublicT[int(m.From)-1] = peerT
+	}
+
+	d.step = 3
+	return buildKeyShare(
+		d.params,
+		d.root.WalletInstanceID,
+		d.root.PartyID,
+		d.pathCtr,
+		d.path,
+		d.pathBytes,
+		d.rhoPath,
+		d.root.ChainCode,
+		d.root.KeyContext,
+		d.s1Share,
+		d.s2Share,
+		d.prfKey,
+		false,
+		[32]byte{},
+		partyPublicT,
+	)
+}
+
+// RecoverDerivedShare deterministically recovers a child KeyShare directly from the persisted
+// pathCtr without relying on re-running float64 FFT screening (§3.3, §6).
+func RecoverDerivedShare(
+	profile Profile,
+	walletInstanceID []byte,
+	partyID PartyID,
+	rootSeed [32]byte,
+	rootKeyContext, chainCode [32]byte,
+	path []uint32,
+	pathCtr uint32,
+	partyPublicT [3]ring.VecK,
+) (*KeyShare, error) {
+	if len(path) == 0 {
+		return nil, ErrEmptyPath
+	}
+	params, err := GetParams(profile)
+	if err != nil {
+		return nil, err
+	}
+	if !partyID.Valid() {
+		return nil, fmt.Errorf("%w: invalid partyID %d", ErrInvalidMessage, partyID)
+	}
+	pathBytes, err := EncodePathBytes(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var rhoPath [32]byte
+	shake256Fixed(rhoPath[:], []byte("mldsa-tss/hd-rho/v4"), rootKeyContext[:], pathBytes)
+
+	pByte := [1]byte{byte(partyID)}
+	var ctrBE [4]byte
+	binary.BigEndian.PutUint32(ctrBE[:], pathCtr)
+
+	xof := sha3.NewSHAKE256()
+	_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+	_, _ = xof.Write(rootSeed[:])
+	_, _ = xof.Write(pByte[:])
+	_, _ = xof.Write(rootKeyContext[:])
+	_, _ = xof.Write(rhoPath[:])
+	_, _ = xof.Write(pathBytes)
+	_, _ = xof.Write(ctrBE[:])
+
+	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	if err != nil {
+		return nil, err
+	}
+	matA := fips204.ExpandA(rhoPath)
+	tRecomp := computePublicT(matA, s1, s2)
+	if tRecomp != partyPublicT[int(partyID)-1] {
+		return nil, fmt.Errorf("%w: recovered derived share T mismatch at pathCtr=%d", ErrInvalidMessage, pathCtr)
+	}
+
+	return buildKeyShare(
+		params,
+		walletInstanceID,
+		partyID,
+		pathCtr,
+		path,
+		pathBytes,
+		rhoPath,
+		chainCode,
+		rootKeyContext,
+		s1,
+		s2,
+		prfKey,
+		false,
+		[32]byte{},
+		partyPublicT,
+	)
+}

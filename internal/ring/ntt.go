@@ -116,7 +116,9 @@ func MatVecMulNTT(a Mat, v VecL) (out VecK) {
 }
 
 // NegacyclicMulInt computes exact integer product c * s in Z[X]/(X^256 + 1)
-// using int64 accumulators and panics on int32 overflow (impossible for valid bounded shares).
+// using int64 accumulators. Scoped strictly to protocol operands (weight-49 {-1,0,1}
+// challenge c multiplied by bounded secret shares <= 2 or t0 <= 4096, so |acc| <= 200,704);
+// NOT a general-purpose checked multiplier for arbitrary full-width int32 pairs.
 func NegacyclicMulInt(c, s IntPoly) (out IntPoly) {
 	for i := 0; i < N; i++ {
 		var acc int64

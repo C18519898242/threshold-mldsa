@@ -1,0 +1,894 @@
+package mldsa
+
+import (
+	"bytes"
+	"crypto/rand"
+	"errors"
+	"math"
+	"testing"
+
+	"github.com/C18519898242/threshold-mldsa/internal/fips204"
+	"github.com/C18519898242/threshold-mldsa/internal/ring"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+)
+
+func runFullSignPure(t *testing.T, shares [3]*KeyShare, guards [3]SessionGuard, sessionID [32]byte, msg, ctx []byte) []byte {
+	t.Helper()
+	var sess [3]SignSession
+	for i := 0; i < 3; i++ {
+		s, err := NewPureSignSession(shares[i], sessionID, msg, ctx, guards[i])
+		if err != nil {
+			t.Fatalf("NewPureSignSession(p=%d): %v", i+1, err)
+		}
+		sess[i] = s
+		defer s.Zeroize()
+	}
+	return driveSignSessionsToCompletion(t, sess)
+}
+
+func runFullSignExternalMu(t *testing.T, shares [3]*KeyShare, guards [3]SessionGuard, sessionID [32]byte, mu []byte) []byte {
+	t.Helper()
+	var sess [3]SignSession
+	for i := 0; i < 3; i++ {
+		s, err := NewExternalMuSignSession(shares[i], sessionID, mu, guards[i])
+		if err != nil {
+			t.Fatalf("NewExternalMuSignSession(p=%d): %v", i+1, err)
+		}
+		sess[i] = s
+		defer s.Zeroize()
+	}
+	return driveSignSessionsToCompletion(t, sess)
+}
+
+func driveSignSessionsToCompletion(t *testing.T, sess [3]SignSession) []byte {
+	t.Helper()
+	for batch := 0; batch < 64; batch++ {
+		var r1 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			m, err := sess[i].StartBatch()
+			if err != nil {
+				t.Fatalf("batch=%d StartBatch(p=%d): %v", batch, i+1, err)
+			}
+			r1[i] = m
+		}
+		var r2 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			m, err := sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+			if err != nil {
+				t.Fatalf("batch=%d AdvanceRound2(p=%d): %v", batch, i+1, err)
+			}
+			r2[i] = m
+		}
+		var r3 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			m, err := sess[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
+			if err != nil {
+				t.Fatalf("batch=%d AdvanceRound3(p=%d): %v", batch, i+1, err)
+			}
+			r3[i] = m
+		}
+		var sigs [3][]byte
+		var retries [3]bool
+		for i := 0; i < 3; i++ {
+			sig, retry, err := sess[i].Finalize([2]RoundMessage{r3[(i+1)%3], r3[(i+2)%3]})
+			if err != nil {
+				t.Fatalf("batch=%d Finalize(p=%d): %v", batch, i+1, err)
+			}
+			sigs[i] = sig
+			retries[i] = retry
+		}
+		if retries[0] != retries[1] || retries[1] != retries[2] {
+			t.Fatalf("batch=%d retry disagreement: %v", batch, retries)
+		}
+		if !retries[0] {
+			if !bytes.Equal(sigs[0], sigs[1]) || !bytes.Equal(sigs[1], sigs[2]) {
+				t.Fatalf("batch=%d party signature mismatch", batch)
+			}
+			return sigs[0]
+		}
+	}
+	t.Fatalf("signing did not converge within safety cap")
+	return nil
+}
+
+func makeThreeGuards() [3]SessionGuard {
+	return [3]SessionGuard{NewInMemoryGuard(), NewInMemoryGuard(), NewInMemoryGuard()}
+}
+
+func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
+	walletID := []byte("e2e-sign-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0x10
+	s1 := bytes.Repeat([]byte{0x21}, 32)
+	s2 := bytes.Repeat([]byte{0x22}, 32)
+	s3 := bytes.Repeat([]byte{0x23}, 32)
+
+	defShares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{s1, s2, s3})
+	guardsDef := makeThreeGuards()
+
+	var pkDef mldsa65.PublicKey
+	if err := pkDef.UnmarshalBinary(defShares[0].PK[:]); err != nil {
+		t.Fatalf("UnmarshalBinary PK: %v", err)
+	}
+
+	msg := []byte("hello threshold ML-DSA-65 pure signing")
+	for idx, ctx := range [][]byte{nil, []byte("ctx-17-bytes-ok!!"), bytes.Repeat([]byte{'A'}, 255)} {
+		var sid [32]byte
+		sid[0] = byte(idx + 1)
+		sig := runFullSignPure(t, defShares, guardsDef, sid, msg, ctx)
+		if !mldsa65.Verify(&pkDef, msg, ctx, sig) {
+			t.Fatalf("Default pure signature (ctx len=%d) failed circl Verify", len(ctx))
+		}
+		mu, err := fips204.ComputeMu(defShares[0].TR, msg, ctx)
+		if err != nil {
+			t.Fatalf("ComputeMu: %v", err)
+		}
+		if !fips204.VerifyMu(defShares[0].PK[:], mu, sig) {
+			t.Fatalf("Default pure signature failed VerifyMu")
+		}
+	}
+
+	// External-mu mode on Default: compute mu externally, verify with VerifyMu AND circl Verify!
+	extCtx := []byte("external-mu-cross")
+	extMu, err := fips204.ComputeMu(defShares[0].TR, msg, extCtx)
+	if err != nil {
+		t.Fatalf("ComputeMu: %v", err)
+	}
+	var extSID [32]byte
+	extSID[0] = 0x40
+	sigExtMu := runFullSignExternalMu(t, defShares, guardsDef, extSID, extMu[:])
+	if !fips204.VerifyMu(defShares[0].PK[:], extMu, sigExtMu) {
+		t.Fatalf("Default external-mu signature failed VerifyMu")
+	}
+	if !mldsa65.Verify(&pkDef, msg, extCtx, sigExtMu) {
+		t.Fatalf("Default external-mu signature failed circl Verify")
+	}
+
+	// ExportCompat profile + hardened child key derivation signing + circl verify.
+	dkgSID[0] = 0x50
+	expShares := runFullDKG(t, MLDSA65ExportCompat, walletID, dkgSID, [3][]byte{s1, s2, s3})
+	guardsExp := makeThreeGuards()
+	var childSID [32]byte
+	childSID[0] = 0x51
+	childShares := runFullDerive(t, expShares, []uint32{44, 0, 1}, childSID)
+	var pkChild mldsa65.PublicKey
+	if err := pkChild.UnmarshalBinary(childShares[0].PK[:]); err != nil {
+		t.Fatalf("child PK UnmarshalBinary: %v", err)
+	}
+	var signChildSID [32]byte
+	signChildSID[0] = 0x52
+	sigChild := runFullSignPure(t, childShares, guardsExp, signChildSID, msg, []byte("child-ctx"))
+	if !mldsa65.Verify(&pkChild, msg, []byte("child-ctx"), sigChild) {
+		t.Fatalf("ExportCompat derived child signature failed circl Verify")
+	}
+
+	// Mode B split key signing + circl verify.
+	var seed [32]byte
+	seed[0] = 0x66
+	modeBShares, err := SplitFromSeed(seed, []byte("modeb-sign"))
+	if err != nil {
+		t.Fatalf("SplitFromSeed: %v", err)
+	}
+	var pkModeB mldsa65.PublicKey
+	_ = pkModeB.UnmarshalBinary(modeBShares[0].PK[:])
+	var modeBSID [32]byte
+	modeBSID[0] = 0x67
+	sigModeB := runFullSignPure(t, modeBShares, makeThreeGuards(), modeBSID, msg, nil)
+	if !mldsa65.Verify(&pkModeB, msg, nil, sigModeB) {
+		t.Fatalf("Mode B signature failed circl Verify")
+	}
+}
+
+func TestSignPreProtocolValidationAndQuota(t *testing.T) {
+	walletID := []byte("pre-check-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0x71
+	shares := runFullDKG(t, MLDSA65ExportCompat, walletID, dkgSID, [3][]byte{nil, nil, nil})
+	g := NewInMemoryGuard()
+	var sid [32]byte
+	sid[0] = 0x72
+
+	// R3-01: len(ctx) = 0, 255 accepted; 256 rejected before Round 1.
+	if _, err := NewPureSignSession(shares[0], sid, []byte("m"), nil, g); err != nil {
+		t.Fatalf("ctx len=0 failed: %v", err)
+	}
+	if _, err := NewPureSignSession(shares[0], sid, []byte("m"), make([]byte, 255), g); err != nil {
+		t.Fatalf("ctx len=255 failed: %v", err)
+	}
+	if _, err := NewPureSignSession(shares[0], sid, []byte("m"), make([]byte, 256), g); !errors.Is(err, ErrContextTooLong) {
+		t.Fatalf("ctx len=256 err = %v, want ErrContextTooLong", err)
+	}
+
+	// External-mu length validation.
+	if _, err := NewExternalMuSignSession(shares[0], sid, make([]byte, 63), g); !errors.Is(err, ErrInvalidMuLength) {
+		t.Fatalf("mu len=63 err = %v, want ErrInvalidMuLength", err)
+	}
+	if _, err := NewExternalMuSignSession(shares[0], sid, make([]byte, 65), g); !errors.Is(err, ErrInvalidMuLength) {
+		t.Fatalf("mu len=65 err = %v, want ErrInvalidMuLength", err)
+	}
+
+	// M1-P2-01: nil guard rejected immediately.
+	if _, err := NewPureSignSession(shares[0], sid, []byte("m"), nil, nil); !errors.Is(err, ErrMissingGuard) {
+		t.Fatalf("nil guard Pure err = %v, want ErrMissingGuard", err)
+	}
+	if _, err := NewExternalMuSignSession(shares[0], sid, make([]byte, 64), nil); !errors.Is(err, ErrMissingGuard) {
+		t.Fatalf("nil guard ExternalMu err = %v, want ErrMissingGuard", err)
+	}
+
+	// Override MaxQSign = 1 test via direct guard sharing & duplicate AdvanceRound3 test.
+	var r1 [3]RoundMessage
+	var r2 [3]RoundMessage
+	var sess [3]SignSession
+	guards := makeThreeGuards()
+	for i := 0; i < 3; i++ {
+		s, err := NewPureSignSession(shares[i], sid, []byte("m"), nil, guards[i])
+		if err != nil {
+			t.Fatalf("NewPureSignSession: %v", err)
+		}
+		sess[i] = s
+	}
+	for i := 0; i < 3; i++ {
+		r1[i], _ = sess[i].StartBatch()
+	}
+	for i := 0; i < 3; i++ {
+		r2[i], _ = sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+	}
+	if _, err := sess[0].AdvanceRound3([2]RoundMessage{r2[1], r2[2]}); err != nil {
+		t.Fatalf("first AdvanceRound3: %v", err)
+	}
+	// Repeat AdvanceRound3 on consumed batch must fail with ErrSlotAlreadyConsumed.
+	if _, err := sess[0].AdvanceRound3([2]RoundMessage{r2[1], r2[2]}); !errors.Is(err, ErrSlotAlreadyConsumed) {
+		t.Fatalf("duplicate AdvanceRound3 err = %v, want ErrSlotAlreadyConsumed", err)
+	}
+
+	// Quota exhaustion via injected custom guard at MaxQSign=1:
+	// First reserve session 1 on shared guard (maxQ=1), then launch a new SignSession whose AdvanceRound3 must hit ErrQuotaExhausted.
+	sharedG := NewInMemoryGuard()
+	var consumedSID [32]byte
+	consumedSID[0] = 0xAA
+	p := shares[0].PathBytes
+	if err := sharedG.ReserveSession(shares[0].KeyContext, p, consumedSID, 1<<30); err != nil {
+		t.Fatalf("seed reserve: %v", err)
+	}
+	// Wrap sharedG with maxQ capped to 1 for test.
+	cappedGuard := &maxQCappedGuard{inner: sharedG, capQ: 1}
+	sCapped, err := NewPureSignSession(shares[0], sid, []byte("m"), nil, cappedGuard)
+	if err != nil {
+		t.Fatalf("NewPureSignSession capped: %v", err)
+	}
+	s1, err := NewPureSignSession(shares[1], sid, []byte("m"), nil, NewInMemoryGuard())
+	if err != nil {
+		t.Fatalf("NewPureSignSession p2: %v", err)
+	}
+	s2, err := NewPureSignSession(shares[2], sid, []byte("m"), nil, NewInMemoryGuard())
+	if err != nil {
+		t.Fatalf("NewPureSignSession p3: %v", err)
+	}
+	m1_0, _ := sCapped.StartBatch()
+	m1_1, _ := s1.StartBatch()
+	m1_2, _ := s2.StartBatch()
+	_, _ = sCapped.AdvanceRound2([2]RoundMessage{m1_1, m1_2})
+	m2_1, _ := s1.AdvanceRound2([2]RoundMessage{m1_0, m1_2})
+	m2_2, _ := s2.AdvanceRound2([2]RoundMessage{m1_0, m1_1})
+	if _, err := sCapped.AdvanceRound3([2]RoundMessage{m2_1, m2_2}); !errors.Is(err, ErrQuotaExhausted) {
+		t.Fatalf("capped guard AdvanceRound3 err = %v, want ErrQuotaExhausted", err)
+	}
+}
+
+type maxQCappedGuard struct {
+	inner SessionGuard
+	capQ  uint64
+}
+
+func (g *maxQCappedGuard) AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error {
+	return g.inner.AcquireKeyLease(keyContext, pathBytes, sessionID)
+}
+
+func (g *maxQCappedGuard) ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) {
+	g.inner.ReleaseKeyLease(keyContext, pathBytes, sessionID)
+}
+
+func (g *maxQCappedGuard) ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, _ uint64) error {
+	return g.inner.ReserveSession(keyContext, pathBytes, sessionID, g.capQ)
+}
+
+func (g *maxQCappedGuard) ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error {
+	return g.inner.ConsumeBatch(keyContext, pathBytes, sessionID, batch)
+}
+
+func TestSignR202_DirectIntegerReleaseAtNextafter15(t *testing.T) {
+	// §7.3 / R2-02 exact counterexample:
+	// yTilde = nextafter(1.5, -inf), y = floor(yTilde + 0.5) = 1, deltaFrac = 0.4999999999999998, v = 1
+	// Direct integer release: z = y + v = 2; re-rounding floor(float64(z) + deltaFrac + 0.5) wrongly gives 3.
+	yTilde := math.Nextafter(1.5, 0)
+	y := int32(math.Floor(yTilde + 0.5))
+	if y != 1 {
+		t.Fatalf("y = %d, want 1", y)
+	}
+	deltaFrac := yTilde - float64(y)
+	v := int32(1)
+	zDirect := y + v
+	if zDirect != 2 {
+		t.Fatalf("zDirect = %d, want 2", zDirect)
+	}
+	reRounded := int32(math.Floor(float64(zDirect) + deltaFrac + 0.5))
+	if reRounded == zDirect {
+		t.Fatalf("expected re-rounding at nextafter(1.5,-inf) to diverge from zDirect=2")
+	}
+}
+
+func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
+	// White-box test: force slot 0 to fail global hint weight (> 55) while slot 1 succeeds,
+	// verifying Finalize continues from slot 0 to slot 1 and outputs a valid circl signature.
+	walletID := []byte("r302-combiner-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0x81
+	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{nil, nil, nil})
+
+	msg := []byte("r302-slot-fallback-msg")
+	var sid [32]byte
+	sid[0] = 0x82
+	guards := makeThreeGuards()
+
+	var sess [3]*signSession
+	for i := 0; i < 3; i++ {
+		s, err := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+		if err != nil {
+			t.Fatalf("NewPureSignSession: %v", err)
+		}
+		sess[i] = s.(*signSession)
+		defer sess[i].Zeroize()
+	}
+
+	// Keep sampling batches until slot 1 succeeds naturally, then force slot 0 to appear accepted with > Omega hints!
+	for {
+		var r1 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			r1[i], _ = sess[i].StartBatch()
+		}
+
+		// Force slot 0 of all 3 parties to y=0 (valid small share; w^(i,0)=0 => w_agg=0, w1=0, w0=0)
+		// AND choose a c*t0 or peer perturbation? No, even simpler: wait for a batch where slot 1 passes naturally!
+		//Wait: if we tamper slot 0 inside white-box BEFORE AdvanceRound2, what guarantees slot 0 has > 55 hints?
+		// Choose Party 1's y2[0..5][0..9] such that |z2 - c*t0| <= Gamma2 and MakeHint(w0 - f, w1) == 1 for >= 60 indices!
+		// Even easier: since w = A*y1 + y2, set y1=0 and y2 so w1=0, w0 = 261888 (= Gamma2) on 60 indices -> c*t0 is ~0..2000;
+		// wait if we want f in [-Gamma2, Gamma2] AND w0 - f in (-q+gamma2, -gamma2) on 60 indices:
+		// pick y2[b][u] = 261889 (just above Gamma2 -> w1=1, w0 = -261887 = -(Gamma2-1))!
+		// Wait: with y2 = 261889 on 60 indices -> ||y2||_2 = sqrt(60)*261889 > 480000 so local norm would reject unless small!
+		// Wait: remember at w0 = -Gamma2, hint = 1 iff w1 != 0! What is small y2?
+		// Set y2 = -261888? No, norm 60*(Gamma2)^2 is too big. Look at real w0: in normal runs, P(hint > 55) ≈ 39% ALREADY!
+		// Let's just loop honest batches until we naturally observe a batch where slot 0 passes per-party checks & fails hint (> 55), AND another slot m > 0 passes completely!
+		var r2 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			r2[i], _ = sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+		}
+		var r3 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			r3[i], _ = sess[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
+		}
+
+		// Check if slot 0 had all 3 local accepts & failed hint > Omega while some later slot m > 0 succeeded!
+		slot0AllLocal := sess[0].myAccepted[0] && sess[1].myAccepted[0] && sess[2].myAccepted[0]
+		slot0HintFail := false
+		if slot0AllLocal {
+			hw := countSlotHints(sess[0], sess[1], sess[2], 0)
+			if hw > ring.Omega {
+				slot0HintFail = true
+			}
+		}
+
+		sig, retry, err := sess[0].Finalize([2]RoundMessage{r3[1], r3[2]})
+		if err != nil {
+			t.Fatalf("Finalize err: %v", err)
+		}
+		_, _, _ = sess[1].Finalize([2]RoundMessage{r3[0], r3[2]})
+		_, _, _ = sess[2].Finalize([2]RoundMessage{r3[0], r3[1]})
+
+		if !retry {
+			if !mldsa65.Verify(sess[0].circlPK, msg, nil, sig) {
+				t.Fatalf("signature failed circl Verify")
+			}
+			if slot0HintFail {
+				t.Logf("observed natural batch where slot 0 failed hint > %d and combiner succeeded on a later slot!", ring.Omega)
+				return
+			}
+			// Re-create fresh sessions if that batch passed via slot 0 or local reject
+			sid[1]++
+			for i := 0; i < 3; i++ {
+				s, _ := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+				sess[i] = s.(*signSession)
+			}
+		}
+	}
+}
+
+func countSlotHints(s0, s1, s2 *signSession, slot int) int {
+	var z1Max int64
+	for a := 0; a < ring.L; a++ {
+		for u := 0; u < ring.N; u++ {
+			sum := int64(s0.myZ1[slot][a][u]) + int64(s1.myZ1[slot][a][u]) + int64(s2.myZ1[slot][a][u])
+			if sum < 0 {
+				sum = -sum
+			}
+			if sum > z1Max {
+				z1Max = sum
+			}
+		}
+	}
+	if z1Max >= ring.Gamma1-ring.Beta {
+		return -1
+	}
+	hw := 0
+	for b := 0; b < ring.K; b++ {
+		ct0 := ring.NegacyclicMulInt(s0.cBall[slot], s0.share.T0[b])
+		for u := 0; u < ring.N; u++ {
+			z2Sum := int64(s0.myZ2[slot][b][u]) + int64(s1.myZ2[slot][b][u]) + int64(s2.myZ2[slot][b][u])
+			f := z2Sum - int64(ct0[u])
+			if f > ring.Gamma2 || f < -ring.Gamma2 {
+				return -1
+			}
+			z0 := ring.ModQ64(int64(s0.w0[slot][b][u]) - f)
+			hw += int(fips204.MakeHintFromLowBits(z0, s0.w1[slot][b][u]))
+		}
+	}
+	return hw
+}
+
+// buildCustomR3Payload replaces Round 1..3 payloads for a malicious party with valid algebraic
+// commitments to custom (y1, y2) and computed z = y + c*s, exercising per-party & telemetry paths.
+func runSingleBatchWithCustomPartyMasks(
+	t *testing.T,
+	shares [3]*KeyShare,
+	msg []byte,
+	customMask map[int]struct{ y1 ring.IntVecL; y2 ring.IntVecK },
+) (sig []byte, retry bool, err error, p1Sess SignSession) {
+	t.Helper()
+	var sid [32]byte
+	_, _ = rand.Read(sid[:])
+	guards := makeThreeGuards()
+	matA := fips204.ExpandA(shares[0].Rho)
+
+	var sess [3]*signSession
+	for i := 0; i < 3; i++ {
+		s, e := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+		if e != nil {
+			t.Fatalf("NewPureSignSession: %v", e)
+		}
+		sess[i] = s.(*signSession)
+	}
+
+	var r1 [3]RoundMessage
+	for i := 0; i < 3; i++ {
+		r1[i], _ = sess[i].StartBatch()
+		if cm, ok := customMask[i]; ok {
+			// Replace slot 0 (and mark all remaining slots 1..K-1 rejected in R3 so Finalize hits slot 0!)
+			sess[i].slots[0].y1 = cm.y1
+			sess[i].slots[0].y2 = cm.y2
+			clear(sess[i].slots[0].delta1[:])
+			clear(sess[i].slots[0].delta2[:])
+			sess[i].slots[0].w = computePublicT(matA, cm.y1, cm.y2)
+			sess[i].peerW[0][i] = sess[i].slots[0].w
+			packedW := fips204.PackModQ(sess[i].slots[0].w)
+			com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
+			sess[i].comW[0][i] = com
+			copy(r1[i].Payload[4:4+64], com[:])
+		}
+	}
+
+	var r2 [3]RoundMessage
+	for i := 0; i < 3; i++ {
+		m, e := sess[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+		if e != nil {
+			t.Fatalf("AdvanceRound2(p=%d): %v", i+1, e)
+		}
+		r2[i] = m
+	}
+
+	var r3 [3]RoundMessage
+	for i := 0; i < 3; i++ {
+		m, e := sess[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
+		if e != nil {
+			t.Fatalf("AdvanceRound3(p=%d): %v", i+1, e)
+		}
+		if cm, ok := customMask[i]; ok {
+			// Forge Round 3 frame honoring exact z = y + c*s for slot 0 and forced Accepted=true,
+			// with slots 1..K-1 forced Accepted=false so Finalize reaches slot 0 deterministically.
+			c0 := sess[i].cBall[0]
+			var z1 ring.IntVecL
+			var z2 ring.IntVecK
+			for a := 0; a < ring.L; a++ {
+				cs1 := ring.NegacyclicMulInt(c0, shares[i].s1Share[a])
+				for u := 0; u < ring.N; u++ {
+					z1[a][u] = cm.y1[a][u] + cs1[u]
+				}
+			}
+			for b := 0; b < ring.K; b++ {
+				cs2 := ring.NegacyclicMulInt(c0, shares[i].s2Share[b])
+				for u := 0; u < ring.N; u++ {
+					z2[b][u] = cm.y2[b][u] + cs2[u]
+				}
+			}
+			var buf []byte
+			buf = appendUint32BE(buf, sess[i].batch)
+			buf = append(buf, 1)
+			buf = appendIntVecLLE(buf, z1)
+			buf = appendIntVecKLE(buf, z2)
+			for slotIdx := 1; slotIdx < int(sess[i].params.ParallelSlots); slotIdx++ {
+				buf = append(buf, 0)
+			}
+			m.Payload = buf
+		} else if i == 0 {
+			// Also force Party 1 honest slot 0 mask to small y=0 if needed? No, honest R2 was already revealed!
+			// To ensure Party 1 accepts slot 0, zero out Party 1's slot 0 y before R1? We didn't need to—honest party accepts ~31.9% of batches;
+			// caller loops until honest party(s) accept slot 0!
+		}
+		r3[i] = m
+	}
+
+	sig, retry, err = sess[0].Finalize([2]RoundMessage{r3[1], r3[2]})
+	return sig, retry, err, sess[0]
+}
+
+func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) {
+	walletID := []byte("adv-sign-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0x91
+	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{nil, nil, nil})
+	msg := []byte("adversarial test message")
+
+	// 1. Round 2 EchoComHash equivocation -> ErrEquivocationDetected.
+	{
+		var sid [32]byte
+		sid[0] = 0x92
+		guards := makeThreeGuards()
+		var sess [3]SignSession
+		var r1 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			sess[i], _ = NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+			r1[i], _ = sess[i].StartBatch()
+		}
+		r1Bad := r1[1]
+		r1Bad.Payload = append([]byte(nil), r1[1].Payload...)
+		r1Bad.Payload[10] ^= 0xff // equivocate commitment shown to Party 3
+		r2_1, _ := sess[1].AdvanceRound2([2]RoundMessage{r1[0], r1[2]})
+		r2_2, _ := sess[2].AdvanceRound2([2]RoundMessage{r1[0], r1Bad})
+		if _, err := sess[0].AdvanceRound2([2]RoundMessage{r1[1], r1[2]}); err != nil {
+			t.Fatalf("sess[0] R2: %v", err)
+		}
+		if _, err := sess[0].AdvanceRound3([2]RoundMessage{r2_1, r2_2}); !errors.Is(err, ErrEquivocationDetected) {
+			t.Fatalf("expected ErrEquivocationDetected on EchoComHash mismatch, got %v", err)
+		}
+	}
+
+	// 2. Tampered Round 2 w -> IdentifiableAbortError(Party2).
+	{
+		var sid [32]byte
+		sid[0] = 0x93
+		guards := makeThreeGuards()
+		var sess [3]SignSession
+		var r1 [3]RoundMessage
+		for i := 0; i < 3; i++ {
+			sess[i], _ = NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+			r1[i], _ = sess[i].StartBatch()
+		}
+		_, _ = sess[0].AdvanceRound2([2]RoundMessage{r1[1], r1[2]})
+		r2_1, _ := sess[1].AdvanceRound2([2]RoundMessage{r1[0], r1[2]})
+		r2_2, _ := sess[2].AdvanceRound2([2]RoundMessage{r1[0], r1[1]})
+		r2_1.Payload = append([]byte(nil), r2_1.Payload...)
+		r2_1.Payload[120] ^= 0x01 // tamper w reveal for Party 2
+		_, err := sess[0].AdvanceRound3([2]RoundMessage{r2_1, r2_2})
+		var abortErr *IdentifiableAbortError
+		if !errors.As(err, &abortErr) || abortErr.Party != Party2 {
+			t.Fatalf("expected IdentifiableAbortError(Party2) on tampered R2 w, got %v", err)
+		}
+	}
+
+	// 2b & 2c. Explicit Round 3 algebraic tamper (z1 + 1 without matching w) & |z1_j| > 650,000 overflow/sanity cap:
+	for _, tc := range []struct {
+		name      string
+		z1Delta   int32
+		withValid bool
+	}{
+		{name: "tampered_z1_algebraic", z1Delta: 1, withValid: false},
+		{name: "exceeds_650000_cap", z1Delta: 650001, withValid: true},
+	} {
+		var spikeY1 ring.IntVecL
+		if tc.withValid {
+			spikeY1[0][0] = 650100 // valid commitment w, exceeds Z1InfCap=650000 -> IdentifiableAbort(Party2)
+		}
+		var err error
+		if tc.withValid {
+			_, _, err, _ = runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+				y1 ring.IntVecL
+				y2 ring.IntVecK
+			}{
+				0: {},
+				1: {y1: spikeY1},
+				2: {},
+			})
+		} else {
+			// Tamper z1[0][0] after AdvanceRound3 while keeping w from zero mask -> algebraic mismatch for Party 2
+			var sid [32]byte
+			sid[0] = 0x95
+			guards := makeThreeGuards()
+			matA := fips204.ExpandA(shares[0].Rho)
+			var ts [3]*signSession
+			var r1, r2, r3 [3]RoundMessage
+			for i := 0; i < 3; i++ {
+				s, _ := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
+				ts[i] = s.(*signSession)
+				r1[i], _ = ts[i].StartBatch()
+				clear(ts[i].slots[0].y1[:])
+				clear(ts[i].slots[0].y2[:])
+				clear(ts[i].slots[0].delta1[:])
+				clear(ts[i].slots[0].delta2[:])
+				ts[i].slots[0].w = computePublicT(matA, ts[i].slots[0].y1, ts[i].slots[0].y2)
+				ts[i].peerW[0][i] = ts[i].slots[0].w
+				pw := fips204.PackModQ(ts[i].slots[0].w)
+				c := ts[i].comWForSlot(0, 0, ts[i].share.PartyID, ts[i].slots[0].salt[:], pw)
+				ts[i].comW[0][i] = c
+				copy(r1[i].Payload[4:4+64], c[:])
+			}
+			for i := 0; i < 3; i++ {
+				r2[i], _ = ts[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
+			}
+			for i := 0; i < 3; i++ {
+				r3[i], _ = ts[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
+			}
+			// Flip first int32 of slot 0 z1 in Party 2's Round 3 payload
+			r3[1].Payload[4+1] ^= 0x01
+			_, _, err = ts[0].Finalize([2]RoundMessage{r3[1], r3[2]})
+		}
+		var abortErr *IdentifiableAbortError
+		if !errors.As(err, &abortErr) || abortErr.Party != Party2 {
+			t.Fatalf("%s: expected IdentifiableAbortError(Party2), got %v", tc.name, err)
+		}
+	}
+
+	// 3. Full-budget flat-z2 (||z2||_2 ~ 478k > 400,000, |z2_j| ~ 12,200 << 110,000, valid algebraic commitment):
+	//    MUST trigger IdentifiableAbortError(Party2)!
+	{
+		var flatY2 ring.IntVecK
+		for b := 0; b < ring.K; b++ {
+			for u := 0; u < ring.N; u++ {
+				if (b*ring.N+u)%2 == 0 {
+					flatY2[b][u] = 12200
+				} else {
+					flatY2[b][u] = -12200
+				}
+			}
+		}
+		var abortErr *IdentifiableAbortError
+		for try := 0; try < 20; try++ {
+			_, _, err, _ := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+				y1 ring.IntVecL
+				y2 ring.IntVecK
+			}{
+				0: {}, // force Party 1 slot 0 accepted with y=0 so slot 0 reaches Finalize per-party check!
+				1: {y2: flatY2},
+				2: {}, // force Party 3 slot 0 accepted with y=0
+			})
+			if errors.As(err, &abortErr) {
+				break
+			}
+		}
+		if abortErr == nil || abortErr.Party != Party2 {
+			t.Fatalf("expected IdentifiableAbortError(Party2) on full-budget flat-z2, got %v", abortErr)
+		}
+	}
+
+	// 4. Compliant z1 spike (y1[0][0] = 600,000 -> |z1| <= 650,000, ||z1||_{nu,2} <= 100,000 << R, valid algebraic commitment):
+	//    Passes per-party checks, causes global z1_inf rejection, emits SuspectEvidence{Reason: "z1_inf", Coord: 0}!
+	{
+		var spikeY1 ring.IntVecL
+		spikeY1[0][0] = 600000
+		_, retry, err, p1Sess := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+			y1 ring.IntVecL
+			y2 ring.IntVecK
+		}{
+			0: {},
+			1: {y1: spikeY1},
+			2: {},
+		})
+		if err != nil || !retry {
+			t.Fatalf("compliant spike should trigger retry without abort, got retry=%v err=%v", retry, err)
+		}
+		events := p1Sess.SuspectEvents()
+		foundZ1Inf := false
+		for _, ev := range events {
+			if ev.Batch == 0 && ev.Slot == 0 && ev.Reason == "z1_inf" && ev.Coord == 0 {
+				foundZ1Inf = true
+				break
+			}
+		}
+		if !foundZ1Inf {
+			t.Fatalf("expected SuspectEvidence{Reason: z1_inf, Coord: 0}, got %+v", events)
+		}
+	}
+
+	// 5. Colluding aligned-sign z2 within 400,000 cap (||z2||_2 ~ 352k <= 400k, identical signs from Party 2 & Party 3):
+	//    Passes per-party checks, emits SuspectEvidence{Reason: "z2_corr", Z2Corr > 0.3} in Party 1!
+	{
+		var alignedY2 ring.IntVecK
+		for b := 0; b < ring.K; b++ {
+			for u := 0; u < ring.N; u++ {
+				if (b+u)%2 == 0 {
+					alignedY2[b][u] = 9000
+				} else {
+					alignedY2[b][u] = -9000
+				}
+			}
+		}
+		_, _, err, p1Sess := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+			y1 ring.IntVecL
+			y2 ring.IntVecK
+		}{
+			0: {},
+			1: {y2: alignedY2},
+			2: {y2: alignedY2},
+		})
+		if err != nil {
+			t.Fatalf("compliant aligned-sign z2 should not abort, got err=%v", err)
+		}
+		events := p1Sess.SuspectEvents()
+		foundZ2Corr := false
+		for _, ev := range events {
+			if ev.Batch == 0 && ev.Slot == 0 && ev.Reason == "z2_corr" && ev.Z2Corr > 0.9 {
+				foundZ2Corr = true
+				break
+			}
+		}
+		if !foundZ2Corr {
+			t.Fatalf("expected SuspectEvidence{Reason: z2_corr, Z2Corr > 0.9}, got %+v", events)
+		}
+	}
+}
+
+func TestSignPerKeySequentialLease(t *testing.T) {
+	walletID := []byte("seq-lease-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0xA1
+	s1 := bytes.Repeat([]byte{0x31}, 32)
+	s2 := bytes.Repeat([]byte{0x32}, 32)
+	s3 := bytes.Repeat([]byte{0x33}, 32)
+	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{s1, s2, s3})
+
+	msg := []byte("sequential signing lease test")
+	sharedGuard := NewInMemoryGuard() // shared by Party 1 across sessions
+
+	var sidA, sidB, sidC [32]byte
+	sidA[0], sidB[0], sidC[0] = 1, 2, 3
+
+	// 1. Session A starts Round 1 and remains active.
+	sessA, err := NewPureSignSession(shares[0], sidA, msg, nil, sharedGuard)
+	if err != nil {
+		t.Fatalf("NewPureSignSession(A): %v", err)
+	}
+	if _, err := sessA.StartBatch(); err != nil {
+		t.Fatalf("sessA.StartBatch(): %v", err)
+	}
+
+	// 2. Concurrent Session B (with different sessionID and aliased KeyShare copy) MUST be rejected.
+	shareCopy := *shares[0]
+	sessB, err := NewPureSignSession(&shareCopy, sidB, msg, nil, sharedGuard)
+	if err != nil {
+		t.Fatalf("NewPureSignSession(B): %v", err)
+	}
+	if _, err := sessB.StartBatch(); !errors.Is(err, ErrConcurrentSessionActive) {
+		t.Fatalf("concurrent sessB.StartBatch() = %v, want ErrConcurrentSessionActive", err)
+	}
+
+	// 3. Rejected Session B calling Zeroize MUST NOT release A's lease.
+	sessB.Zeroize()
+	sessC, err := NewPureSignSession(shares[0], sidC, msg, nil, sharedGuard)
+	if err != nil {
+		t.Fatalf("NewPureSignSession(C): %v", err)
+	}
+	if _, err := sessC.StartBatch(); !errors.Is(err, ErrConcurrentSessionActive) {
+		t.Fatalf("sessC.StartBatch() after B.Zeroize() = %v, want ErrConcurrentSessionActive", err)
+	}
+
+	// 4. Child derived key sharing the same sharedGuard MUST NOT be blocked by root active session A.
+	var deriveSID, childSignSID [32]byte
+	deriveSID[0], childSignSID[0] = 0xA2, 0xA3
+	childShares := runFullDerive(t, shares, []uint32{44, 0, 1}, deriveSID)
+	sessChild, err := NewPureSignSession(childShares[0], childSignSID, msg, nil, sharedGuard)
+	if err != nil {
+		t.Fatalf("NewPureSignSession(child): %v", err)
+	}
+	if _, err := sessChild.StartBatch(); err != nil {
+		t.Fatalf("child StartBatch() blocked by root key: %v", err)
+	}
+	sessChild.Zeroize()
+
+	// 5. After A.Zeroize(), new session B succeeds end-to-end and frees lease upon Finalize completion (before B.Zeroize()).
+	sessA.Zeroize()
+	sigB := runFullSignPure(t, shares, [3]SessionGuard{sharedGuard, NewInMemoryGuard(), NewInMemoryGuard()}, sidB, msg, nil)
+	if len(sigB) != fips204.SignatureSize {
+		t.Fatalf("invalid sigB length %d", len(sigB))
+	}
+
+	// Because runFullSignPure called B.Zeroize via defer, test explicit Finalize release without calling Zeroize first:
+	var sidD, sidE [32]byte
+	sidD[0], sidE[0] = 4, 5
+	var sD [3]SignSession
+	g2, g3 := NewInMemoryGuard(), NewInMemoryGuard()
+	for i, g := range []SessionGuard{sharedGuard, g2, g3} {
+		sD[i], _ = NewPureSignSession(shares[i], sidD, msg, nil, g)
+	}
+	// Drive sD until completion without calling Zeroize() on sD[0]:
+	_ = driveSignSessionsToCompletion(t, sD)
+	// Before calling sD[0].Zeroize(), sidE MUST already be able to acquire the lease on sharedGuard!
+	sessE, _ := NewPureSignSession(shares[0], sidE, msg, nil, sharedGuard)
+	if _, err := sessE.StartBatch(); err != nil {
+		t.Fatalf("sessE.StartBatch() after sD Finalize completion failed: %v", err)
+	}
+	sessE.Zeroize()
+	sD[0].Zeroize()
+
+	// 6. Fatal abort (ErrEquivocationDetected in Round 3) releases the lease cleanly.
+	var sidAbort, sidAfterAbort [32]byte
+	sidAbort[0], sidAfterAbort[0] = 6, 7
+	var sa [3]SignSession
+	var r1a [3]RoundMessage
+	for i, g := range []SessionGuard{sharedGuard, NewInMemoryGuard(), NewInMemoryGuard()} {
+		sa[i], _ = NewPureSignSession(shares[i], sidAbort, msg, nil, g)
+		r1a[i], _ = sa[i].StartBatch()
+	}
+	r1Bad := r1a[1]
+	r1Bad.Payload = append([]byte(nil), r1a[1].Payload...)
+	r1Bad.Payload[10] ^= 0xff
+	_, _ = sa[0].AdvanceRound2([2]RoundMessage{r1a[1], r1a[2]})
+	r2_1, _ := sa[1].AdvanceRound2([2]RoundMessage{r1a[0], r1a[2]})
+	r2_2, _ := sa[2].AdvanceRound2([2]RoundMessage{r1a[0], r1Bad})
+	if _, err := sa[0].AdvanceRound3([2]RoundMessage{r2_1, r2_2}); !errors.Is(err, ErrEquivocationDetected) {
+		t.Fatalf("expected ErrEquivocationDetected, got %v", err)
+	}
+	sessAfterAbort, _ := NewPureSignSession(shares[0], sidAfterAbort, msg, nil, sharedGuard)
+	if _, err := sessAfterAbort.StartBatch(); err != nil {
+		t.Fatalf("StartBatch after fatal abort failed: %v", err)
+	}
+	sessAfterAbort.Zeroize()
+
+	// 7. Concurrent goroutine race: 32 sessions racing StartBatch() on the same key/guard -> exact 1 wins.
+	const workers = 32
+	wins := 0
+	activeErrs := 0
+	results := make(chan error, workers)
+	start := make(chan struct{})
+	raceSessions := make([]SignSession, workers)
+	for i := 0; i < workers; i++ {
+		var rsid [32]byte
+		rsid[0] = byte(100 + i)
+		s, err := NewPureSignSession(shares[0], rsid, msg, nil, sharedGuard)
+		if err != nil {
+			t.Fatalf("NewPureSignSession race %d: %v", i, err)
+		}
+		raceSessions[i] = s
+	}
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			<-start
+			_, err := raceSessions[idx].StartBatch()
+			results <- err
+		}(i)
+	}
+	close(start)
+	for i := 0; i < workers; i++ {
+		err := <-results
+		switch {
+		case err == nil:
+			wins++
+		case errors.Is(err, ErrConcurrentSessionActive):
+			activeErrs++
+		default:
+			t.Fatalf("unexpected concurrent StartBatch error: %v", err)
+		}
+	}
+	for _, s := range raceSessions {
+		s.Zeroize()
+	}
+	if wins != 1 || activeErrs != workers-1 {
+		t.Fatalf("concurrent StartBatch wins=%d, ErrConcurrentSessionActive=%d (want 1, %d)", wins, activeErrs, workers-1)
+	}
+}

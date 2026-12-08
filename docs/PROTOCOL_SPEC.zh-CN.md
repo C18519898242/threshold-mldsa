@@ -319,11 +319,17 @@ var (
 	ErrEmptyPath                = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow          = errors.New("mldsa: uint32 counter or length overflow")
 	ErrExceedsStandardEta       = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
+	ErrMissingGuard             = errors.New("mldsa: non-nil shared SessionGuard is required")
+	ErrConcurrentSessionActive  = errors.New("mldsa: another signing session is already active for this key")
 )
 
-// SessionGuard 执行 §2.2 不可回滚配额预留与原子批次消费屏障；
-// 纯状态机调用方传入 nil 时默认使用会话级 InMemoryGuard，生产宿主可注入持久化实现。
+// SessionGuard 执行 §2.2 同密钥串行租约、不可回滚配额预留与原子批次消费屏障。
+// 签名构造器强制要求传入非空且在同一方/同密钥跨会话复用的 SessionGuard（传入 nil 报 ErrMissingGuard）；
+// SignSession 在 StartBatch 获取同密钥排他租约（并发会话报 ErrConcurrentSessionActive），并在完成、致命 abort 或 Zeroize 时由持有者释放。
+// batch < MaxBatches 由 SignSession 执行。NewInMemoryGuard 仅在同一共享实例内线程安全（限测试/单进程演示）。
 type SessionGuard interface {
+	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
+	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)
 	ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, maxQ uint64) error
 	ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error
 }

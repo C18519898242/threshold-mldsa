@@ -374,11 +374,18 @@ var (
 	ErrEmptyPath                 = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow           = errors.New("mldsa: uint32 counter or length overflow")
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
+	ErrMissingGuard              = errors.New("mldsa: non-nil shared SessionGuard is required")
+	ErrConcurrentSessionActive   = errors.New("mldsa: another signing session is already active for this key")
 )
 
-// SessionGuard enforces §2.2 non-rollbackable quota reservation and atomic batch consumption boundaries.
-// Pure state-machine callers may pass nil to use an isolated per-session InMemoryGuard, or supply a durable host implementation.
+// SessionGuard enforces §2.2 per-key sequential lease, non-rollbackable quota reservation, and atomic batch consumption boundaries.
+// Signing constructors REQUIRE a non-nil SessionGuard shared across all sessions for the same party/key
+// (returning ErrMissingGuard if nil); SignSession acquires an exclusive key lease via AcquireKeyLease on StartBatch
+// (returning ErrConcurrentSessionActive on concurrent sessions) and releases it on completion, fatal abort, or Zeroize.
+// batch < MaxBatches bounds are enforced by SignSession. NewInMemoryGuard is thread-safe within one shared instance (demos/tests only).
 type SessionGuard interface {
+	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
+	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)
 	ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, maxQ uint64) error
 	ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error
 }

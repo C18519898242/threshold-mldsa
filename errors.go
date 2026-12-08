@@ -33,6 +33,8 @@ var (
 	ErrEmptyPath                = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow          = errors.New("mldsa: uint32 counter or length overflow")
 	ErrExceedsStandardEta       = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
+	ErrMissingGuard             = errors.New("mldsa: non-nil shared SessionGuard is required")
+	ErrConcurrentSessionActive  = errors.New("mldsa: another signing session is already active for this key")
 	ErrInvalidMessage           = errors.New("mldsa: invalid protocol message")
 )
 
