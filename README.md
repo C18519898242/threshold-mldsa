@@ -1,70 +1,73 @@
 # threshold-mldsa
 
-Go 语言的后量子门限签名（**Threshold ML-DSA / NIST FIPS 204**）实验性密码库（计划模块路径 `github.com/C18519898242/threshold-mldsa`）。
+**English** | [简体中文](README.zh-CN.md)
 
-本项目采用**纯无 I/O 状态机**设计，不耦合网络传输或持久化存储，既可作为独立的 Go 密码学库被其他项目引用与审计，也面向 [`mpc-node-api`](../mpc-node-api) 与 [`go-mpc-sdk`](../go-mpc-sdk) 的多方计算（MPC）节点集成。
+An experimental Go cryptography library for post-quantum **Threshold ML-DSA (NIST FIPS 204)** signatures (planned module path `github.com/C18519898242/threshold-mldsa`).
+
+Designed as a **pure, I/O-free state machine** with no networking or storage coupling, it can be embedded and audited as a standalone Go library and is built to integrate with [`mpc-node-api`](https://github.com/C18519898242/mpc-node-api) and [`go-mpc-sdk`](https://github.com/C18519898242/go-mpc-sdk).
 
 ---
 
 > [!WARNING]
-> **安全声明（Experimental Notice）**
+> **Experimental Notice**
 >
-> 本项目目前处于**早期实验与协议验证阶段**，**尚未经过独立第三方密码学安全审计，请勿直接用于生产环境**。
-> 格密码多方计算对拒绝采样分布、承诺掩码防泄露以及单次随机数（Nonce）状态防复用高度敏感，当前版本仅用于协议研究、交叉验证与架构预研。
+> This repository is in an **early experimental and protocol-validation stage**. It has **not undergone an independent third-party cryptographic security audit** and **must not be used in production**.
+> Lattice-based MPC is highly sensitive to rejection-sampling distributions, commitment mask leakage, and single-use nonce state enforcement. Use only for research, cross-verification, and architecture prototyping.
 
 ---
 
-## 核心目标与设计定位
+## Goals & Design Scope
 
-- **优先落地 3-of-3（3 签 3）门限 ML-DSA**：基于纯加法秘密共享（无拉格朗日系数膨胀），协议状态机清晰可控，产出的签名**与标准 FIPS 204 验证器逐比特兼容**（可直接使用未修改的官方 `github.com/cloudflare/circl/sign/mldsa` 进行验签）。
-- **参数化支持 ML-DSA-44 / ML-DSA-65 / ML-DSA-87**：底层环算子与协议流程全参数化；其中 **ML-DSA-65**（$\eta = 4$）作为首选主验证档位，在无 Trusted Dealer 的 3-of-3 分布式建钥（DKG）下，三方短向量分片之和天然落入标准 $\eta$ 边界内，可直接导出标准展开私钥。
-- **完整标准私钥导出与导入**：支持将三方分片聚合还原为标准 FIPS 204 展开私钥格式（以及支持 Trusted Dealer 拆片 / 外部标准私钥导入），方便使用原生 `cloudflare/circl` 进行双向交叉验证与离线灾难恢复。
-- **分布式硬化路径派生（`chainPath`）与助记词根种子备份**：支持各节点基于独立助记词 / 根种子按路径确定性派生子分片，实现“一份根备份恢复全量历史子地址”（注：受格密码短向量范数约束，ML-DSA 不支持椭圆曲线 BIP32 非硬化 `xpub` 离线派生，首次查询新 `chainPath` 公钥需三方轻量聚合一次）。
-- **纯无 I/O 状态机架构**：核心库零网络、零数据库依赖，只输入/输出协议轮次消息与状态对象，便于独立密码审查、单元测试压测及后续按标准演进平滑替换。
+- **3-of-3 Threshold ML-DSA First**: Uses pure additive secret sharing (avoiding Lagrange coefficient blow-up) for a clean, controllable state machine. Output signatures are **bit-for-bit compatible with standard FIPS 204 verifiers** (verifiable directly by unmodified `github.com/cloudflare/circl/sign/mldsa`).
+- **Parameterized Support for ML-DSA-44 / ML-DSA-65 / ML-DSA-87**: All ring arithmetic and protocol flows are parameterized across the three FIPS 204 security levels. **ML-DSA-65** ($\eta = 4$) is the primary target because summed 3-of-3 DKG short-vector shares naturally stay within the standard $\eta$ bound, allowing direct export to standard expanded private keys.
+- **Standard Private Key Export & Import**: Supports aggregating the three shares into a standard FIPS 204 expanded private key (as well as Trusted Dealer splitting / external standard private key import) for two-way cross-verification against upstream `cloudflare/circl` and offline disaster recovery.
+- **Distributed Hardened Derivation (`chainPath`) & Mnemonic Seed Backup**: Each party can deterministically derive child shares from its own mnemonic/root seed along a path so one root backup restores all historical addresses. *(Due to lattice short-vector norm bounds, ML-DSA does not support non-hardened BIP32 `xpub` offline derivation; querying a new `chainPath` public key for the first time requires a lightweight 3-party aggregation.)*
+- **Pure I/O-Free State Machine**: Zero network or database dependencies—only protocol round messages and explicit state transitions, making independent security review, unit/benchmark testing, and future standard upgrades straightforward.
 
 ---
 
-## 支持的参数集对照
+## Supported Parameter Sets
 
-| 参数集 | 矩阵维度 $(k, \ell)$ | NIST 安全等级 | $\eta$ | 公钥大小 | 展开私钥大小 | 签名大小 | 3-of-3 DKG + 导出标准私钥说明 |
+| Parameter Set | Matrix $(k, \ell)$ | NIST Security Level | $\eta$ | Public Key | Expanded Private Key | Signature | 3-of-3 DKG & Standard Key Export Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ML-DSA-44** | $4 \times 4$ | Level 2 (≈128-bit) | 2 | 1,312 B | 2,560 B | 2,420 B | 支持标准签名/验签；Dealer/导入模式支持完整私钥导出 |
-| **ML-DSA-65** | $6 \times 5$ | Level 3 (≈192-bit) | 4 | 1,952 B | 4,032 B | 3,309 B | **首选主档位**：天然支持无 Dealer 3-of-3 DKG 与标准私钥导出 |
-| **ML-DSA-87** | $8 \times 7$ | Level 5 (≈256-bit) | 2 | 2,592 B | 4,896 B | 4,627 B | 支持标准签名/验签；Dealer/导入模式支持完整私钥导出 |
+| **ML-DSA-44** | $4 \times 4$ | Level 2 (≈128-bit) | 2 | 1,312 B | 2,560 B | 2,420 B | Standard sign/verify; full key export supported in Dealer/import mode |
+| **ML-DSA-65** | $6 \times 5$ | Level 3 (≈192-bit) | 4 | 1,952 B | 4,032 B | 3,309 B | **Primary target**: native dealerless 3-of-3 DKG + standard private key export |
+| **ML-DSA-87** | $8 \times 7$ | Level 5 (≈256-bit) | 2 | 2,592 B | 4,896 B | 4,627 B | Standard sign/verify; full key export supported in Dealer/import mode |
 
 ---
 
-## 规划目录结构
+## Planned Repository Layout
 
-> 当前仓库处于初始化阶段，以下模块将按路线图逐步落地：
+> The repository is currently at initialization stage; modules below will be implemented progressively according to the roadmap:
 
 ```text
 threshold-mldsa/
-├── internal/ring/      # 最小 ML-DSA 环算子（NTT、Poly、Decompose、Hint、Pack/Unpack）
-├── keygen/             # 3-of-3 DKG、Trusted Dealer 拆片、完整标准私钥导出与导入
-├── derive/             # 分布式硬化路径派生（chainPath -> 子分片与子公钥聚合）
-├── sign/               # 3-of-3 多轮签名状态机（并发尝试、局部拒绝采样、标准签名输出）
-└── README.md
+├── internal/ring/      # Minimal ML-DSA ring arithmetic (NTT, Poly, Decompose, Hint, Pack/Unpack)
+├── keygen/             # 3-of-3 DKG, Trusted Dealer splitting, standard private key export/import
+├── derive/             # Distributed hardened path derivation (chainPath -> child shares & pubkey aggregation)
+├── sign/               # 3-of-3 multi-round signing state machine (parallel attempts, local rejection sampling)
+├── README.md           # English README
+└── README.zh-CN.md     # Chinese README
 ```
 
 ---
 
-## 开发路线图（Roadmap）
+## Roadmap
 
-- [ ] **Phase 1 — 协议规格与安全 Review**
-  - 编写 3-of-3 协议规格书（Spec），明确安全模型、参数表、轮次消息格式与拒绝采样边界；
-  - 完成交叉审查（重点校验承诺防代数泄露、多轮分布安全性与并发重试 Nonce 单次消费保证）。
-- [ ] **Phase 2 — 核心密码库与交叉验证**
-  - 实现 `internal/ring`、`keygen`、`derive`、`sign` 纯状态机核心；
-  - 完成内存三节点全流程测试，并使用原生 `github.com/cloudflare/circl/sign/mldsa` 对签名与导出私钥进行双向交叉验证及耗时/通信量基准测试。
-- [ ] **Phase 3 — 节点与 SDK 集成**
-  - 接入 `mpc-node-api` 的 peer mTLS 通信层与加密 KeyStore，扩展 `go-mpc-sdk` 客户端接口并完成真实三节点联调。
-- [ ] **Phase 4 — 标准化跟进与扩展**
-  - 持续跟踪 NIST 多方门限密码标准化（NIST IR 8214C / MPTS）与 *Mithril* 等学术进展，评估向通用 $t$-of-$n$ 门限方案演进。
+- [ ] **Phase 1 — Protocol Specification & Security Review**
+  - Author the 3-of-3 protocol specification covering security model, parameter tables, round message schemas, and rejection-sampling bounds.
+  - Complete cross-review focusing on algebraic leakage resistance of commitments, multi-round distribution safety, and single-use nonce state enforcement under concurrent retries.
+- [ ] **Phase 2 — Core Crypto Library & Cross-Verification**
+  - Implement `internal/ring`, `keygen`, `derive`, and `sign` as a pure state-machine library.
+  - Build in-memory 3-party tests with two-way cross-verification (signing and exported private keys) against unmodified `github.com/cloudflare/circl/sign/mldsa`, plus latency and bandwidth benchmarks.
+- [ ] **Phase 3 — Node & SDK Integration**
+  - Integrate with `mpc-node-api` (mTLS peer transport and encrypted KeyStore) and `go-mpc-sdk` for end-to-end 3-node testing.
+- [ ] **Phase 4 — Standardization Tracking & Generalization**
+  - Track NIST Multi-Party Threshold Schemes (NIST IR 8214C / MPTS) and *Mithril* developments, and evaluate generalizing to arbitrary $t$-of-$n$ thresholds.
 
 ---
 
-## 参考资料
+## References
 
 - **NIST FIPS 204**: *Module-Lattice-Based Digital Signature Standard (ML-DSA)*
 - **Mithril (ePrint 2026/013)**: *Efficient Threshold ML-DSA* (Sofía Celi, Rafaël del Pino, Thomas Espitau, Guilhem Niot, Thomas Prest)
