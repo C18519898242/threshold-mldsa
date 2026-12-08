@@ -2,19 +2,20 @@
 
 [English](PROTOCOL_SPEC.md) | **简体中文**
 
-- **文档状态**：`v0.4.3-proto-ready`（在 `2026-12-08-crypto-review-v04` 基础上已合入 Opus 第三轮审查措辞修正、`z2` 对端相关系数遥测与纯 Go `SessionGuard` 宿主屏障接口；就绪进入 Phase 2 合成数据 Go 原型与交叉验证；**尚未获生产安全批准**，上线前待闭合义务见 §9）
+- **文档状态**：`v0.4.4-proto-ready`（在 Opus 第四轮代码复审验收 `REVIEW-code-d0ce39f` 基础上闭合 3 项 P1 与 9 项 P2：明文披露 Mode B 单方泄露并禁止迁移真实资产私钥、新增带版本校验的 `KeyShare` 持久化序列化、补齐 Mode B 导入 `t0`/`tr` 一致性校验与 XOR 拆分原 `K` 实现逐字节往返导出，并完善接口契约与互操作线协议说明；就绪进入 Phase 3 宿主集成，**尚未获生产安全批准**，上线前待闭合义务见 §9）
 - **目标模块**：`github.com/C18519898242/threshold-mldsa`（独立 Go 语言纯无 I/O 状态机密码库）
 - **集成目标**：后续供 `mpc-node-api` 与 `go-mpc-sdk` 接入，并以未修改的官方 `github.com/cloudflare/circl/sign/mldsa` 作为标准验证参考
 
 ---
 
-## 修订记录（`v0.4.2-proto-ready` -> `v0.4.3-proto-ready`）
+## 修订记录（`v0.4.2-proto-ready` -> `v0.4.4-proto-ready`）
 
-| 审查编号 | 原级别 | `v0.4.3-proto-ready` 核心修复与调整 | 对应章节 |
+| 审查编号 | 级别 | 核心修复与调整 | 对应章节 |
 | :--- | :---: | :--- | :--- |
-| **OP3-W1** | 措辞 | 明确“接近 100% 触发 `ErrMaxBatchesExhausted`”仅针对 `z1` 尖峰攻击；2 个共谋方将 `z2` 范数控制在 `400,000` 内并对齐符号属于**显著降效（例如每槽成功率从约 61% 降至 10–20%）**，未必接近 100% 失败。 | §2.1, §7.4 |
-| **OP3-W2 + Telemetry** | 措辞/加固 | 明确 `"z1_inf"` `SuspectEvidence` 仅在 `z1` 无穷范数超界时记录，**推高 hint 数量的攻击不会留下 `"z1_inf"` 记录**；同时新增低开销、非中止的 **`z2` 对端相关系数遥测**（`Reason: "z2_corr"`）：诚实方计算两个对端 `z2` 向量的 Pearson 相关系数（诚实标准差 $\approx 0.026$），超过 `0.3` 即触发遥测记录。 | §2.1, §7.4, §8, §9 |
-| **Host Guard API** | 设计 | 在 §8 新增纯 Go 可选 `SessionGuard` 接口（`ReserveSession`、`ConsumeBatch`）及线程安全内存默认实现 `NewInMemoryGuard()`，便于上层宿主（如 `mpc-node-api` SQLite 事务）在不引入 I/O 耦合的前提下直接落盘执行 §2.2 配额与消费屏障。 | §8 |
+| **`d0ce39f` P1/P2** | P1 + P2（`v0.4.4`） | 披露 Mode B 单方互信息泄露（`0.352 bit/系数`，约 `992 bit`）并禁止迁移真实资产私钥（`P1-1`）；新增带版本号的 `KeyShare` 二进制持久化及加载全量代数/上下文校验（`P1-2`）；Mode B 导入校验 `t0`/`tr` 并以 3 方 XOR 保留原 `K` 实现逐字节导出一致（`P1-3`）；补齐放弃会话 `Zeroize` / durable 租约 TTL 与 `ConsumeBatch` 去重约束（`P2-A/B`）、Round 3 无回显导致宿主状态分叉说明（`P2-H`）、`PackModQ` 与 DKG/派生/签名全套 wire 布局（`P2-F`）、Phase 编号分段（`11..12`、`21..24`、`31..33`）与 `ErrSessionTerminated`（`P2-I`）。 | §2.1–§2.4, §4–§8 |
+| **OP3-W1** | 措辞（`v0.4.3`） | 明确“接近 100% 触发 `ErrMaxBatchesExhausted`”仅针对 `z1` 尖峰攻击；2 个共谋方将 `z2` 范数控制在 `400,000` 内并对齐符号属于**显著降效（例如每槽成功率从约 61% 降至 10–20%）**，未必接近 100% 失败。 | §2.1, §7.4 |
+| **OP3-W2 + Telemetry** | 措辞/加固（`v0.4.3`） | 明确 `"z1_inf"` `SuspectEvidence` 仅在 `z1` 无穷范数超界时记录，**推高 hint 数量的攻击不会留下 `"z1_inf"` 记录**；同时新增低开销、非中止的 **`z2` 对端相关系数遥测**（`Reason: "z2_corr"`）：诚实方计算两个对端 `z2` 向量的 Pearson 相关系数（诚实标准差 $\approx 0.026$），超过 `0.3` 即触发遥测记录。 | §2.1, §7.4, §8, §9 |
+| **Host Guard API** | 设计（`v0.4.3`） | 在 §8 新增纯 Go **必选** `SessionGuard` 接口（`AcquireKeyLease`、`ReleaseKeyLease`、`ReserveSession`、`ConsumeBatch`，传入 `nil` 报 `ErrMissingGuard`）及单进程测试用 `NewInMemoryGuard()`，便于上层宿主（如 `mpc-node-api` ACID 事务）在不引入 I/O 耦合的前提下直接落盘执行 §2.2 串行租约、配额与消费屏障。 | §2.2, §8 |
 
 *（上一轮 `v0.4.1 -> v0.4.2`（`OP2-P1-A`、`OP2-P2-4`）、`v0.4 -> v0.4.1`（`OP-P1-B`、`OP-P2-1..3`）与 `v0.3 -> v0.4` 修复均完整保留。）*
 
@@ -42,7 +43,7 @@
 | 阶段 / 维度 | `v0.4` 安全模型 | 显式边界与限制说明 |
 | :--- | :--- | :--- |
 | **DKG（模式 A）** | **半诚实 / 遵守采样规范假设**（含 Commit-Reveal + Echo 防 Rogue-Key） | **不包含**格 ZK 范围/谱合规证明，**也不宣称** covert 检测概率；恶意 DKG 留待后续版本升级。 |
-| **签名（`Sign`）** | **非诚实多数（$t_{\text{corrupt}} \le 2$）**主动敌手（给定合法 `KeyShare`） | Round 3 前通过 64B `EchoComHash` 消除诚实节点间的分叉错怪，配合 Round 3 代数、分块 $L_2$ 与加权 $L_2$ 校验实现**可识别中止**。逐方 $\ell_\infty$（`650,000 / 110,000`）仅作**防 `int64` 溢出与畸形超界保护（非 DoS 防护）**；分块 $L_2$ 上界（`||z1^(j)||_2 <= 2,280,000`、`||z2^(j)||_2 <= 400,000`）可确定性拦截 `flat-z2` 满额填充攻击（`IdentifiableAbort(j)`）。**固有残余 DoS 风险**：因 $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ 且诚实 $E[h] \approx 53$ 逼近 $\omega = 55$，合规响应下 **`z1` 尖峰攻击（$\le 649{,}999$）会接近 100% 触发 `ErrMaxBatchesExhausted`**，而 **2 个共谋方在 `400,000` 内对齐 `z2` 符号会显著降低单槽成功率（如从约 61% 降至 10–20%）**，均不触发 `IdentifiableAbort`；防御依赖 `SuspectEvidence` 遥测（`"z1_inf"` 与 `"z2_corr"`）及宿主具体告警/隔离阈值（§7.4、§9）。宿主仅签名 Round 1 帧时仅提供 Round 1 出处与分叉证据；若需第三方运维/仲裁验证 `(w^(j), z^(j))`，宿主必须对 **Round 1、Round 2、Round 3** 全帧签名（仍不构成可靠广播协议）。 |
+| **签名（`Sign`）** | **非诚实多数（$t_{\text{corrupt}} \le 2$）**主动敌手（给定合法 `KeyShare`） | Round 3 前通过 64B `EchoComHash` 消除诚实节点间的分叉错怪，配合 Round 3 代数、分块 $L_2$ 与加权 $L_2$ 校验实现**可识别中止**。逐方 $\ell_\infty$（`650,000 / 110,000`）仅作**防 `int64` 溢出与畸形超界保护（非 DoS 防护）**；分块 $L_2$ 上界（`||z1^(j)||_2 <= 2,280,000`、`||z2^(j)||_2 <= 400,000`）可确定性拦截 `flat-z2` 满额填充攻击（`IdentifiableAbort(j)`）。**Round 3 无回显异步性**：Round 3 无回显确认轮，恶意方给两个诚实方发送不同 Round 3 响应可能导致一方成功完成签名、另一方重试（重新采样，无 nonce 重用）或触发 `IdentifiableAbort`。**固有残余 DoS 风险**：因 $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ 且诚实 $E[h] \approx 53$ 逼近 $\omega = 55$，合规响应下 **`z1` 尖峰攻击（$\le 649{,}999$）会接近 100% 触发 `ErrMaxBatchesExhausted`**，而 **2 个共谋方在 `400,000` 内对齐 `z2` 符号会显著降低单槽成功率（如从约 61% 降至 10–20%）**，均不触发 `IdentifiableAbort`；防御依赖 `SuspectEvidence` 遥测（`"z1_inf"` 与 `"z2_corr"`）及宿主具体告警/隔离阈值（§7.4、§9）。宿主仅签名 Round 1 帧时仅提供 Round 1 出处与分叉证据；若需第三方运维/仲裁验证 `(w^(j), z^(j))`，宿主必须对 **Round 1、Round 2、Round 3** 全帧签名（仍不构成可靠广播协议）。 |
 | **并发控制** | **同密钥严格串行签名** | `v0.4` **禁止**同 `KeyShare` 并发跑多个 `SignSession`；此限制主要用于保障 **nonce / `Consumed` / 配额的状态安全**（Commit-Reveal、`EchoComHash` 与诚实方自算 $c$ 已能防御 ROS 类并发攻击）；进程内原子 `Consumed` 防止重复调用，防回滚/快照重放需由宿主持久化不可回滚屏障保障。 |
 | **查询预算** | **单密钥实验上限 $Q_{\text{sign}} \le 2^{30}$（会话预留模型）** | 按 `(keyContext, pathBytes)` 独立建账（根密钥取 `pathBytes = uint32BE(0)`）。每个新会话在 Round 3 前原子预留 **1 次 $Q_{\text{sign}}$**（耗尽报 `ErrQuotaExhausted`），失败/断连/换新 `sessionID` 重试均不退还；单个已预留会话内最多 `MaxBatches * K` 个槽不重复扣会话配额，保证 $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$。 |
 | **侧信道 / 时序** | **浮点采样非常量时间声明** | `v0.4` 的 `float64` Box-Muller 采样**不具备常量时间保证**；生产化前须替换为定点数 / 常量时间采样。 |
@@ -54,16 +55,22 @@
 - **原子消费、配额计费与防回滚边界**：
   1. 每个密钥身份 `(keyContext, pathBytes)`（根密钥 `pathBytes = uint32BE(0)`）维护各自不可回滚的会话配额计数器（上限 $Q_{\text{sign}} = 2^{30}$）。在会话首次进入 Round 3 释放响应前，宿主**必须预留 1 次 $Q_{\text{sign}}$**（耗尽报 `ErrQuotaExhausted`；失败、断连或换新 `sessionID` 重启均不退还）。
   2. 同时，在该会话任意批次的任意槽位读取 $(s_1^{(i)}, s_2^{(i)})$ 之前，仍必须先将该槽位原子标记为 `Consumed`——已预留会话绝不允许复用已消费槽位。
-  3. 内存 CAS/锁仅防同进程重入；**防御快照回滚、进程克隆或通过对象别名/复制重置配额，必须由宿主在发出 Round 3 响应前落盘按键 `(keyContext, pathBytes)` 索引的不可回滚消费与配额记录**。
+  3. **幂等预留 vs 批次去重与租约 TTL 契约**：`ReserveSession` 对同一 `(keyContext, pathBytes, sessionID)` 是幂等的（保证会话内重试批次不重复扣 $Q_{\text{sign}}$），因此持久化 `SessionGuard` 实现**必须**在 `ConsumeBatch` 中强制 `(keyContext, pathBytes, sessionID, batch)` 唯一约束（重复返回 `ErrSlotAlreadyConsumed`）并拒绝未预留会话，否则复用 `sessionID` 将绕过 $Q_{\text{sign}}$；此外，可重试的对端输入校验失败会保持租约持有，宿主对任何放弃的会话**必须**调用 `Zeroize()`，持久化实现**必须**设置租约 TTL 上限防止进程崩溃后永久锁死密钥。
+  4. 内存 CAS/锁仅防同进程重入；**防御快照回滚、进程克隆或通过对象别名/复制重置配额，必须由宿主在发出 Round 3 响应前落盘按键 `(keyContext, pathBytes)` 索引的不可回滚消费与配额记录**。
 - **清零 $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$ 是强制操作，不能替代 `Consumed` 状态**。
 
 ### 2.3 Trusted Dealer 与外部私钥导入边界（模式 B）
-同 `v0.2`，因 2 方共谋存在条件支持集边界泄露风险，模式 B 在 `v0.4` 限用于功能测试、原生 `circl` 交叉测试及可信迁移/降级假设场景。
+- 将标准 FIPS 204 私钥 $(s_1, s_2) \in [-4, 4]^D$ 的每个系数按 $\{(a, b, c) \in [-2, 2]^3 : a + b + c = s\}$ 均匀拆分，**即使只有单个参与方**也会泄漏条件秘密信息：若假设 $s$ 在 $[-4, 4]$ 均匀分布，单方获得的互信息为 $I(s; s^{(1)}) = 0.352\text{ bit/系数}$（全 $D=2816$ 系数共约 $992\text{ bit}$，约占 $1/3$ 熵，例如 $s=4 \implies \Pr[s^{(1)}=2]=1/2$），2 方共谋约 $1.05\text{ bit/系数}$（剩余约 $2.8\text{ bit/系数}$）。
+- 因此，**严禁将模式 B 用于导入或迁移真实生产资产私钥**；在 `v0.4` 中模式 B 严格限用于**功能测试与原生 `circl` 交叉验证**（真实密钥须通过模式 A DKG 生成，除非后续引入宽范围掩码 profile）。
 
 ### 2.4 传输、承诺长度与规范 `suiteID` / `signCtx` 编码
 - **承诺输出长度**：所有承诺与回显摘要统一使用 **`SHAKE256(..., 64)`**（64 字节 / 512 bit）。
+- **`RoundMessage.Phase` 分段编号**：
+  - 硬化路径派生（`DeriveSession`）：`11`（`CommitT`）、`12`（`RevealT`）；
+  - DKG（`DKGSession`）：`21`（`CommitSeeds`）、`22`（`RevealSeeds`）、`23`（`CommitT`）、`24`（`RevealT`）；
+  - 签名（`SignSession`）：`31`（`CommitW`）、`32`（`RevealW`）、`33`（`Respond`）——注意 §7.4 Round 1 的 `comWForSlot` 哈希内部绑定的轮次号仍固定为 `uint8(1)`。
 - **规范序列化约定与分层**：
-  - 长度、计数器、批次/槽位索引与路径元素统一用 `uint32BE`（如 `uint32BE(len(walletInstanceID)) || walletInstanceID`）；`profileID`、`partyID`、`round`、`phase`、`msgMode` 用 `uint8`；DKG、派生与签名哈希中的参与方编号统一编码为 `uint8(i)`；所有承诺盐值（`salt_seed^(i)`、`salt_T^(i)`、`salt^(i,m)`）统一为 **32 字节**；`Round3Msg` 传输的带符号多项式系数用规范 `int32LE`。
+  - 长度、计数器、批次/槽位索引与路径元素统一用 `uint32BE`（如 `uint32BE(len(walletInstanceID)) || walletInstanceID`）；`profileID`、`partyID`、`round`、`phase`、`msgMode` 用 `uint8`；DKG、派生与签名哈希中的参与方编号统一编码为 `uint8(i)`；所有承诺盐值（`salt_seed^(i)`、`salt_T^(i)`、`salt^(i,m)`）统一为 **32 字节**；`Round3Msg` 传输的带符号多项式系数用规范 `int32LE`；**`PackModQ(VecK)` 将 $k \cdot n = 1536$ 个 $[0, q)$ 整数按每系数 4 字节 `uint32BE` 编码，共 `6144` 字节**。
   - **层次隔离与溢出保护**：FIPS 204 `MPrime` 固定使用单字节 `uint8(len(ctx))`（且 `len(ctx) <= 255`），绝不使用通用 wire 的 `uint32BE` 长度前缀；任何 `uint32` 长度或 `ctr` 溢出必须报错（`ErrCounterOverflow`），严禁截断或回绕。
 - **规范 `suiteID` 与 `parameterHash` 编码（41 字节输入 -> 32 字节哈希）**：
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
@@ -174,21 +181,33 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
      - 取首个满足 $\widehat{B}_{\text{spec}}(s^{(i)}) \le B_{\max} - 10^{-3}$ 的 $\text{ctr}$，并将 **`rootCtr = ctr` 持久化进 `KeyShare`**。
   4. 计算 $T^{(i)} = A s_1^{(i)} + s_2^{(i)} \pmod q$，采样 32B $\text{salt}_T^{(i)}$，广播 64B $\text{com}_T^{(i)} = \text{SHAKE256}(\text{"mldsa-tss/dkg-p3/v4"} \parallel \text{keyContext} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T^{(i)}),\; 64)$。
 - **Phase 4 — `RevealT` 与 `Finalize`**：广播 $(T^{(i)}, \text{salt}_T^{(i)}, \text{EchoTComHash})$；校验 `EchoTComHash` 与全部 $\text{com}_T^{(j)}$ 后聚合 $t, t_1, t_0, \text{pk}, tr = \text{SHAKE256}(\text{pk}, 64)$。
+- **DKG 线协议 `Payload` 字节布局（`RoundMessage.Payload`）**：
+  - `Phase 21`（`CommitSeeds`，`64 B`）：`com_seed^(i) (64B)`
+  - `Phase 22`（`RevealSeeds`，`160 B`）：`rho^(i) (32B) || cc^(i) (32B) || salt_seed^(i) (32B) || EchoSeedComHash (64B)`
+  - `Phase 23`（`CommitT`，`64 B`）：`com_T^(i) (64B)`
+  - `Phase 24`（`RevealT`，`6240 B`）：`PackModQ(T^(i)) (6144B) || salt_T^(i) (32B) || EchoTComHash (64B)`
 
 ### 4.2 模式 B：Trusted Dealer 拆片与外部私钥导入
-同 `v0.2`，限用于功能验证、原生 `circl` 交叉测试及可信迁移/降级场景（第 2.3 节）。
+- 将 32B 种子或 4032B 标准 FIPS 204 私钥 $\text{sk} = (\rho \parallel K \parallel tr \parallel s_1 \parallel s_2 \parallel t_0)$ 拆分为 3 份 `[-2, 2]` 加法分片并通过 `MLDSA65Default` 谱筛选。
+- **导入校验与 `K` 保留**：`SplitStandardPrivateKey` 导入时重算 $t = A s_1 + s_2 \pmod q$、$(t_1, t_0') = \text{Power2Round}(t)$ 与 $tr' = \text{SHAKE256}(\text{pk}', 64)$，若 $t_0' \neq t_0$ 或 $tr' \neq tr$ 直接拒绝；同时对原私钥的 `K` 做 3 方 XOR 拆分存入 `prfKeyShare`（$K^{(1)}, K^{(2)} \xleftarrow{\$} \{0,1\}^{256}$，$K^{(3)} = K \oplus K^{(1)} \oplus K^{(2)}$），确保重新导出时逐字节还原原私钥。
+- **适用边界**：严禁用于迁移真实生产资产私钥，仅用于功能测试与 `circl` 交叉验证（第 2.3 节）。
 
-### 4.3 本地持久化 `KeyShare` 结构
-- **机密字段**：`s1Share`、`s2Share`、`prfKeyShare`（$K^{(i)}$，32B —— **门限签名阶段不使用**，签名仅用 `crypto/rand` 生成新鲜随机数；仅用于在完整导出标准私钥时确定性合成 FIPS 204 `K` 字段）、可选 `rootSeed`（用后清零，静态加密存储）。
-- **公共元信息与上下文**：`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`rootCtr`（`uint32`）、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`、`pkHash`、`partyPublicT`。
+### 4.3 本地持久化 `KeyShare` 结构与序列化
+- **机密字段**：`s1Share`、`s2Share`（受 `±eta_share` 约束）、`prfKeyShare`（$K^{(i)}$，32B —— **门限签名阶段不使用**，仅用于完整导出私钥时合成/还原 FIPS 204 `K` 字段）、可选 `rootSeed`（用后清零，静态加密存储）。
+- **公共元信息与上下文**：`origin`（`KeyOrigin`：`1=ModeADKG`、`2=ModeADerive`、`3=ModeBImport`）、`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`shareCtr`（`uint32`：根分片为 `rootCtr`，子分片为 `pathCtr`）、`path`、`pathBytes`、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`、`pkHash`、`partyPublicT`。
+- **带版本号的规范持久化格式（`MLDSAKS1` v1）**：宿主通过 `(*KeyShare).MarshalBinary()` 加密落盘（布局：`"MLDSAKS1" || uint8(1) || profile || origin || partyID || flags || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed]`）。`UnmarshalKeyShare` 加载时拒绝截断/尾部冗余、系数超 `eta_share`、非法路径/`origin`、`keyContext` 或子路径 `rho` 不匹配、$A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$ 以及不一致的 `PK`/`TR`。
 
 ---
 
 ## 5. 私钥导出与原生 `circl` 交叉验证
 
-1. 收集三方 $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$，整数求和并验证 $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$，并按确定性公式合成 32B FIPS 204 `K` 字段（根密钥取 `pathBytes = uint32BE(0)`）：
-   $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
-2. 满足 $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ 时导出标准 4032B FIPS 204 私钥（`ExportCompat` / 模式 B）；否则返回 `ErrExceedsStandardEta` 并按带符号 `int8` 扩展恢复格式导出；
+1. 收集三方 $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$，校验上下文与元信息自洽（含规范 `PathBytes`、`PK == Pack(rho, t1)`、`TR == SHAKE256(PK, 64) == PKHash`、根 `keyContext` 或子 `rho_path`），整数求和并验证逐方 $|s^{(i)}|_\infty \le \eta_{\text{share}}$、$A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$ 与 $\text{Power2Round}(\sum T^{(i)}) == (t_1, t_0)$，随后按来源合成/还原 32B FIPS 204 `K` 字段：
+   - **模式 A（`KeyOriginModeADKG` / `KeyOriginModeADerive`）**：
+     $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
+   - **模式 B（`KeyOriginModeBImport`）**：
+     $$K = K^{(1)} \oplus K^{(2)} \oplus K^{(3)}$$
+     保证导出的 4032B 标准私钥与原始导入私钥**逐字节完全一致**（包括确定性签名行为）。
+2. 满足 $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ 时导出标准 4032B FIPS 204 私钥（`ExportCompat` / 模式 B）；否则返回 `ErrExceedsStandardEta` 并按带符号 `int8` 扩展恢复格式（`"MLDSAXK1"`）导出；反序列化严格拒绝 `-128`、超出 `±3·eta_share` 的 `s`、超出 `(-4096, 4096]` 的 `t0`、非法 `PathBytes` 与代数不一致载荷；
 3. 原生 `circl` `mldsa65.Verify` 验证全部 MPC 签名；`ExportCompat` 与模式 B 额外通过 `UnmarshalBinary` 做双向 `SignTo`/`Verify` 闭环验证。
 
 ---
@@ -198,8 +217,15 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 0. **空路径与根种子检查**：若 `len(path) == 0`，必须立即返回 **`ErrEmptyPath`**（消除与根密钥 `pathBytes = uint32BE(0)` 配额键的编码冲突）。若当前 `KeyShare` 不含 `rootSeed`，调用确定性路径派生必须立即返回 **`ErrMissingRootSeed`**（严禁用全零种子替代；根密钥自身仍可正常签名）。
 1. $\text{pathBytes} = \text{uint32BE}(\text{len}(path)) \parallel \text{uint32BE}(path[0]) \parallel \dots$（若 `len(path)` 溢出 `uint32` 返回错误）。
 2. $\rho_{\text{path}} = \text{SHAKE256}(\text{"mldsa-tss/hd-rho/v4"} \parallel \text{keyContext} \parallel \text{pathBytes},\; 32)$，展开 $A_{\text{path}}$。
-3. 递增 $\text{ctr}$ 打开 **`SHAKE256-XOF` 流式读取器**（种子 $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$），按与 §4.1 完全相同的遍历、拒绝抽样与 `coeff = int32(eta_share) - int32(t)` 映射生成直至满足 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$，并将 `pathCtr` 与子公钥上下文一并持久化进备份元数据。
-4. 首次查询新路径时跑 2 阶段 `CommitT_path -> RevealT_path + EchoTComHash` 聚合并缓存子公钥。
+3. 递增 $\text{ctr}$ 打开 **`SHAKE256-XOF` 流式读取器**（种子 $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$），按与 §4.1 完全相同的遍历、拒绝抽样与 `coeff = int32(eta_share) - int32(t)` 映射生成直至满足 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$，并将 `ShareCtr = ctr`（`pathCtr`）与子公钥上下文一并持久化（或直接 `MarshalBinary` 落盘子分片）。
+4. **2 阶段子公钥聚合（`Phase 11..12`）**：
+   - **Phase 11（`CommitT`）**：采样 32B $\text{salt}_T^{(i)}$，广播 64B 承诺：
+     $$\text{com}_{T,\text{path}}^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/hd-p1/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T_{\text{path}}^{(i)}),\; 64\big)$$
+     线协议 `Payload`（`64 B`）：`com_(T,path)^(i) (64B)`。
+   - **Phase 12（`RevealT` + `EchoTComHash`）**：计算回显摘要：
+     $$\text{EchoTComHash}_{\text{path}} = \text{SHAKE256}\big(\text{"mldsa-tss/hd-echo/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{sessionID} \parallel \text{com}_{T,\text{path}}^{(1)} \parallel \text{com}_{T,\text{path}}^{(2)} \parallel \text{com}_{T,\text{path}}^{(3)},\; 64\big)$$
+     线协议 `Payload`（`6240 B`）：`PackModQ(T_path^(i)) (6144B) || salt_T^(i) (32B) || EchoTComHash_path (64B)`。
+   - **Finalize**：校验 `EchoTComHash_path`（`ErrEquivocationDetected`）与各方承诺（`IdentifiableAbort(j)`）并聚合子公钥上下文。
 
 ---
 
@@ -237,10 +263,11 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ### 7.4 完整 3 轮签名流程
 
-1. **Round 1（`CommitW`）**：运行 Layer B 步骤 1–2，槽位迁至 `R1Committed`，采样 32 字节 $\text{salt}^{(i,m)}$ 并广播 64B 承诺 `SHAKE256("mldsa-tss/sign-r1/v4" || signCtx || uint32BE(b) || uint32BE(m) || uint8(1) || uint8(i) || salt^(i,m) || PackModQ(w^(i,m)), 64)`。
-2. **Round 2（`RevealW + EchoComHash`）**：计算并广播 64B `EchoComHash = SHAKE256("mldsa-tss/sign-echo/v4" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)` 与揭露数据，其中 `Commitments^(j) = com^(j,0) || ... || com^(j,K-1)`（按槽位升序拼接全部 $K$ 条 64B 承诺，每方 $64K$ 字节）。收齐后核验 `EchoComHash`（否则 `ErrEquivocationDetected`）与承诺（否则 `IdentifiableAbort(j)`），槽位迁至 `R2Opened`，聚合 $w^{(m)}$，分解 $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$，并按 FIPS 204 计算 **48 字节挑战种子**（不追加自定义字段）：
+1. **Round 1（`Phase 31`: `CommitW`）**：运行 Layer B 步骤 1–2，槽位迁至 `R1Committed`，采样 32 字节 $\text{salt}^{(i,m)}$ 并广播 64B 承诺 `SHAKE256("mldsa-tss/sign-r1/v4" || signCtx || uint32BE(b) || uint32BE(m) || uint8(1) || uint8(i) || salt^(i,m) || PackModQ(w^(i,m)), 64)`。线协议 `Payload`（`4 + 64K B`）：`uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`。
+2. **Round 2（`Phase 32`: `RevealW + EchoComHash`）**：计算并广播 64B `EchoComHash = SHAKE256("mldsa-tss/sign-echo/v4" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)` 与揭露数据，其中 `Commitments^(j) = com^(j,0) || ... || com^(j,K-1)`（按槽位升序拼接全部 $K$ 条 64B 承诺，每方 $64K$ 字节）；线协议 `Payload`（`68 + 6176K B`）：`uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (6144B))`。收齐后核验 `EchoComHash`（否则 `ErrEquivocationDetected`）与承诺（否则 `IdentifiableAbort(j)`），槽位迁至 `R2Opened`，聚合 $w^{(m)}$，分解 $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$，并按 FIPS 204 计算 **48 字节挑战种子**（不追加自定义字段）：
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; 48\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, 49)$$
-3. **Round 3（`Respond & Reject`）**：先原子标 `Consumed`，再计算精确整数 $z^{(i,m)}$、检查 $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$、清零秘密状态并广播。
+3. **Round 3（`Phase 33`: `Respond & Reject`）**：先原子标 `Consumed`，再计算精确整数 $z^{(i,m)}$、检查 $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$、清零秘密状态并广播；线协议 `Payload`：`uint32BE(b) || slot[0..K-1]: (拒绝为 uint8(0)，接受为 uint8(1) || int32LE(z1^(i,m)) (5120B) || int32LE(z2^(i,m)) (6144B))`。
+   - *Round 3 无回显说明（`P2-H`）*：Round 3 无一致性回显，恶意方发送不同 Round 3 响应可能导致诚实方一方出签、另一方重试（重新采样，无 nonce 重用）或触发追责；宿主应做分叉兜底（共享已出签名或对滞后会话调用 `Zeroize()`）。
 4. **Finalize / Combine（`R3-02` 全槽遍历 + 防溢出 `int64` 范数检查）**：
    按 `m = 0 .. K-1` 顺序遍历**全部**候选槽：
    ```text
@@ -321,12 +348,27 @@ var (
 	ErrExceedsStandardEta       = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
 	ErrMissingGuard             = errors.New("mldsa: non-nil shared SessionGuard is required")
 	ErrConcurrentSessionActive  = errors.New("mldsa: another signing session is already active for this key")
+	ErrInvalidMessage           = errors.New("mldsa: invalid protocol message")
+	ErrSessionTerminated        = errors.New("mldsa: session already completed or aborted")
 )
+
+type KeyOrigin uint8
+
+const (
+	KeyOriginModeADKG    KeyOrigin = 1
+	KeyOriginModeADerive KeyOrigin = 2
+	KeyOriginModeBImport KeyOrigin = 3 // 仅限功能测试与 circl 交叉验证
+)
+
+func (k *KeyShare) MarshalBinary() ([]byte, error)
+func UnmarshalKeyShare(data []byte) (*KeyShare, error)
 
 // SessionGuard 执行 §2.2 同密钥串行租约、不可回滚配额预留与原子批次消费屏障。
 // 签名构造器强制要求传入非空且在同一方/同密钥跨会话复用的 SessionGuard（传入 nil 报 ErrMissingGuard）；
 // SignSession 在 StartBatch 获取同密钥排他租约（并发会话报 ErrConcurrentSessionActive），并在完成、致命 abort 或 Zeroize 时由持有者释放。
-// batch < MaxBatches 由 SignSession 执行。NewInMemoryGuard 仅在同一共享实例内线程安全（限测试/单进程演示）。
+// 宿主对放弃的会话必须调用 Zeroize()，持久化 guard 必须设置租约 TTL 上限；
+// ReserveSession 对同一 sessionID 幂等，因此持久化 ConsumeBatch 必须执行 (keyContext, pathBytes, sessionID, batch) 唯一去重。
+// batch < MaxBatches 由 SignSession 执行。
 type SessionGuard interface {
 	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
 	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)

@@ -34,6 +34,7 @@ type deriveSession struct {
 	pathCtr   uint32
 
 	step     uint8 // 0=init, 1=p1_done, 2=p2_done, 3=finalized
+	aborted  bool
 	s1Share  ring.IntVecL
 	s2Share  ring.IntVecK
 	prfKey   [32]byte
@@ -64,8 +65,7 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 		return nil, err
 	}
 
-	var rhoPath [32]byte
-	shake256Fixed(rhoPath[:], []byte("mldsa-tss/hd-rho/v4"), root.KeyContext[:], pathBytes)
+	rhoPath := computeDerivedRho(root.KeyContext, pathBytes)
 
 	ds := &deriveSession{
 		root:      root,
@@ -76,6 +76,7 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 		rhoPath:   rhoPath,
 	}
 	if err := ds.sampleChildShare(); err != nil {
+		ds.abort()
 		return nil, err
 	}
 	matA := fips204.ExpandA(ds.rhoPath)
@@ -91,6 +92,11 @@ func (d *deriveSession) Zeroize() {
 	ring.ZeroizeIntVecK(&d.s2Share)
 	clear(d.prfKey[:])
 	clear(d.saltT[:])
+	d.aborted = true
+}
+
+func (d *deriveSession) abort() {
+	d.Zeroize()
 }
 
 func (d *deriveSession) sampleChildShare() error {
@@ -110,6 +116,9 @@ func (d *deriveSession) sampleChildShare() error {
 
 		s1, s2, prfK, err := ring.SampleShareFromXOF(xof, int(d.params.EtaShare))
 		if err != nil {
+			ring.ZeroizeIntVecL(&s1)
+			ring.ZeroizeIntVecK(&s2)
+			clear(prfK[:])
 			return err
 		}
 		if ring.PassesSpectralScreening(s1, s2, int(d.params.Nu), ring.Tau, int(d.params.BMax)) {
@@ -117,8 +126,14 @@ func (d *deriveSession) sampleChildShare() error {
 			d.s2Share = s2
 			d.prfKey = prfK
 			d.pathCtr = uint32(ctr)
+			ring.ZeroizeIntVecL(&s1)
+			ring.ZeroizeIntVecK(&s2)
+			clear(prfK[:])
 			return nil
 		}
+		ring.ZeroizeIntVecL(&s1)
+		ring.ZeroizeIntVecK(&s2)
+		clear(prfK[:])
 	}
 	return ErrCounterOverflow
 }
@@ -139,10 +154,14 @@ func (d *deriveSession) comTForParty(party PartyID, salt, packedT []byte) (com [
 }
 
 func (d *deriveSession) Phase1CommitT() (RoundMessage, error) {
+	if d.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if d.step != 0 {
 		return RoundMessage{}, fmt.Errorf("%w: derive Phase1 already executed", ErrInvalidMessage)
 	}
 	if _, err := rand.Read(d.saltT[:]); err != nil {
+		d.abort()
 		return RoundMessage{}, err
 	}
 	packedT := fips204.PackModQ(d.myT)
@@ -161,6 +180,9 @@ func (d *deriveSession) Phase1CommitT() (RoundMessage, error) {
 }
 
 func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) {
+	if d.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if d.step != 1 {
 		return RoundMessage{}, fmt.Errorf("%w: derive Phase2 out of order", ErrInvalidMessage)
 	}
@@ -170,6 +192,7 @@ func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) 
 	}
 	for _, m := range ordered {
 		if len(m.Payload) != 64 {
+			d.abort()
 			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "invalid derive Phase 1 commitment length"}
 		}
 		copy(d.comT[int(m.From)-1][:], m.Payload)
@@ -201,6 +224,9 @@ func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) 
 }
 
 func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
+	if d.aborted {
+		return nil, ErrSessionTerminated
+	}
 	if d.step != 2 {
 		return nil, fmt.Errorf("%w: derive Finalize out of order", ErrInvalidMessage)
 	}
@@ -215,29 +241,34 @@ func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
 	wantLen := fips204.PackedModQSize + 32 + 64
 	for _, m := range ordered {
 		if len(m.Payload) != wantLen {
+			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "invalid derive Phase 2 payload length"}
 		}
 		var peerEcho [64]byte
 		copy(peerEcho[:], m.Payload[fips204.PackedModQSize+32:])
 		if peerEcho != d.echoTCom {
+			d.abort()
 			return nil, ErrEquivocationDetected
 		}
 		packedT := m.Payload[:fips204.PackedModQSize]
 		salt := m.Payload[fips204.PackedModQSize : fips204.PackedModQSize+32]
 		gotCom := d.comTForParty(m.From, salt, packedT)
 		if gotCom != d.comT[int(m.From)-1] {
+			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "derive Phase 2 T commitment mismatch"}
 		}
 		peerT, err := fips204.UnpackModQ(packedT)
 		if err != nil {
+			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "non-canonical derive Phase 2 T encoding"}
 		}
 		partyPublicT[int(m.From)-1] = peerT
 	}
 
 	d.step = 3
-	return buildKeyShare(
+	ks, err := buildKeyShare(
 		d.params,
+		KeyOriginModeADerive,
 		d.root.WalletInstanceID,
 		d.root.PartyID,
 		d.pathCtr,
@@ -253,10 +284,12 @@ func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
 		[32]byte{},
 		partyPublicT,
 	)
+	d.Zeroize()
+	return ks, err
 }
 
 // RecoverDerivedShare deterministically recovers a child KeyShare directly from the persisted
-// pathCtr without relying on re-running float64 FFT screening (§3.3, §6).
+// ShareCtr (pathCtr) without relying on re-running float64 FFT screening (§3.3, §6).
 func RecoverDerivedShare(
 	profile Profile,
 	walletInstanceID []byte,
@@ -267,6 +300,8 @@ func RecoverDerivedShare(
 	pathCtr uint32,
 	partyPublicT [3]ring.VecK,
 ) (*KeyShare, error) {
+	defer clear(rootSeed[:])
+
 	if len(path) == 0 {
 		return nil, ErrEmptyPath
 	}
@@ -282,8 +317,7 @@ func RecoverDerivedShare(
 		return nil, err
 	}
 
-	var rhoPath [32]byte
-	shake256Fixed(rhoPath[:], []byte("mldsa-tss/hd-rho/v4"), rootKeyContext[:], pathBytes)
+	rhoPath := computeDerivedRho(rootKeyContext, pathBytes)
 
 	pByte := [1]byte{byte(partyID)}
 	var ctrBE [4]byte
@@ -299,6 +333,11 @@ func RecoverDerivedShare(
 	_, _ = xof.Write(ctrBE[:])
 
 	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	defer func() {
+		ring.ZeroizeIntVecL(&s1)
+		ring.ZeroizeIntVecK(&s2)
+		clear(prfKey[:])
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -310,6 +349,7 @@ func RecoverDerivedShare(
 
 	return buildKeyShare(
 		params,
+		KeyOriginModeADerive,
 		walletInstanceID,
 		partyID,
 		pathCtr,

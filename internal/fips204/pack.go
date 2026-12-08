@@ -244,7 +244,7 @@ func PackSig(cTilde [CTildeSize]byte, z1 ring.IntVecL, h ring.VecK) (sig [Signat
 	return sig, nil
 }
 
-// UnpackSig strictly unpacks and validates signature size, z1 < Gamma1 - Beta (wait: Unpack checks < Gamma1 - Beta? Wait: FIPS 204 Verify checks ||z||_inf < Gamma1 - Beta!),
+// UnpackSig strictly unpacks and validates signature size, ||z1||_inf < Gamma1 - Beta (FIPS 204 Algorithm 8),
 // and canonical hint encoding per FIPS 204 strong unforgeability.
 func UnpackSig(sigBytes []byte) (cTilde [CTildeSize]byte, z1 ring.IntVecL, h ring.VecK, ok bool) {
 	if len(sigBytes) != SignatureSize {

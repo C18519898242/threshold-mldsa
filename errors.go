@@ -36,6 +36,7 @@ var (
 	ErrMissingGuard             = errors.New("mldsa: non-nil shared SessionGuard is required")
 	ErrConcurrentSessionActive  = errors.New("mldsa: another signing session is already active for this key")
 	ErrInvalidMessage           = errors.New("mldsa: invalid protocol message")
+	ErrSessionTerminated        = errors.New("mldsa: session already completed or aborted")
 )
 
 // IdentifiableAbortError identifies a cheating party caught during commitment opening,

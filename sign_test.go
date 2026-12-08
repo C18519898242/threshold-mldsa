@@ -440,7 +440,10 @@ func runSingleBatchWithCustomPartyMasks(
 	t *testing.T,
 	shares [3]*KeyShare,
 	msg []byte,
-	customMask map[int]struct{ y1 ring.IntVecL; y2 ring.IntVecK },
+	customMask map[int]struct {
+		y1 ring.IntVecL
+		y2 ring.IntVecK
+	},
 ) (sig []byte, retry bool, err error, p1Sess SignSession) {
 	t.Helper()
 	var sid [32]byte
@@ -536,7 +539,11 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{nil, nil, nil})
 	msg := []byte("adversarial test message")
 
-	// 1. Round 2 EchoComHash equivocation -> ErrEquivocationDetected.
+	// 1. Round 2 EchoComHash equivocation -> ErrEquivocationDetected + ErrSessionTerminated on subsequent Finalize.
+	// Also verify segregated Phase numbers across Derive (11..12), DKG (21..24), and Sign (31..33).
+	if derivePhase1CommitT != 11 || dkgPhase1CommitSeeds != 21 || signRound1CommitW != 31 {
+		t.Fatalf("unexpected phase segregation: derive=%d dkg=%d sign=%d", derivePhase1CommitT, dkgPhase1CommitSeeds, signRound1CommitW)
+	}
 	{
 		var sid [32]byte
 		sid[0] = 0x92
@@ -557,6 +564,9 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 		}
 		if _, err := sess[0].AdvanceRound3([2]RoundMessage{r2_1, r2_2}); !errors.Is(err, ErrEquivocationDetected) {
 			t.Fatalf("expected ErrEquivocationDetected on EchoComHash mismatch, got %v", err)
+		}
+		if _, _, err := sess[0].Finalize([2]RoundMessage{r2_1, r2_2}); !errors.Is(err, ErrSessionTerminated) {
+			t.Fatalf("expected ErrSessionTerminated calling Finalize on R2-aborted session, got %v", err)
 		}
 	}
 
@@ -890,5 +900,127 @@ func TestSignPerKeySequentialLease(t *testing.T) {
 	}
 	if wins != 1 || activeErrs != workers-1 {
 		t.Fatalf("concurrent StartBatch wins=%d, ErrConcurrentSessionActive=%d (want 1, %d)", wins, activeErrs, workers-1)
+	}
+}
+
+func assertClosedLoopAllThreeChecks(t *testing.T, label string, shares [3]*KeyShare) {
+	t.Helper()
+
+	// Check 1: Combine -> 4032B standard FIPS 204 SK -> circl UnmarshalBinary -> Public() == shares[0].PK bit-for-bit.
+	skStd, err := CombineExportStandardPrivateKey(shares)
+	if err != nil {
+		t.Fatalf("%s CombineExportStandardPrivateKey: %v", label, err)
+	}
+	var skCircl mldsa65.PrivateKey
+	if err := skCircl.UnmarshalBinary(skStd[:]); err != nil {
+		t.Fatalf("%s circl PrivateKey.UnmarshalBinary: %v", label, err)
+	}
+	exportedPK := skCircl.Public().(*mldsa65.PublicKey)
+	exportedPKBytes, err := exportedPK.MarshalBinary()
+	if err != nil {
+		t.Fatalf("%s exportedPK.MarshalBinary: %v", label, err)
+	}
+	if !bytes.Equal(exportedPKBytes, shares[0].PK[:]) {
+		t.Fatalf("%s Check 1 failed: exported SK public key != MPC PK", label)
+	}
+
+	var mpcPK mldsa65.PublicKey
+	if err := mpcPK.UnmarshalBinary(shares[0].PK[:]); err != nil {
+		t.Fatalf("%s mpcPK.UnmarshalBinary: %v", label, err)
+	}
+
+	msg := []byte("three-way closed-loop verification: " + label)
+	ctx := []byte("closed-loop-ctx")
+	mu, err := fips204.ComputeMu(shares[0].TR, msg, ctx)
+	if err != nil {
+		t.Fatalf("%s ComputeMu: %v", label, err)
+	}
+
+	// Check 2 (Forward): unmodified circl SignTo with exported SK -> MPC PK Verify() & VerifyMu().
+	var circlSig [mldsa65.SignatureSize]byte
+	if err := mldsa65.SignTo(&skCircl, msg, ctx, false, circlSig[:]); err != nil {
+		t.Fatalf("%s Check 2 circl SignTo: %v", label, err)
+	}
+	if !mldsa65.Verify(&mpcPK, msg, ctx, circlSig[:]) {
+		t.Fatalf("%s Check 2 failed: circl signature rejected by MPC PK", label)
+	}
+	if !fips204.VerifyMu(shares[0].PK[:], mu, circlSig[:]) {
+		t.Fatalf("%s Check 2 failed: circl signature rejected by VerifyMu", label)
+	}
+
+	// Check 3 (Reverse): 3-of-3 MPC Sign -> exported sk.Public() Verify() & VerifyMu().
+	var signSID [32]byte
+	_, _ = rand.Read(signSID[:])
+	mpcSig := runFullSignPure(t, shares, makeThreeGuards(), signSID, msg, ctx)
+	if !mldsa65.Verify(exportedPK, msg, ctx, mpcSig) {
+		t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by exported sk.Public()", label)
+	}
+	if !fips204.VerifyMu(exportedPKBytes, mu, mpcSig) {
+		t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by VerifyMu", label)
+	}
+}
+
+func TestThreeWayCirclClosedLoop_ExportCompatAndModeB(t *testing.T) {
+	walletID := []byte("closed-loop-wallet")
+	s1 := bytes.Repeat([]byte{0x41}, 32)
+	s2 := bytes.Repeat([]byte{0x42}, 32)
+	s3 := bytes.Repeat([]byte{0x43}, 32)
+
+	// 1. MLDSA65ExportCompat dealerless 3-of-3 DKG root key.
+	var sidRoot [32]byte
+	sidRoot[0] = 0xB1
+	expRoot := runFullDKG(t, MLDSA65ExportCompat, walletID, sidRoot, [3][]byte{s1, s2, s3})
+	assertClosedLoopAllThreeChecks(t, "ExportCompat-Root", expRoot)
+
+	// 2. MLDSA65ExportCompat hardened derived child key (chainPath = [44, 60, 0]).
+	var sidChild [32]byte
+	sidChild[0] = 0xB2
+	expChild := runFullDerive(t, expRoot, []uint32{44, 60, 0}, sidChild)
+	assertClosedLoopAllThreeChecks(t, "ExportCompat-Child", expChild)
+
+	// 3. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 4032B round-trip parity.
+	var dealerSeed [32]byte
+	dealerSeed[0] = 0xB3
+	dealerSeed[31] = 0x7E
+	_, skOrigCircl := mldsa65.NewKeyFromSeed(&dealerSeed)
+	skOrigBytes, err := skOrigCircl.MarshalBinary()
+	if err != nil {
+		t.Fatalf("skOrigCircl.MarshalBinary: %v", err)
+	}
+	modeBShares, err := SplitFromSeed(dealerSeed, walletID)
+	if err != nil {
+		t.Fatalf("SplitFromSeed: %v", err)
+	}
+	skExported, err := CombineExportStandardPrivateKey(modeBShares)
+	if err != nil {
+		t.Fatalf("CombineExportStandardPrivateKey(ModeB): %v", err)
+	}
+	if !bytes.Equal(skExported[:], skOrigBytes) {
+		t.Fatalf("ModeB round-trip SK != original 4032B SK")
+	}
+	assertClosedLoopAllThreeChecks(t, "ModeB-Import", modeBShares)
+
+	// 4. MLDSA65Default exceeds Eta=4 for standard 4032B export (ErrExceedsStandardEta),
+	//    while 3-of-3 MPC signatures on that exact key still verify via unmodified circl.
+	var sidDef [32]byte
+	sidDef[0] = 0xB4
+	defShares := runFullDKG(t, MLDSA65Default, walletID, sidDef, [3][]byte{s1, s2, s3})
+	_, s1Agg, s2Agg, _, err := combineAndVerifyShares(defShares)
+	if err != nil {
+		t.Fatalf("combineAndVerifyShares(Default): %v", err)
+	}
+	if ring.InfNormIntVecL(s1Agg) <= ring.Eta && ring.InfNormIntVecK(s2Agg) <= ring.Eta {
+		t.Fatalf("expected MLDSA65Default aggregated secret to exceed Eta=4")
+	}
+	if _, err := CombineExportStandardPrivateKey(defShares); !errors.Is(err, ErrExceedsStandardEta) {
+		t.Fatalf("CombineExportStandardPrivateKey(Default) err = %v, want ErrExceedsStandardEta", err)
+	}
+	var pkDef mldsa65.PublicKey
+	_ = pkDef.UnmarshalBinary(defShares[0].PK[:])
+	var defSignSID [32]byte
+	defSignSID[0] = 0xB5
+	defSig := runFullSignPure(t, defShares, makeThreeGuards(), defSignSID, []byte("default-msg"), []byte("default-ctx"))
+	if !mldsa65.Verify(&pkDef, []byte("default-msg"), []byte("default-ctx"), defSig) {
+		t.Fatalf("Default 3-of-3 signature failed circl Verify")
 	}
 }

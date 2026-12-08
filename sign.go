@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	signRound1CommitW uint8 = 1
-	signRound2RevealW uint8 = 2
-	signRound3Respond uint8 = 3
+	signRound1CommitW    uint8 = 31
+	signRound2RevealW    uint8 = 32
+	signRound3Respond    uint8 = 33
+	signRound1DomainByte uint8 = 1 // §7.4 round domain byte bound into comWForSlot
 
 	msgModePure       uint8 = 0x00
 	msgModeExternalMu uint8 = 0x01
@@ -74,23 +75,24 @@ type signSession struct {
 	mu        [64]byte
 	signCtx   []byte
 
-	batch uint32
-	step  batchStep
-	done  bool
+	batch     uint32
+	step      batchStep
+	done      bool
+	exhausted bool
 	leaseHeld bool
 
-	slots       []slotMask       // length = ParallelSlots
-	comW        [][3][64]byte    // [slot][partyIdx]
-	echoComHash [64]byte         // per-batch EchoComHash
-	wAgg        []ring.VecK      // [slot]
-	w0          []ring.IntVecK   // [slot]
-	w1          []ring.VecK      // [slot]
-	cTilde      [][48]byte       // [slot]
-	cBall       []ring.IntPoly   // [slot]
-	peerW       [][3]ring.VecK   // [slot][partyIdx]
-	myAccepted  []bool           // [slot]
-	myZ1        []ring.IntVecL   // [slot]
-	myZ2        []ring.IntVecK   // [slot]
+	slots       []slotMask     // length = ParallelSlots
+	comW        [][3][64]byte  // [slot][partyIdx]
+	echoComHash [64]byte       // per-batch EchoComHash
+	wAgg        []ring.VecK    // [slot]
+	w0          []ring.IntVecK // [slot]
+	w1          []ring.VecK    // [slot]
+	cTilde      [][48]byte     // [slot]
+	cBall       []ring.IntPoly // [slot]
+	peerW       [][3]ring.VecK // [slot][partyIdx]
+	myAccepted  []bool         // [slot]
+	myZ1        []ring.IntVecL // [slot]
+	myZ2        []ring.IntVecK // [slot]
 
 	suspects []SuspectEvidence
 }
@@ -215,6 +217,13 @@ func (s *signSession) abortLocked() {
 	s.done = true
 }
 
+func (s *signSession) doneErr() error {
+	if s.exhausted {
+		return ErrMaxBatchesExhausted
+	}
+	return ErrSessionTerminated
+}
+
 func (s *signSession) zeroizeBatchLocked() {
 	for i := range s.slots {
 		s.slots[i].zeroizeSecrets()
@@ -236,7 +245,7 @@ func (s *signSession) comWForSlot(batch, slot uint32, party PartyID, salt, packe
 	var hdr [10]byte
 	binary.BigEndian.PutUint32(hdr[0:4], batch)
 	binary.BigEndian.PutUint32(hdr[4:8], slot)
-	hdr[8] = signRound1CommitW
+	hdr[8] = signRound1DomainByte
 	hdr[9] = byte(party)
 	shake256Fixed(
 		com[:],
@@ -266,15 +275,18 @@ func sampleDrop2Mask(nu, rPrime uint32) (sm slotMask, err error) {
 	const dim = (ring.L + ring.K) * ring.N // 2816
 	const totalG = dim + 2                 // 2818 (Drop-2 scaling)
 	var g [totalG]float64
+	defer clear(g[:])
 	var normSq float64
 
 	for i := 0; i < totalG; i += 2 {
 		u1, err := randUniformOpenZeroOne()
 		if err != nil {
+			sm.zeroizeSecrets()
 			return sm, err
 		}
 		u2, err := randUniformOpenZeroOne()
 		if err != nil {
+			sm.zeroizeSecrets()
 			return sm, err
 		}
 		mag := math.Sqrt(-2.0 * math.Log(u1))
@@ -317,12 +329,13 @@ func (s *signSession) StartBatch() (RoundMessage, error) {
 	defer s.muLock.Unlock()
 
 	if s.done {
-		return RoundMessage{}, ErrMaxBatchesExhausted
+		return RoundMessage{}, s.doneErr()
 	}
 	if s.step != batchIdle {
 		return RoundMessage{}, fmt.Errorf("%w: StartBatch called in step %d", ErrInvalidMessage, s.step)
 	}
 	if s.batch >= s.params.MaxBatches {
+		s.exhausted = true
 		s.abortLocked()
 		return RoundMessage{}, ErrMaxBatchesExhausted
 	}
@@ -355,6 +368,7 @@ func (s *signSession) StartBatch() (RoundMessage, error) {
 
 		packedW := fips204.PackModQ(sm.w)
 		com := s.comWForSlot(s.batch, uint32(m), s.share.PartyID, sm.salt[:], packedW)
+		sm.zeroizeSecrets()
 		s.comW[m][selfIdx] = com
 		copy(payload[4+m*64:4+(m+1)*64], com[:])
 	}
@@ -373,7 +387,7 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	defer s.muLock.Unlock()
 
 	if s.done {
-		return RoundMessage{}, ErrMaxBatchesExhausted
+		return RoundMessage{}, s.doneErr()
 	}
 	if s.step != batchR1Committed {
 		return RoundMessage{}, fmt.Errorf("%w: AdvanceRound2 called in step %d", ErrInvalidMessage, s.step)
@@ -440,7 +454,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	defer s.muLock.Unlock()
 
 	if s.done {
-		return RoundMessage{}, ErrMaxBatchesExhausted
+		return RoundMessage{}, s.doneErr()
 	}
 	if s.step == batchR3Consumed {
 		return RoundMessage{}, ErrSlotAlreadyConsumed
@@ -545,6 +559,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 				approx := float64(zCoeff) + s.slots[m].delta1[a][u]
 				sum1SqF += approx * approx
 			}
+			clear(cs1[:])
 		}
 		for b := 0; b < ring.K; b++ {
 			cs2 := ring.NegacyclicMulInt(s.cBall[m], s.share.s2Share[b])
@@ -554,6 +569,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 				approx := float64(zCoeff) + s.slots[m].delta2[b][u]
 				sum2SqF += approx * approx
 			}
+			clear(cs2[:])
 		}
 
 		// Immediately zeroize local secret mask and rounding residual.
@@ -746,7 +762,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 	defer s.muLock.Unlock()
 
 	if s.done {
-		return nil, false, ErrSlotAlreadyConsumed
+		return nil, false, s.doneErr()
 	}
 	if s.step != batchR3Consumed {
 		return nil, false, fmt.Errorf("%w: Finalize called in step %d", ErrInvalidMessage, s.step)
@@ -890,6 +906,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		s.step = batchIdle
 		return nil, true, nil
 	}
+	s.exhausted = true
 	s.abortLocked()
 	return nil, false, ErrMaxBatchesExhausted
 }

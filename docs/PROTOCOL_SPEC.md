@@ -2,19 +2,20 @@
 
 **English** | [简体中文](PROTOCOL_SPEC.zh-CN.md)
 
-- **Document Status**: `v0.4.3-proto-ready` (incorporating Opus's third-round `2026-12-08` review refinements, `z2` peer correlation telemetry, and the pure-Go `SessionGuard` host barrier interface; ready for Phase 2 synthetic-data Go prototyping and cross-verification; NOT approved for production—open pre-production obligations remain tracked in §9)
+- **Document Status**: `v0.4.4-proto-ready` (incorporating Opus's fourth-round code-review acceptance `REVIEW-code-d0ce39f`: P1 fixes for Mode B single-party leakage boundary, versioned `KeyShare` persistence serialization, and Mode B `t0`/`tr` validation + XOR-split `K` byte-exact round-trip export; plus P2 guard/spec/cleanup hardening. Ready for Phase 3 host integration planning; NOT approved for production—open pre-production obligations remain tracked in §9)
 - **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library)
 - **Integration Target**: Planned for `mpc-node-api` and `go-mpc-sdk`, with unmodified `github.com/cloudflare/circl/sign/mldsa` as the reference verification oracle
 
 ---
 
-## Changelog (`v0.4.2-proto-ready` -> `v0.4.3-proto-ready`)
+## Changelog (`v0.4.2-proto-ready` -> `v0.4.4-proto-ready`)
 
-| Review ID | Severity | Resolution Summary in `v0.4.3-proto-ready` | Target Section |
+| Review ID | Severity | Resolution Summary | Target Section |
 | :--- | :---: | :--- | :--- |
-| **OP3-W1** | Note | Clarified that `"near-100% ErrMaxBatchesExhausted"` applies specifically to `z1` spike attacks; 2 colluding parties aligning `z2` signs within the `400,000` component-$L_2$ cap substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot) rather than guaranteeing ~100% failure. | §2.1, §7.4 |
-| **OP3-W2 + Telemetry** | Note | Clarified that `z1_inf` `SuspectEvidence` triggers ONLY on `z1` infinity-norm rejections (hint inflation alone produces zero `z1_inf` events); added lightweight non-aborting **`z2` peer correlation telemetry** (`Reason: "z2_corr"`): honest receivers compute the Pearson correlation coefficient between the two remote peers' `z2` vectors (honest std $\approx 0.026$) and emit a `SuspectEvidence` event whenever `corr > 0.3`. | §2.1, §7.4, §8, §9 |
-| **Host Guard API** | Design | Added pure-Go optional `SessionGuard` interface (`ReserveSession`, `ConsumeBatch`) with an in-memory `InMemoryGuard` default (`NewInMemoryGuard()`) so hosts (e.g., `mpc-node-api` SQLite transactions) cleanly enforce §2.2's non-rollbackable quota and `Consumed` boundaries without adding I/O coupling. | §8 |
+| **`d0ce39f` P1/P2** | P1 + P2 (`v0.4.4`) | Disclosed Mode B single-party leakage (`0.352 bit/coeff`, ~992 bits) and forbade real-asset migration (`P1-1`); added versioned `KeyShare` binary persistence with strict algebraic/metadata load checks (`P1-2`); added Mode B import `t0`/`tr` verification + 3-way XOR-split `K` preservation for byte-for-byte export parity (`P1-3`); documented lease-TTL / abandoned-`Zeroize()` and `ConsumeBatch` deduplication contracts (`P2-A/B`), Round 3 non-echo host divergence (`P2-H`), `PackModQ` & full DKG/Derive/Sign wire layouts (`P2-F`), segregated `Phase` numbers (`11..12`, `21..24`, `31..33`), and `ErrSessionTerminated` (`P2-I`). | §2.1–§2.4, §4–§8 |
+| **OP3-W1** | Note (`v0.4.3`) | Clarified that `"near-100% ErrMaxBatchesExhausted"` applies specifically to `z1` spike attacks; 2 colluding parties aligning `z2` signs within the `400,000` component-$L_2$ cap substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot) rather than guaranteeing ~100% failure. | §2.1, §7.4 |
+| **OP3-W2 + Telemetry** | Note (`v0.4.3`) | Clarified that `z1_inf` `SuspectEvidence` triggers ONLY on `z1` infinity-norm rejections (hint inflation alone produces zero `z1_inf` events); added lightweight non-aborting **`z2` peer correlation telemetry** (`Reason: "z2_corr"`): honest receivers compute the Pearson correlation coefficient between the two remote peers' `z2` vectors (honest std $\approx 0.026$) and emit a `SuspectEvidence` event whenever `corr > 0.3`. | §2.1, §7.4, §8, §9 |
+| **Host Guard API** | Design (`v0.4.3`) | Added required pure-Go `SessionGuard` interface (`AcquireKeyLease`, `ReleaseKeyLease`, `ReserveSession`, `ConsumeBatch`, returning `ErrMissingGuard` when `nil`) with an in-memory `NewInMemoryGuard()` implementation for unit tests/demos so hosts (e.g., `mpc-node-api` ACID transactions) enforce §2.2 sequential leases, non-rollbackable quota, and `Consumed` boundaries without adding I/O coupling. | §2.2, §8 |
 
 *(Prior `v0.4.1 -> v0.4.2` (`OP2-P1-A`, `OP2-P2-4`), `v0.4 -> v0.4.1` (`OP-P1-B`, `OP-P2-1..3`), and `v0.3 -> v0.4` (`R3-01`, `R3-02`, frozen `v0.4` P2 contracts) fixes remain preserved below.)*
 
@@ -42,7 +43,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 | Phase / Aspect | Security Model in `v0.4` | Explicit Scope & Caveats |
 | :--- | :--- | :--- |
 | **DKG (`Mode A`)** | **Semi-honest / trusted norm compliance** with Commit-Reveal + Echo rogue-key protection | Does **NOT** include lattice ZK range proofs for $\|s^{(i)}\|_\infty \le \eta_{\text{share}}$ or spectral compliance, and does **NOT** claim covert detection probability. Malicious DKG defense is deferred beyond `v0.4`. |
-| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000`) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Inherent Residual DoS Risk**: because $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ and honest $E[h] \approx 53$ sits near $\omega = 55$, compliant responses cannot guarantee DoS attribution: `z1` spike attacks ($\le 649{,}999$) cause **near-100% `ErrMaxBatchesExhausted`**, while 2 colluding parties aligning `z2` signs within `||z2^(j)||_2 <= 400,000` **substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot)** without triggering `IdentifiableAbort`. Defense relies on `SuspectEvidence` telemetry (`"z1_inf"` and `"z2_corr"`) and concrete host failure-rate alerting/quarantine (§7.4, §9). Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
+| **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000`) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000`) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Round 3 Non-Echo Asymmetry**: Round 3 does not perform an echo-hash round, so a malicious party can send distinct Round 3 responses causing one honest party to finish with a valid signature while another honest party retries (drawing fresh masks without nonce reuse) or hits `IdentifiableAbort`. **Inherent Residual DoS Risk**: because $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ and honest $E[h] \approx 53$ sits near $\omega = 55$, compliant responses cannot guarantee DoS attribution: `z1` spike attacks ($\le 649{,}999$) cause **near-100% `ErrMaxBatchesExhausted`**, while 2 colluding parties aligning `z2` signs within `||z2^(j)||_2 <= 400,000` **substantially degrade slot acceptance (e.g., from ~61% to ~10–20% per slot)** without triggering `IdentifiableAbort`. Defense relies on `SuspectEvidence` telemetry (`"z1_inf"` and `"z2_corr"`) and concrete host failure-rate alerting/quarantine (§7.4, §9). Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
 | **Concurrency** | **Strict per-key sequential signing** | Concurrent signing sessions on the same `KeyShare` (or child `chainPath` share) are **disallowed in `v0.4`**. This restriction is enforced for **nonce / `Consumed` / quota state safety** (Commit-Reveal, `EchoComHash`, and self-computed $c$ already prevent ROS-style concurrency attacks). Same-process atomic `Consumed` state guards duplicate calls; rollback/snapshot/clone safety is conditional on a host-persisted non-rollbackable barrier. |
 | **Query Budget** | **Per-key limit $Q_{\text{sign}} \le 2^{30}$ (Session-Reservation Model)** | Keyed independently by `(keyContext, pathBytes)` (using `pathBytes = uint32BE(0)` for the root key). Each new signing session atomically reserves **1 unit of $Q_{\text{sign}}$** (`ErrQuotaExhausted` if $\ge 2^{30}$) prior to Round 3; non-refundable across failures, disconnects, or restarts with a new `sessionID`. Up to `MaxBatches * K` slots inside one reserved session do NOT re-charge $Q_{\text{sign}}$, keeping $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$. |
 | **Side-Channel / Timing** | **Non-constant-time floating-point sampling caveat** | `float64` Box-Muller / division sampling in `v0.4` is **NOT constant-time**; fixed-point / constant-time hardening is required before production. |
@@ -54,18 +55,23 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 - **Atomic Consumption, Quota & Rollback Boundary**:
   1. Each signing key identity `(keyContext, pathBytes)` (with `pathBytes = uint32BE(0)` for the root key) maintains its own non-rollbackable session counter capped at $Q_{\text{sign}} = 2^{30}$. Before emitting any Round 3 response in a session, the host **must reserve 1 unit of $Q_{\text{sign}}$** (`ErrQuotaExhausted` if exhausted; non-refundable across failures, disconnects, or new `sessionID` restarts).
   2. In addition, before reading $(s_1^{(i)}, s_2^{(i)})$ or computing $(z_1^{(i,m)}, z_2^{(i,m)})$ in Round 3 of any slot/batch inside that session, the slot state **must be atomically transitioned to `Consumed`**—session reservation NEVER permits reusing a consumed slot.
-  3. In-memory CAS/locks guard same-process reuse only; **preventing rollback, VM snapshot replay, process cloning, or alias/copy quota reset requires the host to commit durable non-rollbackable consumption and quota records keyed by `(keyContext, pathBytes)` before releasing Round 3 responses**.
+  3. **Idempotency vs. Batch Deduplication & Lease TTL**: `ReserveSession` is idempotent for the same `(keyContext, pathBytes, sessionID)` so retry batches within a session do not re-charge $Q_{\text{sign}}$; consequently, durable `SessionGuard` implementations **MUST** enforce uniqueness of `(keyContext, pathBytes, sessionID, batch)` inside `ConsumeBatch` (`ErrSlotAlreadyConsumed` on duplicates) and reject unreserved sessions—otherwise reusing a `sessionID` across sessions would bypass $Q_{\text{sign}}$. Moreover, retryable peer-validation failures leave an in-progress session open and its lease held; hosts **MUST** call `Zeroize()` on abandoned sessions and durable `SessionGuard` implementations **MUST** enforce a bounded lease TTL to avoid permanent key lockout after crashes.
+  4. In-memory CAS/locks guard same-process reuse only; **preventing rollback, VM snapshot replay, process cloning, or alias/copy quota reset requires the host to commit durable non-rollbackable consumption and quota records keyed by `(keyContext, pathBytes)` before releasing Round 3 responses**.
 - **Zeroizing $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$ is mandatory, NOT a substitute for `Consumed` state**.
 
 ### 2.3 Trusted Dealer Splitting & External Key Import Boundary (`Mode B`)
-- Splitting an existing standard FIPS 204 private key $(s_1, s_2) \in [-\eta, \eta]^D$ into small integer shares $s^{(1)} + s^{(2)} + s^{(3)} = s$ leaks conditional boundary constraints under 2-party collusion unless large smudging masks are used.
-- Therefore, `Mode B` in `v0.4` is scoped for functional testing, native `circl` cross-verification, and reduced-threat migration setups.
+- Splitting a standard FIPS 204 private key $(s_1, s_2) \in [-4, 4]^D$ by drawing each coefficient triple uniformly from $\{(a, b, c) \in [-2, 2]^3 : a + b + c = s\}$ leaks conditional secret information **even to a single party**: assuming uniform $s \in [-4, 4]$, $I(s; s^{(1)}) = 0.352\text{ bit/coeff}$ ($\approx 992\text{ bits}$ across $D = 2816$ coefficients, roughly $1/3$ of the entropy, e.g., $s=4 \implies \Pr[s^{(1)}=2] = 1/2$), and $\approx 1.05\text{ bit/coeff}$ under 2-party collusion (roughly $2.8\text{ bit/coeff}$ remaining).
+- Therefore, **`Mode B` MUST NOT be used to import or migrate real production asset keys**. In `v0.4`, `Mode B` is strictly scoped to **functional testing and native `circl` cross-verification** (real keys MUST be generated via `Mode A` DKG unless a future wide-smudging profile is introduced).
 
 ### 2.4 Transport, Commitment Size & Canonical `suiteID` / `signCtx` Framing
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
+- **Segregated `RoundMessage.Phase` Values**:
+  - Path Derivation (`DeriveSession`): `11` (`CommitT`), `12` (`RevealT`);
+  - DKG (`DKGSession`): `21` (`CommitSeeds`), `22` (`RevealSeeds`), `23` (`CommitT`), `24` (`RevealT`);
+  - Signing (`SignSession`): `31` (`CommitW`), `32` (`RevealW`), `33` (`Respond`) — note that inside the `comWForSlot` hash digest of §7.4 Round 1, the bound round byte remains fixed at `uint8(1)`.
 - **Canonical Wire & Context Serialization**:
-  - Lengths, counters, batch/slot indices, and path elements use `uint32BE` (`uint32BE(len(walletInstanceID)) || walletInstanceID`); `profileID`, `partyID`, `round`, `phase`, and `msgMode` use `uint8`; all party indices in DKG, Derive, and Sign hashes are encoded as `uint8(i)`; all commitment salts (`salt_seed^(i)`, `salt_T^(i)`, `salt^(i,m)`) are **32 bytes**; wire signed polynomial coefficients in `Round3Msg` use canonical `int32LE`.
+  - Lengths, counters, batch/slot indices, and path elements use `uint32BE` (`uint32BE(len(walletInstanceID)) || walletInstanceID`); `profileID`, `partyID`, `round`, `phase`, and `msgMode` use `uint8`; all party indices in DKG, Derive, and Sign hashes are encoded as `uint8(i)`; all commitment salts (`salt_seed^(i)`, `salt_T^(i)`, `salt^(i,m)`) are **32 bytes**; wire signed polynomial coefficients in `Round3Msg` use canonical `int32LE`; **`PackModQ(VecK)` encodes $k \cdot n = 1536$ canonical integers in $[0, q)$ as `uint32BE` (`4` bytes each, `6144` bytes total)**.
   - **Layer Separation & Overflow Guards**: FIPS 204 `MPrime` strictly uses single-byte `uint8(len(ctx))` (with `len(ctx) <= 255`), NEVER general wire `uint32BE` length prefixes. Any `uint32` length or `ctr` overflow MUST return an error (`ErrCounterOverflow`), never truncate or wrap around.
 - **Canonical `suiteID` & `parameterHash` Encoding (41-Byte Preimage -> 32-Byte Hash)**:
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
@@ -209,23 +215,35 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
      $$\text{EchoTComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/dkg-echo3/v4"} \parallel \text{keyContext} \parallel \text{sessionID} \parallel \text{com}_T^{(1)} \parallel \text{com}_T^{(2)} \parallel \text{com}_T^{(3)},\; 64\big)$$
   2. Broadcast $(T^{(i)}, \text{salt}_T^{(i)}, \text{EchoTComHash})$.
   - *Receive Barrier & Finalize*: Verify `EchoTComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}_T^{(j)}$ (`IdentifiableAbort(j)`), aggregate $t = \sum T^{(i)} \pmod q$, compute $(t_1, t_0) = \text{Power2Round}(t, d)$, $\text{pk} = \rho \parallel \text{PackT1}(t_1)$, and $tr = \text{SHAKE256}(\text{pk}, 64)$.
+- **DKG Wire `Payload` Layouts (`RoundMessage.Payload`)**:
+  - `Phase 21` (`CommitSeeds`, `64 B`): `com_seed^(i) (64B)`
+  - `Phase 22` (`RevealSeeds`, `160 B`): `rho^(i) (32B) || cc^(i) (32B) || salt_seed^(i) (32B) || EchoSeedComHash (64B)`
+  - `Phase 23` (`CommitT`, `64 B`): `com_T^(i) (64B)`
+  - `Phase 24` (`RevealT`, `6240 B`): `PackModQ(T^(i)) (6144B) || salt_T^(i) (32B) || EchoTComHash (64B)`
 
 > **Recovery Invariant (`F-01`)**: Mnemonic recovery MUST preserve the original public context (`suiteID, profileID, parameterHash, walletInstanceID, orderedPartyIDs, rho, chainCode`) stored with the wallet metadata.
 
 ### 4.2 Mode B: Trusted Dealer Splitting & External Standard Key Import
-Same as `v0.2`: splits 32B seed $\xi$ or expanded FIPS 204 $\text{sk}$ into 3 additive integer shares with precomputed $T^{(i)}$, strictly scoped for functional testing, `circl` cross-verification, and reduced-threat migration (Section 2.3).
+- Splits 32B seed $\xi$ or 4032B expanded FIPS 204 $\text{sk} = (\rho \parallel K \parallel tr \parallel s_1 \parallel s_2 \parallel t_0)$ into 3 additive integer shares in $[-2, 2]$ passing `MLDSA65Default` spectral screening.
+- **Import Validation & `K` Preservation**: `SplitStandardPrivateKey` MUST expand $A = \text{ExpandA}(\rho)$, recompute $t = A s_1 + s_2 \pmod q$, $(t_1, t_0') = \text{Power2Round}(t)$, $\text{pk}' = \text{PackPK}(\rho, t_1)$, and $tr' = \text{SHAKE256}(\text{pk}', 64)$, rejecting malformed keys if $t_0' \neq t_0$ or $tr' \neq tr$. It 3-way XOR-splits the original `K` into `prfKeyShare` ($K^{(1)}, K^{(2)} \xleftarrow{\$} \{0,1\}^{256}$, $K^{(3)} = K \oplus K^{(1)} \oplus K^{(2)}$) so re-exporting restores the exact original 4032B key byte-for-byte.
+- **Scope**: Strictly limited to functional testing and `circl` cross-verification; **MUST NOT** be used to migrate real production keys (Section 2.3).
 
-### 4.3 Local Persistent `KeyShare` Structure
-- **Secret Fields** (encrypted at rest; zeroized after use): `s1Share`, `s2Share` (signed integers), `prfKeyShare` ($K^{(i)}$, 32B — **NOT used during MPC signing**, which draws fresh `crypto/rand` nonces; retained solely to deterministically synthesize the FIPS 204 `K` field on full private-key export), optional `rootSeed` (32B).
-- **Public Metadata & Context**: `suiteID`, `profileID`, `parameterHash` (`[32]byte`), `walletInstanceID`, `orderedPartyIDs`, `partyID`, `rootCtr` (`uint32`), `rho`, `chainCode`, `keyContext`, `t1`, `t0`, `tr`, `pk`, `pkHash` (`SHAKE256(pk, 64)`), `partyPublicT` (`[3]VecK`).
+### 4.3 Local Persistent `KeyShare` Structure & Binary Persistence
+- **Secret Fields** (encrypted at rest; zeroized after use): `s1Share`, `s2Share` (signed integers bounded by $\pm \eta_{\text{share}}$), `prfKeyShare` ($K^{(i)}$, 32B — **NOT used during MPC signing**, which draws fresh `crypto/rand` nonces; retained solely for FIPS 204 `K` synthesis/restoration on full private-key export), optional `rootSeed` (32B).
+- **Public Metadata & Context**: `origin` (`KeyOrigin`: `1=ModeADKG`, `2=ModeADerive`, `3=ModeBImport`), `suiteID`, `profileID`, `parameterHash` (`[32]byte`), `walletInstanceID`, `orderedPartyIDs`, `partyID`, `shareCtr` (`uint32` — `rootCtr` for root shares, `pathCtr` for derived child shares), `path`, `pathBytes`, `rho`, `chainCode`, `keyContext`, `t1`, `t0`, `tr`, `pk`, `pkHash` (`SHAKE256(pk, 64)`), `partyPublicT` (`[3]VecK`).
+- **Versioned Canonical Persistence (`MLDSAKS1` v1)**: Hosts persist `(*KeyShare).MarshalBinary()` encrypted at rest (`"MLDSAKS1" || uint8(1) || uint8(profile) || uint8(origin) || uint8(partyID) || uint8(flags) || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk || tr || PackModQ(T^(1..3)) || int8Vec(s1) || int8Vec(s2) || prfKeyShare [|| rootSeed if flags&1]`). `UnmarshalKeyShare` rejects trailing/truncated bytes, out-of-range coefficients (`> eta_share`), non-canonical paths, inconsistent origin/seed flags, `keyContext` / child `rho` derivation mismatches, $A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$, or mismatched `PK`/`TR`.
 
 ---
 
 ## 5. Private Key Export & Native `circl` Cross-Verification
 
-1. Gather $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$, sum over $\mathbb{Z}$ ($s_1 = \sum s_1^{(i)}, s_2 = \sum s_2^{(i)}$), verify per-party $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$ and $A s_1 + s_2 \equiv t \pmod q$, and deterministically synthesize the 32B FIPS 204 `K` field (with `pathBytes = uint32BE(0)` for the root key):
-   $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
-2. If $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ (`ML-DSA-65-ExportCompat` and `Mode B`), pack standard 4032B FIPS 204 expanded key $\text{sk}_{\text{std}}$; otherwise reject standard encoding (`ErrExceedsStandardEta`) and export using the explicit signed-`int8` Extended Recovery Format.
+1. Gather $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$, validate public-context consistency (including canonical `PathBytes`, `PK == Pack(rho, t1)`, `TR == SHAKE256(PK, 64) == PKHash`, root `keyContext` or child `rho_path` derivation), sum over $\mathbb{Z}$ ($s_1 = \sum s_1^{(i)}, s_2 = \sum s_2^{(i)}$), verify per-party $|s^{(i)}|_\infty \le \eta_{\text{share}}$, $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$, and $\text{Power2Round}(\sum T^{(i)}) == (t_1, t_0)$, and synthesize/restore the 32B FIPS 204 `K` field:
+   - **Mode A (`KeyOriginModeADKG` / `KeyOriginModeADerive`)**:
+     $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
+   - **Mode B (`KeyOriginModeBImport`)**:
+     $$K = K^{(1)} \oplus K^{(2)} \oplus K^{(3)}$$
+     guaranteeing bit-for-bit restoration of the originally imported 4032B FIPS 204 private key (including deterministic `SignTo` parity).
+2. If $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ (`ML-DSA-65-ExportCompat` and `Mode B`), pack standard 4032B FIPS 204 expanded key $\text{sk}_{\text{std}}$; otherwise reject standard encoding (`ErrExceedsStandardEta`) and export using the explicit signed-`int8` Extended Recovery Format (`"MLDSAXK1"`, strictly enforcing $|s| \le 3\eta_{\text{share}}$, $t_0 \in (-4096, 4096]$, canonical `PathBytes`, child $\rho$, and algebraic `t0`/`tr` consistency on unmarshal).
 3. Verify 100% of MPC signatures via unmodified `circl` `mldsa65.Verify`, plus full `UnmarshalBinary` + two-way `SignTo`/`Verify` loop for `ExportCompat` and `Mode B`.
 
 ---
@@ -236,8 +254,15 @@ Given a root `KeyShare` and `path []uint32`:
 0. **Empty Path & Root Seed Check**: If `len(path) == 0`, return **`ErrEmptyPath`** immediately (preventing collision with the root key's `pathBytes = uint32BE(0)` quota key). If `share.rootSeed` is absent, return **`ErrMissingRootSeed`** immediately (NEVER substitute an all-zero seed; root signing remains unaffected).
 1. $\text{pathBytes} = \text{uint32BE}(\text{len}(path)) \parallel \text{uint32BE}(path[0]) \parallel \dots$ (returning an error on `uint32` length overflow).
 2. $\rho_{\text{path}} = \text{SHAKE256}(\text{"mldsa-tss/hd-rho/v4"} \parallel \text{keyContext} \parallel \text{pathBytes},\; 32)$; expand $A_{\text{path}} = \text{ExpandA}(\rho_{\text{path}})$.
-3. Iterate $\text{ctr} = 0, 1, \dots$ opening a **`SHAKE256-XOF` streaming reader** seeded with $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$ using the exact same polynomial-major, coefficient-major rejection order, `coeff = int32(eta_share) - int32(t)` mapping, and $K^{(i,\text{path})}$ draw as §4.1 until $\widehat{B}_{\text{spec}}(s^{(i,\text{path})}) \le B_{\max} - 10^{-3}$; persist `pathCtr` and public child context `(T_path, pk_path, tr_path)` in backup metadata.
-4. Aggregate child public key on first query via 2-phase `CommitT_path -> RevealT_path + EchoTComHash` and cache locally.
+3. Iterate $\text{ctr} = 0, 1, \dots$ opening a **`SHAKE256-XOF` streaming reader** seeded with $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$ using the exact same polynomial-major, coefficient-major rejection order, `coeff = int32(eta_share) - int32(t)` mapping, and $K^{(i,\text{path})}$ draw as §4.1 until $\widehat{B}_{\text{spec}}(s^{(i,\text{path})}) \le B_{\max} - 10^{-3}$; persist `ShareCtr = ctr` (`pathCtr`) and public child context `(T_path, pk_path, tr_path)` (or serialize the child `KeyShare` directly).
+4. **2-Phase Child Public-Key Aggregation (`Phase 11..12`)**:
+   - **Phase 11 (`CommitT`)**: Sample 32B $\text{salt}_T^{(i)}$ and broadcast 64B commitment:
+     $$\text{com}_{T,\text{path}}^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/hd-p1/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T_{\text{path}}^{(i)}),\; 64\big)$$
+     Wire `Payload` (`64 B`): `com_(T,path)^(i) (64B)`.
+   - **Phase 12 (`RevealT` + `EchoTComHash`)**: Compute echo digest:
+     $$\text{EchoTComHash}_{\text{path}} = \text{SHAKE256}\big(\text{"mldsa-tss/hd-echo/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{sessionID} \parallel \text{com}_{T,\text{path}}^{(1)} \parallel \text{com}_{T,\text{path}}^{(2)} \parallel \text{com}_{T,\text{path}}^{(3)},\; 64\big)$$
+     Broadcast wire `Payload` (`6240 B`): `PackModQ(T_path^(i)) (6144B) || salt_T^(i) (32B) || EchoTComHash_path (64B)`.
+   - **Finalize**: Verify `EchoTComHash_path` (`ErrEquivocationDetected`), verify all $\text{com}_{T,\text{path}}^{(j)}$ (`IdentifiableAbort(j)`), aggregate child `PK`, `T1`, `T0`, `TR`, and `PartyPublicT`.
 
 ---
 
@@ -288,13 +313,15 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
 
 ### 7.4 Complete 3-Round Signing Flow
 
-1. **Round 1 (`CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, sample 32-byte $\text{salt}^{(i,m)}$, and broadcast 64-byte commitments:
+1. **Round 1 (`Phase 31`: `CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, sample 32-byte $\text{salt}^{(i,m)}$, and broadcast 64-byte commitments:
    $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{uint32BE}(m) \parallel \text{uint8}(1) \parallel \text{uint8}(i) \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
-2. **Round 2 (`RevealW + EchoComHash`)**: Compute and broadcast 64-byte echo:
+   Wire `Payload` (`4 + 64K B`): `uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`.
+2. **Round 2 (`Phase 32`: `RevealW + EchoComHash`)**: Compute and broadcast 64-byte echo:
    $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
-   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party), along with $(WShares, Salts)$. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), transition slots to `R2Opened`, aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 48-byte challenge seed** (no custom fields appended!):
+   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party). Wire `Payload` (`68 + 6176K B`): `uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (6144B))`. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), transition slots to `R2Opened`, aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 48-byte challenge seed** (no custom fields appended!):
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; 48\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, 49)$$
-3. **Round 3 (`Respond & Reject`)**: Atomically transition batch slots to `Consumed` before reading secrets; compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast canonical `int32` responses `(Z1, Z2)` for accepted slots or `{Accepted: false}`.
+3. **Round 3 (`Phase 33`: `Respond & Reject`)**: Atomically transition batch slots to `Consumed` before reading secrets; compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast wire `Payload`: `uint32BE(b) || slot[0..K-1]: (uint8(0) if rejected, OR uint8(1) || int32LE(z1^(i,m)) (5120B) || int32LE(z2^(i,m)) (6144B) if accepted)`.
+   - *Round 3 Non-Echo Note (`P2-H`)*: Round 3 has no echo round; a malicious peer may send differing Round 3 frames so one honest peer finishes with a valid signature while another honest peer retries (re-sampling fresh masks—no nonce reuse) or triggers `IdentifiableAbort`. Hosts should either share the completed public signature or terminate/call `Zeroize()` on the lagging session.
 4. **Finalize / Combine (`R3-02` & Overflow-Safe `int64` Norm Check)**:
    Iterate deterministically over **all** slots `m = 0 .. K-1`:
    ```text
@@ -376,13 +403,28 @@ var (
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
 	ErrMissingGuard              = errors.New("mldsa: non-nil shared SessionGuard is required")
 	ErrConcurrentSessionActive   = errors.New("mldsa: another signing session is already active for this key")
+	ErrInvalidMessage            = errors.New("mldsa: invalid protocol message")
+	ErrSessionTerminated         = errors.New("mldsa: session already completed or aborted")
 )
+
+type KeyOrigin uint8
+
+const (
+	KeyOriginModeADKG    KeyOrigin = 1
+	KeyOriginModeADerive KeyOrigin = 2
+	KeyOriginModeBImport KeyOrigin = 3 // functional testing & circl cross-verify only
+)
+
+func (k *KeyShare) MarshalBinary() ([]byte, error)
+func UnmarshalKeyShare(data []byte) (*KeyShare, error)
 
 // SessionGuard enforces §2.2 per-key sequential lease, non-rollbackable quota reservation, and atomic batch consumption boundaries.
 // Signing constructors REQUIRE a non-nil SessionGuard shared across all sessions for the same party/key
 // (returning ErrMissingGuard if nil); SignSession acquires an exclusive key lease via AcquireKeyLease on StartBatch
 // (returning ErrConcurrentSessionActive on concurrent sessions) and releases it on completion, fatal abort, or Zeroize.
-// batch < MaxBatches bounds are enforced by SignSession. NewInMemoryGuard is thread-safe within one shared instance (demos/tests only).
+// Hosts MUST call Zeroize() on abandoned sessions and durable guards MUST enforce a lease TTL.
+// ReserveSession is idempotent per sessionID, so durable guards MUST enforce unique (keyContext, pathBytes, sessionID, batch)
+// deduplication inside ConsumeBatch. batch < MaxBatches bounds are enforced by SignSession.
 type SessionGuard interface {
 	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
 	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)

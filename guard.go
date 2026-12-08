@@ -16,6 +16,20 @@ import (
 // SignSession instances (including aliased/copied KeyShare structs) keyed by (keyContext, pathBytes),
 // while batch < MaxBatches bounds are enforced by SignSession. Production hosts must inject a
 // durable non-rollbackable implementation (e.g., ACID DB).
+//
+// Host Lease Liveness & Abandoned Sessions:
+// If a protocol call fails on a retryable input error (e.g., validatePeerMessages returning
+// ErrInvalidMessage) or the host abandons an in-progress session prior to completion or fatal abort,
+// the active key lease remains held. Hosts MUST call session.Zeroize() on every abandoned session
+// (e.g., via defer sess.Zeroize()), and durable SessionGuard implementations MUST enforce a bounded
+// lease TTL so crashes or missed Zeroize calls cannot permanently lock a key.
+//
+// Quota Idempotency & Batch Deduplication Contract:
+// ReserveSession is idempotent for the same (keyContext, pathBytes, sessionID) so retry batches
+// inside one reserved session do not re-charge Q_sign. Therefore, durable SessionGuard
+// implementations MUST enforce uniqueness of (keyContext, pathBytes, sessionID, batch) in
+// ConsumeBatch (returning ErrSlotAlreadyConsumed on duplicates) and MUST reject ConsumeBatch if
+// the session was never reserved; otherwise reusing a sessionID across sessions would bypass Q_sign.
 type SessionGuard interface {
 	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
 	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)

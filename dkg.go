@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	dkgPhase1CommitSeeds uint8 = 1
-	dkgPhase2RevealSeeds uint8 = 2
-	dkgPhase3CommitT     uint8 = 3
-	dkgPhase4RevealT     uint8 = 4
+	dkgPhase1CommitSeeds uint8 = 21
+	dkgPhase2RevealSeeds uint8 = 22
+	dkgPhase3CommitT     uint8 = 23
+	dkgPhase4RevealT     uint8 = 24
 )
 
 // DKGSession drives the explicit 4-phase 3-of-3 DKG state machine (§4.1, §8).
@@ -39,7 +39,8 @@ type dkgSession struct {
 	hasRootSeed bool
 	rootSeed    [32]byte
 
-	step uint8 // 0=init, 1=p1_done, 2=p2_done, 3=p3_done, 4=p4_done, 5=finalized
+	step    uint8 // 0=init, 1=p1_done, 2=p2_done, 3=p3_done, 4=p4_done, 5=finalized
+	aborted bool
 
 	rhoShare        [32]byte
 	ccShare         [32]byte
@@ -105,6 +106,11 @@ func (s *dkgSession) Zeroize() {
 	ring.ZeroizeIntVecK(&s.s2Share)
 	clear(s.prfKey[:])
 	clear(s.saltT[:])
+	s.aborted = true
+}
+
+func (s *dkgSession) abort() {
+	s.Zeroize()
 }
 
 func (s *dkgSession) comSeed(party PartyID, salt, rho, cc []byte) (com [64]byte) {
@@ -138,16 +144,22 @@ func (s *dkgSession) comTForParty(party PartyID, salt, packedT []byte) (com [64]
 }
 
 func (s *dkgSession) Phase1CommitSeeds() (RoundMessage, error) {
+	if s.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if s.step != 0 {
 		return RoundMessage{}, fmt.Errorf("%w: Phase1 already executed", ErrInvalidMessage)
 	}
 	if _, err := rand.Read(s.rhoShare[:]); err != nil {
+		s.abort()
 		return RoundMessage{}, err
 	}
 	if _, err := rand.Read(s.ccShare[:]); err != nil {
+		s.abort()
 		return RoundMessage{}, err
 	}
 	if _, err := rand.Read(s.saltSeed[:]); err != nil {
+		s.abort()
 		return RoundMessage{}, err
 	}
 
@@ -166,6 +178,9 @@ func (s *dkgSession) Phase1CommitSeeds() (RoundMessage, error) {
 }
 
 func (s *dkgSession) Phase2RevealSeeds(p1 [2]RoundMessage) (RoundMessage, error) {
+	if s.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if s.step != 1 {
 		return RoundMessage{}, fmt.Errorf("%w: Phase2 out of order", ErrInvalidMessage)
 	}
@@ -175,6 +190,7 @@ func (s *dkgSession) Phase2RevealSeeds(p1 [2]RoundMessage) (RoundMessage, error)
 	}
 	for _, m := range ordered {
 		if len(m.Payload) != 64 {
+			s.abort()
 			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "invalid Phase 1 commitment length"}
 		}
 		copy(s.comSeeds[int(m.From)-1][:], m.Payload)
@@ -206,6 +222,9 @@ func (s *dkgSession) Phase2RevealSeeds(p1 [2]RoundMessage) (RoundMessage, error)
 }
 
 func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
+	if s.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if s.step != 2 {
 		return RoundMessage{}, fmt.Errorf("%w: Phase3 out of order", ErrInvalidMessage)
 	}
@@ -220,11 +239,13 @@ func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
 
 	for _, m := range ordered {
 		if len(m.Payload) != 160 {
+			s.abort()
 			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "invalid Phase 2 payload length"}
 		}
 		var peerEcho [64]byte
 		copy(peerEcho[:], m.Payload[96:160])
 		if peerEcho != s.echoSeedComHash {
+			s.abort()
 			return RoundMessage{}, ErrEquivocationDetected
 		}
 		r := m.Payload[0:32]
@@ -232,6 +253,7 @@ func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
 		salt := m.Payload[64:96]
 		gotCom := s.comSeed(m.From, salt, r, cc)
 		if gotCom != s.comSeeds[int(m.From)-1] {
+			s.abort()
 			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "Phase 2 seed commitment mismatch"}
 		}
 		copy(rhos[int(m.From)-1][:], r)
@@ -252,6 +274,7 @@ func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
 	)
 
 	if err := s.sampleRootShare(); err != nil {
+		s.abort()
 		return RoundMessage{}, err
 	}
 
@@ -259,6 +282,7 @@ func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
 	s.myT = computePublicT(matA, s.s1Share, s.s2Share)
 
 	if _, err := rand.Read(s.saltT[:]); err != nil {
+		s.abort()
 		return RoundMessage{}, err
 	}
 	packedT := fips204.PackModQ(s.myT)
@@ -282,12 +306,13 @@ func (s *dkgSession) sampleRootShare() error {
 	rootTag = append(rootTag, []byte("root")...)
 
 	for ctr := uint64(0); ctr <= math.MaxUint32; ctr++ {
+		var rnd [32]byte
 		var seedMat []byte
 		if s.hasRootSeed {
 			seedMat = s.rootSeed[:]
 		} else {
-			var rnd [32]byte
 			if _, err := rand.Read(rnd[:]); err != nil {
+				clear(rnd[:])
 				return err
 			}
 			seedMat = rnd[:]
@@ -296,6 +321,7 @@ func (s *dkgSession) sampleRootShare() error {
 		xof := sha3.NewSHAKE256()
 		_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
 		_, _ = xof.Write(seedMat)
+		clear(rnd[:])
 		_, _ = xof.Write(pByte[:])
 		_, _ = xof.Write(s.keyContext[:])
 		_, _ = xof.Write(rootTag)
@@ -305,6 +331,9 @@ func (s *dkgSession) sampleRootShare() error {
 
 		s1, s2, prfK, err := ring.SampleShareFromXOF(xof, int(s.params.EtaShare))
 		if err != nil {
+			ring.ZeroizeIntVecL(&s1)
+			ring.ZeroizeIntVecK(&s2)
+			clear(prfK[:])
 			return err
 		}
 		if ring.PassesSpectralScreening(s1, s2, int(s.params.Nu), ring.Tau, int(s.params.BMax)) {
@@ -312,13 +341,22 @@ func (s *dkgSession) sampleRootShare() error {
 			s.s2Share = s2
 			s.prfKey = prfK
 			s.rootCtr = uint32(ctr)
+			ring.ZeroizeIntVecL(&s1)
+			ring.ZeroizeIntVecK(&s2)
+			clear(prfK[:])
 			return nil
 		}
+		ring.ZeroizeIntVecL(&s1)
+		ring.ZeroizeIntVecK(&s2)
+		clear(prfK[:])
 	}
 	return ErrCounterOverflow
 }
 
 func (s *dkgSession) Phase4RevealT(p3 [2]RoundMessage) (RoundMessage, error) {
+	if s.aborted {
+		return RoundMessage{}, ErrSessionTerminated
+	}
 	if s.step != 3 {
 		return RoundMessage{}, fmt.Errorf("%w: Phase4 out of order", ErrInvalidMessage)
 	}
@@ -328,6 +366,7 @@ func (s *dkgSession) Phase4RevealT(p3 [2]RoundMessage) (RoundMessage, error) {
 	}
 	for _, m := range ordered {
 		if len(m.Payload) != 64 {
+			s.abort()
 			return RoundMessage{}, &IdentifiableAbortError{Party: m.From, Reason: "invalid Phase 3 commitment length"}
 		}
 		copy(s.comT[int(m.From)-1][:], m.Payload)
@@ -358,6 +397,9 @@ func (s *dkgSession) Phase4RevealT(p3 [2]RoundMessage) (RoundMessage, error) {
 }
 
 func (s *dkgSession) Finalize(p4 [2]RoundMessage) (*KeyShare, error) {
+	if s.aborted {
+		return nil, ErrSessionTerminated
+	}
 	if s.step != 4 {
 		return nil, fmt.Errorf("%w: Finalize out of order", ErrInvalidMessage)
 	}
@@ -372,29 +414,34 @@ func (s *dkgSession) Finalize(p4 [2]RoundMessage) (*KeyShare, error) {
 	wantLen := fips204.PackedModQSize + 32 + 64
 	for _, m := range ordered {
 		if len(m.Payload) != wantLen {
+			s.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "invalid Phase 4 payload length"}
 		}
 		var peerEcho [64]byte
 		copy(peerEcho[:], m.Payload[fips204.PackedModQSize+32:])
 		if peerEcho != s.echoTCom {
+			s.abort()
 			return nil, ErrEquivocationDetected
 		}
 		packedT := m.Payload[:fips204.PackedModQSize]
 		salt := m.Payload[fips204.PackedModQSize : fips204.PackedModQSize+32]
 		gotCom := s.comTForParty(m.From, salt, packedT)
 		if gotCom != s.comT[int(m.From)-1] {
+			s.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "Phase 4 T commitment mismatch"}
 		}
 		peerT, err := fips204.UnpackModQ(packedT)
 		if err != nil {
+			s.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "non-canonical Phase 4 T encoding"}
 		}
 		partyPublicT[int(m.From)-1] = peerT
 	}
 
 	s.step = 5
-	return buildKeyShare(
+	ks, err := buildKeyShare(
 		s.params,
+		KeyOriginModeADKG,
 		s.walletID,
 		s.partyID,
 		s.rootCtr,
@@ -410,6 +457,8 @@ func (s *dkgSession) Finalize(p4 [2]RoundMessage) (*KeyShare, error) {
 		s.rootSeed,
 		partyPublicT,
 	)
+	s.Zeroize()
+	return ks, err
 }
 
 func computePublicT(matA ring.Mat, s1 ring.IntVecL, s2 ring.IntVecK) (t ring.VecK) {
@@ -428,6 +477,7 @@ func computePublicT(matA ring.Mat, s1 ring.IntVecL, s2 ring.IntVecK) (t ring.Vec
 
 func buildKeyShare(
 	params ProfileParams,
+	origin KeyOrigin,
 	walletID []byte,
 	partyID PartyID,
 	ctr uint32,
@@ -467,12 +517,13 @@ func buildKeyShare(
 		prfKeyShare:      prfKey,
 		hasRootSeed:      hasRootSeed,
 		Profile:          params.Profile,
+		Origin:           origin,
 		SuiteID:          params.SuiteID,
 		ParameterHash:    params.ParameterHash,
 		WalletInstanceID: append([]byte(nil), walletID...),
 		OrderedPartyIDs:  orderedPartyIDsFixed,
 		PartyID:          partyID,
-		RootCtr:          ctr,
+		ShareCtr:         ctr,
 		Path:             append([]uint32(nil), path...),
 		PathBytes:        append([]byte(nil), pathBytes...),
 		Rho:              rho,
@@ -491,7 +542,7 @@ func buildKeyShare(
 	return ks, nil
 }
 
-// RecoverRootShare deterministically recovers a root KeyShare directly from the persisted rootCtr
+// RecoverRootShare deterministically recovers a root KeyShare directly from the persisted ShareCtr (rootCtr)
 // without relying on re-running float64 FFT screening near boundary (§3.3 Recovery Invariant),
 // verifying A*s1 + s2 == partyPublicT[partyID-1] mod q.
 func RecoverRootShare(
@@ -503,6 +554,8 @@ func RecoverRootShare(
 	rho, chainCode [32]byte,
 	partyPublicT [3]ring.VecK,
 ) (*KeyShare, error) {
+	defer clear(rootSeed[:])
+
 	params, err := GetParams(profile)
 	if err != nil {
 		return nil, err
@@ -510,21 +563,10 @@ func RecoverRootShare(
 	if !partyID.Valid() {
 		return nil, fmt.Errorf("%w: invalid partyID %d", ErrInvalidMessage, partyID)
 	}
-	walletPrefixed, err := encodeLenPrefixedBytes(walletInstanceID)
+	keyContext, err := computeKeyContext(params.SuiteID, walletInstanceID, rho, chainCode)
 	if err != nil {
 		return nil, err
 	}
-
-	var keyContext [32]byte
-	shake256Fixed(
-		keyContext[:],
-		[]byte("mldsa-tss/key-ctx/v4"),
-		params.SuiteID[:],
-		walletPrefixed,
-		orderedPartyIDsBytes,
-		rho[:],
-		chainCode[:],
-	)
 
 	pByte := [1]byte{byte(partyID)}
 	rootTag := appendUint32BE(nil, 4)
@@ -541,6 +583,11 @@ func RecoverRootShare(
 	_, _ = xof.Write(ctrBE[:])
 
 	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	defer func() {
+		ring.ZeroizeIntVecL(&s1)
+		ring.ZeroizeIntVecK(&s2)
+		clear(prfKey[:])
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +599,7 @@ func RecoverRootShare(
 
 	return buildKeyShare(
 		params,
+		KeyOriginModeADKG,
 		walletInstanceID,
 		partyID,
 		rootCtr,
@@ -604,19 +652,39 @@ func randomChoiceIndex(n int) (int, error) {
 
 // SplitFromSeed derives a standard FIPS 204 ML-DSA-65 keypair via circl from seed
 // and splits it into 3-of-3 additive KeyShares under MLDSA65Default (§4.2 Mode B).
+//
+// Security Boundary (§2.3): Mode B uniform [-2, 2]^3 splitting leaks conditional information
+// about the underlying secret key to a single party (I(s; s^(1)) = 0.352 bit/coeff, ~992 bits
+// across 2816 coefficients) and ~1.05 bit/coeff under 2-party collusion. Mode B MUST NOT be used
+// to import or migrate real production asset keys; it is strictly scoped for functional testing
+// and circl cross-verification.
 func SplitFromSeed(seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error) {
+	defer clear(seed[:])
 	_, skCircl := mldsa65.NewKeyFromSeed(&seed)
 	skBytes, err := skCircl.MarshalBinary()
 	if err != nil {
 		return [3]*KeyShare{}, err
 	}
+	defer clear(skBytes)
 	return SplitStandardPrivateKey(skBytes, walletInstanceID)
 }
 
 // SplitStandardPrivateKey splits a standard 4032-byte FIPS 204 ML-DSA-65 private key into
 // 3-of-3 additive shares in [-2, 2] passing MLDSA65Default spectral screening (§4.2 Mode B).
+// It verifies internal consistency of the imported t0 and tr fields against (rho, s1, s2)
+// and 3-way XOR-splits K into prfKeyShare so CombineExportStandardPrivateKey restores the
+// original private key byte-for-byte.
+//
+// Security Boundary (§2.3): Single-party leakage is I(s; s^(1)) = 0.352 bit/coeff (~992 bits
+// across 2816 coefficients) and ~1.05 bit/coeff under 2-party collusion. Mode B MUST NOT be
+// used to migrate real production asset keys; use Mode A DKG instead.
 func SplitStandardPrivateKey(skBytes []byte, walletInstanceID []byte) (out [3]*KeyShare, err error) {
-	rho, _, _, s1Std, s2Std, _, err := fips204.UnpackPrivateKey(skBytes)
+	rho, kStd, trStd, s1Std, s2Std, t0Std, err := fips204.UnpackPrivateKey(skBytes)
+	defer func() {
+		clear(kStd[:])
+		ring.ZeroizeIntVecL(&s1Std)
+		ring.ZeroizeIntVecK(&s2Std)
+	}()
 	if err != nil {
 		return out, err
 	}
@@ -624,28 +692,48 @@ func SplitStandardPrivateKey(skBytes []byte, walletInstanceID []byte) (out [3]*K
 	if err != nil {
 		return out, err
 	}
-	walletPrefixed, err := encodeLenPrefixedBytes(walletInstanceID)
+
+	matA := fips204.ExpandA(rho)
+	tFull := computePublicT(matA, s1Std, s2Std)
+	var t1Recomp ring.VecK
+	var t0Recomp ring.IntVecK
+	for b := 0; b < ring.K; b++ {
+		for u := 0; u < ring.N; u++ {
+			t1Recomp[b][u], t0Recomp[b][u] = fips204.Power2Round(tFull[b][u])
+		}
+	}
+	if t0Recomp != t0Std {
+		return out, fmt.Errorf("%w: imported private key t0 mismatch", ErrInvalidMessage)
+	}
+	pkRecomp, err := fips204.PackPublicKey(rho, t1Recomp)
+	if err != nil {
+		return out, err
+	}
+	var trRecomp [64]byte
+	shake256Fixed(trRecomp[:], pkRecomp[:])
+	if trRecomp != trStd {
+		return out, fmt.Errorf("%w: imported private key tr mismatch", ErrInvalidMessage)
+	}
+
+	var chainCode [32]byte
+	if _, err := rand.Read(chainCode[:]); err != nil {
+		return out, err
+	}
+	keyContext, err := computeKeyContext(params.SuiteID, walletInstanceID, rho, chainCode)
 	if err != nil {
 		return out, err
 	}
 
-	var chainCode, keyContext [32]byte
-	if _, err := rand.Read(chainCode[:]); err != nil {
-		return out, err
-	}
-	shake256Fixed(
-		keyContext[:],
-		[]byte("mldsa-tss/key-ctx/v4"),
-		params.SuiteID[:],
-		walletPrefixed,
-		orderedPartyIDsBytes,
-		rho[:],
-		chainCode[:],
-	)
-
 	var s1Shares [3]ring.IntVecL
 	var s2Shares [3]ring.IntVecK
 	var prfKeys [3][32]byte
+	defer func() {
+		for i := 0; i < 3; i++ {
+			ring.ZeroizeIntVecL(&s1Shares[i])
+			ring.ZeroizeIntVecK(&s2Shares[i])
+			clear(prfKeys[i][:])
+		}
+	}()
 
 	for attempt := 0; attempt < 256; attempt++ {
 		for a := 0; a < ring.L; a++ {
@@ -683,17 +771,24 @@ func SplitStandardPrivateKey(skBytes []byte, walletInstanceID []byte) (out [3]*K
 	return out, ErrCounterOverflow
 
 ok:
-	matA := fips204.ExpandA(rho)
+	if _, err := rand.Read(prfKeys[0][:]); err != nil {
+		return out, err
+	}
+	if _, err := rand.Read(prfKeys[1][:]); err != nil {
+		return out, err
+	}
+	for j := 0; j < 32; j++ {
+		prfKeys[2][j] = kStd[j] ^ prfKeys[0][j] ^ prfKeys[1][j]
+	}
+
 	var partyPublicT [3]ring.VecK
 	for i := 0; i < 3; i++ {
-		if _, err := rand.Read(prfKeys[i][:]); err != nil {
-			return out, err
-		}
 		partyPublicT[i] = computePublicT(matA, s1Shares[i], s2Shares[i])
 	}
 	for i := 0; i < 3; i++ {
 		out[i], err = buildKeyShare(
 			params,
+			KeyOriginModeBImport,
 			walletInstanceID,
 			PartyID(i+1),
 			0,
@@ -710,6 +805,10 @@ ok:
 			partyPublicT,
 		)
 		if err != nil {
+			for j := 0; j < i; j++ {
+				out[j].Zeroize()
+				out[j] = nil
+			}
 			return out, err
 		}
 	}
