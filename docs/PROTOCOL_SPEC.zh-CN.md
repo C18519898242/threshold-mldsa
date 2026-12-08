@@ -2,21 +2,20 @@
 
 [English](PROTOCOL_SPEC.md) | **简体中文**
 
-- **文档状态**：`v0.4.1-proto-ready`（在 `2026-12-08-crypto-review-v04` 基础上已合入 `2026-12-08` Opus 独立审查结论；就绪进入 Phase 2 合成数据 Go 原型与交叉验证；**尚未获生产安全批准**，上线前待闭合义务见 §9）
+- **文档状态**：`v0.4.2-proto-ready`（在 `2026-12-08-crypto-review-v04` 基础上已合入 `2026-12-08` Opus 第二轮审查 `REVIEW-v0.4.1.md`；就绪进入 Phase 2 合成数据 Go 原型与交叉验证；**尚未获生产安全批准**，上线前待闭合义务见 §9）
 - **目标模块**：`github.com/C18519898242/threshold-mldsa`（独立 Go 语言纯无 I/O 状态机密码库）
 - **集成目标**：后续供 `mpc-node-api` 与 `go-mpc-sdk` 接入，并以未修改的官方 `github.com/cloudflare/circl/sign/mldsa` 作为标准验证参考
 
 ---
 
-## 修订记录（`v0.4-proto-ready` -> `v0.4.1-proto-ready`）
+## 修订记录（`v0.4.1-proto-ready` -> `v0.4.2-proto-ready`）
 
-| 审查编号 | 原级别 | `v0.4.1-proto-ready` 核心修复与调整 | 对应章节 |
+| 审查编号 | 原级别 | `v0.4.2-proto-ready` 核心修复与调整 | 对应章节 |
 | :--- | :---: | :--- | :--- |
-| **OP-P1-A** | P1 | 收紧 `Finalize` 接收方逐方 $\ell_\infty$ 上限为 `|z1_j| <= 650,000` 与 `|z2_j| <= 110,000`（超限即判 `IdentifiableAbort(j)`），并给出诚实方精确误判概率；明确写明“细微统计偏置造成的全局拒签 DoS 无法追责，宿主必须监控每把密钥的失败/拒签率”。 | §2.1, §3.3, §7.3, §7.4 |
-| **OP-P1-B** | P1 | 在 §3.3 增补标准单方 ML-DSA-65（$\eta=4, \beta\approx 624, \sim 182.2\text{ bit}$）参考基线与 `ExportCompat` 无共谋聚合私钥强度（$\beta\approx 566, \sim 165.3\text{ bit}$）；明确限制 `ExportCompat` 仅用于测试与迁移；在 §9 第 3 项补充三元分片 hybrid/dual 攻击评估。 | §3.3, §9 |
-| **OP-P2-1..4** | P2 | 拒绝空派生路径（`ErrEmptyPath`）；统一 32B 盐值长度、`uint8(i)`、Round 1 承诺中的 `uint8(round)` 及 `EchoComHash` 中的 `Commitments^(j)` 拼接顺序；定义 `prfKeyShare` $K^{(i)}$ 导出私钥时的合成规则 `K = SHAKE256("mldsa-tss/export-K/v4" || keyContext || pathBytes || K^(1) || K^(2) || K^(3), 32)`；规定外部 $\mu$ 模式使用内部 FIPS 204 `VerifyMu`（与 `circl` `ComputeMu`+`Verify` 交叉测试）、全 $q$ 穷举 `MakeHintFromLowBits` 单元测试，并将串行签名理由更正为“状态安全”。 | §2.1, §2.4, §4.1, §4.3, §5, §6, §7.2, §7.4, §8 |
+| **OP2-P1-A** | P1 | 撤回“`650,000 / 110,000` 逐方 $\ell_\infty$ 上限可拦住尖峰 DoS”的无效表述，改为如实写明：1–2 个恶意方可用完全合规响应以接近 100% 概率触发 `ErrMaxBatchesExhausted` 且无法在线追责；保留 `650,000 / 110,000` 仅作防 `int64` 溢出与畸形越界检查；新增分块 $L_2$ 集中性检查（`||z1^(j)||_2 <= 2,280,000`、`||z2^(j)||_2 <= 400,000`）以确定性捕获 `flat-z2` 满额填充（同时注明诚实范数内对齐符号仍无法追责）；新增非中止 `SuspectEvidence` 遥测、Round 1/2/3 全帧签名可转移证据说明，以及宿主具体告警阈值（连续 `N = 2` 或 `3` 次 `ErrMaxBatchesExhausted` 即告警并隔离）。 | §2.1, §3.3, §7.3, §7.4, §8, §9 |
+| **OP2-P2-4** | P2 | 核实本机 `circl/sign/mldsa/mldsa65/dilithium.go` 确实导出 `(*mldsa65.PublicKey).ComputeMu(msg, ctx)` 与 `mldsa65.Verify(pk, msg, ctx, sig)` 且未导出 `VerifyMu`，在 §7.4 固化精确方法名。 | §7.4 |
 
-*（上一轮 `v0.3-draft -> v0.4-proto-ready` 的修复——`R3-01` 入口 `len(ctx) <= 255` 拒绝、`R3-02` 全槽遍历组合器与 P2 冻结契约——及更早 `v0.2-draft -> v0.3-draft` 修复均完整保留。）*
+*（上一轮 `v0.4 -> v0.4.1` 修复——`OP-P1-B` 强度基线、`OP-P2-1..3` 空路径/`32B` 盐值/`export-K/v4`/全 $q$ `MakeHint` 验证——与 `v0.3 -> v0.4` 修复均完整保留。）*
 
 ---
 
@@ -42,7 +41,7 @@
 | 阶段 / 维度 | `v0.4` 安全模型 | 显式边界与限制说明 |
 | :--- | :--- | :--- |
 | **DKG（模式 A）** | **半诚实 / 遵守采样规范假设**（含 Commit-Reveal + Echo 防 Rogue-Key） | **不包含**格 ZK 范围/谱合规证明，**也不宣称** covert 检测概率；恶意 DKG 留待后续版本升级。 |
-| **签名（`Sign`）** | **非诚实多数（$t_{\text{corrupt}} \le 2$）**主动敌手（给定合法 `KeyShare`） | Round 3 前通过 64B `EchoComHash` 消除诚实节点间的分叉错怪，配合 Round 3 代数、$\ell_\infty$ 与加权 $L_2$ 校验实现**可识别中止**；逐方 $\ell_\infty$ + 加权 $L_2$ 可阻断明显单坐标尖峰攻击，**但细微多坐标统计偏置导致的全局拒签 DoS 无法追责，宿主必须监控每把密钥的签名失败/拒签率**；宿主对 Round 1 帧签名提供可验证出处与分叉证据，其本身不构成可靠广播协议。 |
+| **签名（`Sign`）** | **非诚实多数（$t_{\text{corrupt}} \le 2$）**主动敌手（给定合法 `KeyShare`） | Round 3 前通过 64B `EchoComHash` 消除诚实节点间的分叉错怪，配合 Round 3 代数、分块 $L_2$ 与加权 $L_2$ 校验实现**可识别中止**。逐方 $\ell_\infty$（`650,000 / 110,000`）仅作**防 `int64` 溢出与畸形超界保护（非 DoS 防护）**；分块 $L_2$ 上界（`||z1^(j)||_2 <= 2,280,000`、`||z2^(j)||_2 <= 400,000`）可确定性拦截 `flat-z2` 满额填充攻击（`IdentifiableAbort(j)`）。**固有残余 DoS 风险**：因 $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$ 且诚实 $E[h] \approx 53$ 逼近 $\omega = 55$，**1–2 个恶意方可用完全合规响应（如 `z1` 尖峰 $\le 649{,}999$ 或诚实范数内对齐符号的 `z2`）以接近 100% 概率触发 `ErrMaxBatchesExhausted` 且无法在线追责**，需依赖 `SuspectEvidence` 遥测与宿主具体告警/隔离阈值（§7.4、§9）。宿主仅签名 Round 1 帧时仅提供 Round 1 出处与分叉证据；若需第三方运维/仲裁验证 `(w^(j), z^(j))`，宿主必须对 **Round 1、Round 2、Round 3** 全帧签名（仍不构成可靠广播协议）。 |
 | **并发控制** | **同密钥严格串行签名** | `v0.4` **禁止**同 `KeyShare` 并发跑多个 `SignSession`；此限制主要用于保障 **nonce / `Consumed` / 配额的状态安全**（Commit-Reveal、`EchoComHash` 与诚实方自算 $c$ 已能防御 ROS 类并发攻击）；进程内原子 `Consumed` 防止重复调用，防回滚/快照重放需由宿主持久化不可回滚屏障保障。 |
 | **查询预算** | **单密钥实验上限 $Q_{\text{sign}} \le 2^{30}$（会话预留模型）** | 按 `(keyContext, pathBytes)` 独立建账（根密钥取 `pathBytes = uint32BE(0)`）。每个新会话在 Round 3 前原子预留 **1 次 $Q_{\text{sign}}$**（耗尽报 `ErrQuotaExhausted`），失败/断连/换新 `sessionID` 重试均不退还；单个已预留会话内最多 `MaxBatches * K` 个槽不重复扣会话配额，保证 $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$。 |
 | **侧信道 / 时序** | **浮点采样非常量时间声明** | `v0.4` 的 `float64` Box-Muller 采样**不具备常量时间保证**；生产化前须替换为定点数 / 常量时间采样。 |
@@ -142,7 +141,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 | **球冠参数 $\phi$ / $\log_2(\epsilon)$** | $\phi = 3.547$ / $\log_2(\epsilon) = -173.6$ | $\phi = 3.527$ / $\log_2(\epsilon) = -175.6$ |
 | **局部理想实数 $z$/ABORT 组成界** *（未含公开/被拒 $w$ 与浮点误差）* | $\approx \mathbf{2^{-135.1}\text{ bits}}$ | $\approx \mathbf{2^{-137.7}\text{ bits}}$ |
 | **Theorem A.1 加法平滑诊断项** *（早期论文附录参考；非 `v0.4` 完整证明）* | $L \cdot \frac{3M-2}{M-1} \cdot \frac{2\epsilon}{1-\epsilon} \approx \mathbf{2^{-131.8}}$ | $L \cdot \frac{3M-2}{M-1} \cdot \frac{2\epsilon}{1-\epsilon} \approx \mathbf{2^{-135.2}}$ |
-| **接收方整数范数界**（$\delta_{\text{round}} = 19.8214$） | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 480{,}020$；$\|z_1^{(j)}\|_\infty \le 650{,}000$，$\|z_2^{(j)}\|_\infty \le 110{,}000$（诚实误判率 $\le 2^{-99.68}$/槽、$\le 2^{-60.68}$/全生命周期） | $\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 470{,}020$；$\|z_1^{(j)}\|_\infty \le 650{,}000$，$\|z_2^{(j)}\|_\infty \le 110{,}000$（诚实误判率 $\le 2^{-104.42}$/槽、$\le 2^{-67.10}$/全生命周期） |
+| **接收方整数范数界**（$\delta_{\text{round}} = 19.8214$） | 加权 $L_2$：$\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 480{,}020$；分块 $L_2$：$\|z_1^{(j)}\|_2 \le 2{,}280{,}000$（$\le 2^{-128.7}$/槽）、$\|z_2^{(j)}\|_2 \le 400{,}000$（$\le 2^{-103.9}$/槽）；防溢出/格式 $\ell_\infty$：$\|z_1^{(j)}\|_\infty \le 650{,}000$、$\|z_2^{(j)}\|_\infty \le 110{,}000$；合并诚实误判 $\le 2^{-99.60}$/槽（$\le 2^{-60.60}$/全生命周期） | 加权 $L_2$：$\|(z_1^{(j)}, z_2^{(j)})\|_{\nu, 2} \le 470{,}020$；分块 $L_2$：$\|z_1^{(j)}\|_2 \le 2{,}280{,}000$（$\le 2^{-173.1}$/槽）、$\|z_2^{(j)}\|_2 \le 400{,}000$（$\le 2^{-152.4}$/槽）；防溢出/格式 $\ell_\infty$：$\|z_1^{(j)}\|_\infty \le 650{,}000$、$\|z_2^{(j)}\|_\infty \le 110{,}000$；合并诚实误判 $\le 2^{-104.42}$/槽（$\le 2^{-67.10}$/全生命周期） |
 | **诚实执行模型外推指标** *（理想球 + 独立均匀 $w, t_0$；不适用恶意中止）* | $E[h] \approx 53.3$, `p_slot ≈ 0.0200`, `p_batch ≈ 0.277`, `p_fail_model(32) ≈ 3.17e-5` | $E[h] \approx 52.8$, `p_slot ≈ 0.0820`, `p_batch ≈ 0.575`, `p_fail_model(16) ≈ 1.14e-6` |
 | **Round 3 `int32` 传输量** *（单通过槽 11,264 B）* | 单帧平均 ~57.5 KB / 上限 180.2 KB（每批双对端总出站平均 ~115 KB / 上限 360 KB） | 单帧平均 ~56.5 KB / 上限 112.6 KB（每批双对端总出站平均 ~113 KB / 上限 225 KB） |
 | **标准 FIPS 204 验签 / 4032B 标准私钥导出** | 100% 兼容验签 / 仅扩展导出 | 100% 兼容验签 / **支持原生 4032B 导出** |
@@ -231,7 +230,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
   3. **Round 3 直接输出精确整数与有限精度范数检验**：
      - 原子标记 `Consumed` 后，**直接计算并输出精确整数响应 $z^{(i,m)} := y^{(i,m)} + v^{(i,m)}$**（**严禁对 `float64(z) + delta_frac` 重新取整**，避免 `nextafter(1.5, -inf)` 反例）；
      - 仅使用 $\tilde{z}_{\text{approx}}^{(i,m)} = \text{float64}(z^{(i,m)}) + \delta_{\text{frac}}^{(i,m)}$ 评估 $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$，随后**立即清零** $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$；
-  4. **接收方界**：验证规范整数加权 $L_2$ 范数 $\|z^{(j,m)}\|_{\nu, 2} \le r + 20$ **以及**逐方 $\ell_\infty$ 上界 $|z_1^{(j,m)}| \le 650{,}000$、$|z_2^{(j,m)}| \le 110{,}000$（不改变诚实方 Round 3 的超球拒采判定域）。
+  4. **接收方界**：验证规范整数加权 $L_2$ 范数 $\|z^{(j,m)}\|_{\nu, 2} \le r + 20$、分块 $L_2$ 集中性上界 $\|z_1^{(j,m)}\|_2 \le 2{,}280{,}000$ 与 $\|z_2^{(j,m)}\|_2 \le 400{,}000$，以及防溢出/格式 $\ell_\infty$ 上界 $|z_1^{(j,m)}| \le 650{,}000$、$|z_2^{(j,m)}| \le 110{,}000$（不改变诚实方 Round 3 的超球拒采判定域）。
 
 > **未闭合 `V-01` 状态说明**：理想实数模型已对齐，**但有限精度与全 transcript 证明仍未闭合**。上线前仍须完成：(1) PRNG 离散化、Box-Muller 与浮点范数误差进入总查询预算的正式界定；(2) 覆盖已公开/被拒承诺 $w^{(i)}$ 的完整模拟证明（区分被拒承诺不可区分性与后验共享 Hint-MLWE）。
 
@@ -249,14 +248,18 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
            continue // 正常局部拒采
        // 逐方防溢出整数范数检查 (R = r + 20) 与代数校验：
        // 1) 先把每个 int32 系数提升为 int64（严禁先对 int32 取 abs）；
-       // 2) 预检所有坐标满足 |z1_j| <= 650,000 与 |z2_j| <= 110,000（阻断单坐标尖峰 DoS 且保证 int64 不溢出）；
-       // 3) 用 int64 计算并比较 sum(z1_j^2) + 36*sum(z2_j^2) <= 36*R^2（可证无 int64 溢出）；
+       // 2) 预检所有坐标满足 |z1_j| <= 650,000 与 |z2_j| <= 110,000（仅作防溢出与畸形越界检查，非 DoS 防护）；
+       // 3) 用 int64 计算并比较 sum1 = sum(z1_j^2) <= 2,280,000^2、sum2 = sum(z2_j^2) <= 400,000^2
+       //    及 sum1 + 36*sum2 <= 36*R^2（可证无 int64 溢出，且可拦截 flat-z2 满额填充）；
        // 4) 校验 A*z1^(j,m) + z2^(j,m) == w^(j,m) + c^(m)*T^(j) (mod q)。
        if 任一逐方检查失败:
            return IdentifiableAbort(j)
 
        // 聚合精确整数 z1^(m), z2^(m)，执行全局 FIPS 204 检查：
-       if ||z1^(m)||_inf >= gamma1 - beta || ||z2^(m) - c^(m)*t0||_inf > gamma2:
+       if ||z1^(m)||_inf >= gamma1 - beta:
+           记录 SuspectEvidence{Batch: b, Slot: m, Coord: argmax, PartyContribs: [3]int32{...}} // 非中止遥测
+           continue // 正常全局拒绝路径，继续检查下一槽 m+1
+       if ||z2^(m) - c^(m)*t0||_inf > gamma2:
            continue // 正常全局拒绝，继续检查下一槽 m+1
        h^(m) = MakeHintFromLowBits((w0^(m) - (z2^(m) - c^(m)*t0)) mod q, w1^(m), gamma2)
        if weight(h^(m)) > omega:
@@ -273,8 +276,11 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
    ```
    *（正常全局拒绝不是作恶证据，必须继续检查后续槽；自验失败须保留 `Consumed` 状态且严禁复用该槽随机数。）*
 
-   - **逐方 $\ell_\infty$ 界、误判概率与残余 DoS 说明（`OP-P1-A`）**：在 Layer A 下（计入 $0.5$ 取整余量），`|z1_j| > 650,000`（$\approx 12\sigma$）或 `|z2_j| > 110,000`（$\approx 12\sigma$）对诚实方的误判概率为：`ML-DSA-65-Default` 单槽 $\le 2^{-99.83}$（`z1`）和 $\le 2^{-102.98}$（`z2`），合并 $\le 2^{-99.68}$/槽、全生命周期 $L = 2^{39}$ 下 $\le 2^{-60.68}$；`ML-DSA-65-ExportCompat` 单槽 $\le 2^{-104.56}$（`z1`）和 $\le 2^{-107.86}$（`z2`），合并 $\le 2^{-104.42}$/槽、全生命周期 $L = 160 \cdot 2^{30}$ 下 $\le 2^{-67.10}$。细微多坐标统计偏置导致的全局拒签无法定位归因给具体某一方，宿主必须监控每把密钥的失败/拒签率。
-   - **自验签接口说明（`OP-P2-4`）**：`github.com/cloudflare/circl/sign/mldsa/mldsa65` **未导出**公开的 `VerifyMu` 接口，因此 `VerifyFIPS204` 在纯 ML-DSA 模式下调用 `circl` 的 `mldsa65.Verify`，在外部 $\mu$ 模式下由本库内部实现标准 FIPS 204 `VerifyMu(pk, mu, sig)`（`ML-DSA.Verify_internal`），并与 `circl` 的 `ComputeMu` + `Verify` 交叉测试以确保逐比特等价。
+   - **接收方界、误判概率与固有不可追责 DoS 风险（`OP2-P1-A`）**：
+     - 逐方 $\ell_\infty$ 界（`650,000 / 110,000`）仅作**防 `int64` 溢出与畸形越界检查，不构成 DoS 防护**：因 $\gamma_1 - \beta = 524{,}092 \approx 9.7\sigma_1$，任何误判率可接受的 $\ell_\infty$ 上限都允许单坐标尖峰留在限内。新增分块 $L_2$ 界（`||z1^(j)||_2 <= 2,280,000`、`||z2^(j)||_2 <= 400,000`）可对满额 `flat-z2` 攻击确定性触发 `IdentifiableAbort(j)`。
+     - 在 Layer A 下（计入 $0.5$ 取整余量与球冠分布），$\ell_\infty$ 与分块 $L_2$ 对诚实方的合并误判率为：`ML-DSA-65-Default` 单槽 $\le 2^{-99.68}$（$\ell_\infty$）、$\le 2^{-103.87}$（$\|z_2\|_2$）、$\le 2^{-128.72}$（$\|z_1\|_2$），合并 **$\le 2^{-99.60}$/槽**、全生命周期 $L = 2^{39}$ 下 **$\le 2^{-60.60}$**；`ML-DSA-65-ExportCompat` 单槽 $\le 2^{-104.42}$（$\ell_\infty$）、$\le 2^{-152.41}$（$\|z_2\|_2$）、$\le 2^{-173.09}$（$\|z_1\|_2$），合并 **$\le 2^{-104.42}$/槽**、全生命周期 $L = 160 \cdot 2^{30}$ 下 **$\le 2^{-67.10}$**。
+     - **固有残余 DoS 与基于证据的检测**：1–2 个恶意方仍可用完全合规响应（如 `z1` 尖峰 $\le 649{,}999$，或在诚实 `||z2||_2 <= 400,000` 范围内对齐符号）以接近 100% 概率导致 `ErrMaxBatchesExhausted` 且无法触发 `IdentifiableAbort`。由于诚实执行下 `z1inf` 失败率仅 $\sim 3\times 10^{-5}$/槽，`Finalize` 在不中止协议的前提下记录 `SuspectEvidence` 供宿主关联追查；若需第三方仲裁验证 `(w^(j), z^(j))`，宿主必须同时对 **Round 1、Round 2 与 Round 3** 帧签名。
+   - **自验签接口说明（`OP2-P2-4`）**：已按本机 `circl/sign/mldsa/mldsa65/dilithium.go` 源码确认：`(*mldsa65.PublicKey).ComputeMu(msg, ctx)` 与 `mldsa65.Verify(pk, msg, ctx, sig)` 为导出接口，而 `VerifyMu` **未导出**。因此 `VerifyFIPS204` 在纯 ML-DSA 模式下调用 `mldsa65.Verify`，在外部 $\mu$ 模式下由本库内部实现标准 FIPS 204 `VerifyMu(pk, mu, sig)`（`ML-DSA.Verify_internal`），并与 `(*mldsa65.PublicKey).ComputeMu` + `mldsa65.Verify` 交叉测试以确保逐比特等价。
 
 ---
 
@@ -321,6 +327,14 @@ type RoundMessage struct {
 	Payload   []byte
 }
 
+// SuspectEvidence 记录罕见全局 z1inf 拒绝时的非中止逐方坐标遥测证据
+type SuspectEvidence struct {
+	Batch         uint32
+	Slot          uint32
+	Coord         uint16   // 越界 z1 坐标索引 [0, 1280)
+	PartyContribs [3]int32 // 按 partyID 1..3 排列的各方 z1^(j)[Coord] 精确值
+}
+
 // DKGSession 驱动显式 4 阶段 DKG 状态机
 type DKGSession interface {
 	Phase1CommitSeeds() (RoundMessage, error)                      // 广播 com_seed
@@ -337,18 +351,19 @@ type SignSession interface {
 	AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error)          // Round 2: RevealW + EchoComHash
 	AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error)          // 校验 EchoComHash 与承诺，原子标 Consumed，清零 y/delta，局部拒采
 	Finalize(r3 [2]RoundMessage) (sig []byte, retry bool, err error) // 逐方校验 + 全局检查 + Fail-Closed 验签
+	SuspectEvents() []SuspectEvidence                                // 返回 z1inf 全局拒绝时的非中止宿主遥测证据
 	Zeroize()
 }
 ```
 
 ---
 
-## 9. `v0.4.1` Phase 2 原型范围与上线前待闭合义务
+## 9. `v0.4.2` Phase 2 原型范围与上线前待闭合义务
 
-经 `2026-12-08-crypto-review-v04` 与 `2026-12-08` Opus 独立审查复核并完成修订后，`v0.4.1-proto-ready` 已闭合全部已识别的 P1 与 P2 规范缺口，**已就绪进入 Phase 2 合成数据 Go 原型实现与互操作性测试**（环算子、确定性状态机、边界/别名/溢出/全 $q$ `MakeHint` 回归测试及原生 `circl` 交叉验证）。
+经 `2026-12-08-crypto-review-v04` 与 Opus 两轮独立审查（`REVIEW.md`、`REVIEW-v0.4.1.md`）复核并完成修订后，`v0.4.2-proto-ready` 已闭合全部已识别的 P1 与 P2 规范缺口（并如实界定固有不可追责 DoS 风险），**已就绪进入 Phase 2 合成数据 Go 原型实现与互操作性测试**（环算子、确定性状态机、边界/别名/溢出/全 $q$ `MakeHint` 回归测试及原生 `circl` 交叉验证）。
 
 **上线前仍须闭合的正式义务**（不阻塞 Phase 2 合成原型编码，但阻塞任何生产安全声明）：
 1. 有限精度 `float64` / 定点数采样与范数舍入误差正式证明，及常量时间采样升级（`V-01`）；
 2. 覆盖已公开/被拒承诺 $w$ 的完整 transcript 安全归约证明；
 3. 固定版本 `lattice-estimator` 对筛选后秘密分布（$\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$）的 primal/dual/hybrid 全攻击评估（须显式覆盖三元分片 $\eta_{\text{share}} = 1$ 与 $\eta_{\text{share}} = 2$ 的 hybrid 与 dual 攻击）；
-4. 宿主持久化不可回滚 `Consumed` 与 `Q_sign` 配额屏障（`ErrQuotaExhausted`）端到端实现、审计，以及每密钥失败/拒签率监控。
+4. 宿主持久化不可回滚 `Consumed` 与 `Q_sign` 配额屏障（`ErrQuotaExhausted`）端到端实现与审计、具体 DoS 告警隔离策略（诚实基线 `p_fail_model(32) ≈ 3.17e-5`，**连续 $N = 2$ 或 $3$ 次 `ErrMaxBatchesExhausted` 或 `SuspectEvidence`（`z1inf`）异常即告警并隔离该参与方组合**），以及需要第三方仲裁可转移证据时的 Round 1/2/3 全帧签名。
