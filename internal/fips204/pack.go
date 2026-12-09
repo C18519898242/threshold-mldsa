@@ -8,50 +8,42 @@ import (
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
 )
 
-const (
-	PublicKeySize    = 1952
-	PrivateKeySize   = 4032
-	SignatureSize    = 3309
-	CTildeSize       = 48
-	PolyT1Size       = 320
-	PolyT0Size       = 416
-	PolyLeqEtaSize   = 128
-	PolyLeGamma1Size = 640
-	PolyW1Size       = 128
-	PackedModQSize   = ring.K * ring.N * 4 // 6144 bytes
-)
-
-// PackPublicKey packs (rho, t1) into the standard 1952-byte FIPS 204 ML-DSA-65 public key.
-func PackPublicKey(rho [32]byte, t1 ring.VecK) (pk [PublicKeySize]byte, err error) {
+// PackPublicKey packs (rho, t1) into the standard FIPS 204 public key (1312B ML-DSA-44 / 1952B ML-DSA-65).
+func (s Scheme) PackPublicKey(rho [32]byte, t1 ring.Vec) ([]byte, error) {
+	if len(t1) != s.K {
+		return nil, fmt.Errorf("fips204: invalid t1 length %d (want %d)", len(t1), s.K)
+	}
+	pk := make([]byte, s.PublicKeySize)
 	copy(pk[:32], rho[:])
-	for i := 0; i < ring.K; i++ {
-		if err = packT1(t1[i], pk[32+i*PolyT1Size:32+(i+1)*PolyT1Size]); err != nil {
-			return pk, err
+	for i := 0; i < s.K; i++ {
+		if err := s.packT1(t1[i], pk[32+i*s.PolyT1Size:32+(i+1)*s.PolyT1Size]); err != nil {
+			return nil, err
 		}
 	}
 	return pk, nil
 }
 
-// UnpackPublicKey unpacks a 1952-byte FIPS 204 ML-DSA-65 public key into (rho, t1).
-func UnpackPublicKey(pkBytes []byte) (rho [32]byte, t1 ring.VecK, err error) {
-	if len(pkBytes) != PublicKeySize {
-		return rho, t1, fmt.Errorf("fips204: invalid public key length %d", len(pkBytes))
+// UnpackPublicKey unpacks a standard FIPS 204 public key into (rho, t1).
+func (s Scheme) UnpackPublicKey(pkBytes []byte) (rho [32]byte, t1 ring.Vec, err error) {
+	if len(pkBytes) != s.PublicKeySize {
+		return rho, nil, fmt.Errorf("fips204: invalid %s public key length %d", s.Name, len(pkBytes))
 	}
 	copy(rho[:], pkBytes[:32])
-	for i := 0; i < ring.K; i++ {
-		unpackT1(&t1[i], pkBytes[32+i*PolyT1Size:32+(i+1)*PolyT1Size])
+	t1 = make(ring.Vec, s.K)
+	for i := 0; i < s.K; i++ {
+		s.unpackT1(&t1[i], pkBytes[32+i*s.PolyT1Size:32+(i+1)*s.PolyT1Size])
 	}
 	return rho, t1, nil
 }
 
-func packT1(p ring.Poly, buf []byte) error {
+func (s Scheme) packT1(p ring.Poly, buf []byte) error {
 	for u := 0; u < ring.N; u++ {
 		if p[u] >= 1024 {
 			return fmt.Errorf("fips204: t1 coeff out of range [0,1024): %d", p[u])
 		}
 	}
 	j := 0
-	for i := 0; i < PolyT1Size; i += 5 {
+	for i := 0; i < s.PolyT1Size; i += 5 {
 		p0, p1, p2, p3 := p[j], p[j+1], p[j+2], p[j+3]
 		buf[i] = byte(p0)
 		buf[i+1] = byte(p0>>8) | byte(p1<<2)
@@ -63,9 +55,9 @@ func packT1(p ring.Poly, buf []byte) error {
 	return nil
 }
 
-func unpackT1(p *ring.Poly, buf []byte) {
+func (s Scheme) unpackT1(p *ring.Poly, buf []byte) {
 	j := 0
-	for i := 0; i < PolyT1Size; i += 5 {
+	for i := 0; i < s.PolyT1Size; i += 5 {
 		p[j] = (uint32(buf[i]) | (uint32(buf[i+1]) << 8)) & 0x3ff
 		p[j+1] = (uint32(buf[i+1]>>2) | (uint32(buf[i+2]) << 6)) & 0x3ff
 		p[j+2] = (uint32(buf[i+2]>>4) | (uint32(buf[i+3]) << 4)) & 0x3ff
@@ -74,96 +66,181 @@ func unpackT1(p *ring.Poly, buf []byte) {
 	}
 }
 
-// PackPrivateKey packs a standard 4032-byte FIPS 204 ML-DSA-65 private key.
-// Returns an error if any coefficient of (s1, s2) exceeds standard Eta = 4.
-func PackPrivateKey(rho, key [32]byte, tr [64]byte, s1 ring.IntVecL, s2, t0 ring.IntVecK) (sk [PrivateKeySize]byte, err error) {
+// PackPrivateKey packs a standard FIPS 204 private key (2560B ML-DSA-44 / 4032B ML-DSA-65).
+// Returns an error if any coefficient of (s1, s2) exceeds s.Eta.
+func (s Scheme) PackPrivateKey(rho, key [32]byte, tr [64]byte, s1, s2, t0 ring.IntVec) ([]byte, error) {
+	if len(s1) != s.L || len(s2) != s.K || len(t0) != s.K {
+		return nil, fmt.Errorf("fips204: invalid secret/t0 vector lengths (%d,%d,%d)", len(s1), len(s2), len(t0))
+	}
+	sk := make([]byte, s.PrivateKeySize)
 	copy(sk[:32], rho[:])
 	copy(sk[32:64], key[:])
 	copy(sk[64:128], tr[:])
 
 	off := 128
-	for i := 0; i < ring.L; i++ {
-		if err = packLeqEta(s1[i], sk[off:off+PolyLeqEtaSize]); err != nil {
-			return sk, err
+	for i := 0; i < s.L; i++ {
+		if err := s.packLeqEta(s1[i], sk[off:off+s.PolyLeqEtaSize]); err != nil {
+			clear(sk)
+			return nil, err
 		}
-		off += PolyLeqEtaSize
+		off += s.PolyLeqEtaSize
 	}
-	for i := 0; i < ring.K; i++ {
-		if err = packLeqEta(s2[i], sk[off:off+PolyLeqEtaSize]); err != nil {
-			return sk, err
+	for i := 0; i < s.K; i++ {
+		if err := s.packLeqEta(s2[i], sk[off:off+s.PolyLeqEtaSize]); err != nil {
+			clear(sk)
+			return nil, err
 		}
-		off += PolyLeqEtaSize
+		off += s.PolyLeqEtaSize
 	}
-	for i := 0; i < ring.K; i++ {
-		if err = packT0(t0[i], sk[off:off+PolyT0Size]); err != nil {
-			return sk, err
+	for i := 0; i < s.K; i++ {
+		if err := s.packT0(t0[i], sk[off:off+s.PolyT0Size]); err != nil {
+			clear(sk)
+			return nil, err
 		}
-		off += PolyT0Size
+		off += s.PolyT0Size
 	}
 	return sk, nil
 }
 
-// UnpackPrivateKey unpacks a 4032-byte FIPS 204 ML-DSA-65 private key.
-func UnpackPrivateKey(skBytes []byte) (rho, key [32]byte, tr [64]byte, s1 ring.IntVecL, s2, t0 ring.IntVecK, err error) {
-	if len(skBytes) != PrivateKeySize {
-		return rho, key, tr, s1, s2, t0, fmt.Errorf("fips204: invalid private key length %d", len(skBytes))
+// UnpackPrivateKey unpacks a standard FIPS 204 private key for Scheme s.
+func (s Scheme) UnpackPrivateKey(skBytes []byte) ([32]byte, [32]byte, [64]byte, ring.IntVec, ring.IntVec, ring.IntVec, error) {
+	if len(skBytes) != s.PrivateKeySize {
+		return [32]byte{}, [32]byte{}, [64]byte{}, nil, nil, nil, fmt.Errorf("fips204: invalid %s private key length %d", s.Name, len(skBytes))
 	}
-	copy(rho[:], skBytes[:32])
-	copy(key[:], skBytes[32:64])
-	copy(tr[:], skBytes[64:128])
-
-	off := 128
-	for i := 0; i < ring.L; i++ {
-		if err = unpackLeqEta(&s1[i], skBytes[off:off+PolyLeqEtaSize]); err != nil {
-			return rho, key, tr, s1, s2, t0, err
-		}
-		off += PolyLeqEtaSize
-	}
-	for i := 0; i < ring.K; i++ {
-		if err = unpackLeqEta(&s2[i], skBytes[off:off+PolyLeqEtaSize]); err != nil {
-			return rho, key, tr, s1, s2, t0, err
-		}
-		off += PolyLeqEtaSize
-	}
-	for i := 0; i < ring.K; i++ {
-		unpackT0(&t0[i], skBytes[off:off+PolyT0Size])
-		off += PolyT0Size
+	s1 := make(ring.IntVec, s.L)
+	s2 := make(ring.IntVec, s.K)
+	t0 := make(ring.IntVec, s.K)
+	rho, key, tr, err := s.unpackPrivateKeyInto(skBytes, s1, s2, t0)
+	if err != nil {
+		return [32]byte{}, [32]byte{}, [64]byte{}, nil, nil, nil, err
 	}
 	return rho, key, tr, s1, s2, t0, nil
 }
 
-func packLeqEta(p ring.IntPoly, buf []byte) error {
+func (s Scheme) unpackPrivateKeyInto(skBytes []byte, s1, s2, t0 ring.IntVec) ([32]byte, [32]byte, [64]byte, error) {
+	if len(skBytes) != s.PrivateKeySize {
+		return [32]byte{}, [32]byte{}, [64]byte{}, fmt.Errorf("fips204: invalid %s private key length %d", s.Name, len(skBytes))
+	}
+	if len(s1) != s.L || len(s2) != s.K || len(t0) != s.K {
+		return [32]byte{}, [32]byte{}, [64]byte{}, fmt.Errorf("fips204: invalid target buffer dimensions for %s", s.Name)
+	}
+
+	var rho, key [32]byte
+	var tr [64]byte
+	copy(rho[:], skBytes[:32])
+	copy(key[:], skBytes[32:64])
+	copy(tr[:], skBytes[64:128])
+
+	ok := false
+	defer func() {
+		if !ok {
+			clear(key[:])
+			ring.ZeroizeIntVec(s1)
+			ring.ZeroizeIntVec(s2)
+		}
+	}()
+
+	off := 128
+	for i := 0; i < s.L; i++ {
+		if err := s.unpackLeqEta(&s1[i], skBytes[off:off+s.PolyLeqEtaSize]); err != nil {
+			return [32]byte{}, [32]byte{}, [64]byte{}, err
+		}
+		off += s.PolyLeqEtaSize
+	}
+	for i := 0; i < s.K; i++ {
+		if err := s.unpackLeqEta(&s2[i], skBytes[off:off+s.PolyLeqEtaSize]); err != nil {
+			return [32]byte{}, [32]byte{}, [64]byte{}, err
+		}
+		off += s.PolyLeqEtaSize
+	}
+	for i := 0; i < s.K; i++ {
+		s.unpackT0(&t0[i], skBytes[off:off+s.PolyT0Size])
+		off += s.PolyT0Size
+	}
+	ok = true
+	return rho, key, tr, nil
+}
+
+func (s Scheme) packLeqEta(p ring.IntPoly, buf []byte) error {
 	for u := 0; u < ring.N; u++ {
-		if p[u] < -ring.Eta || p[u] > ring.Eta {
-			return fmt.Errorf("fips204: secret coeff %d exceeds standard eta=%d", p[u], ring.Eta)
+		if p[u] < -s.Eta || p[u] > s.Eta {
+			return fmt.Errorf("fips204: secret coeff %d exceeds standard eta=%d", p[u], s.Eta)
 		}
 	}
-	j := 0
-	for i := 0; i < PolyLeqEtaSize; i++ {
-		a := byte(ring.Eta - p[j])
-		b := byte(ring.Eta - p[j+1])
-		buf[i] = a | (b << 4)
-		j += 2
+	switch s.DoubleEtaBits {
+	case 4:
+		j := 0
+		for i := 0; i < s.PolyLeqEtaSize; i++ {
+			a := byte(s.Eta - p[j])
+			b := byte(s.Eta - p[j+1])
+			buf[i] = a | (b << 4)
+			j += 2
+		}
+	case 3:
+		j := 0
+		for i := 0; i < s.PolyLeqEtaSize; i += 3 {
+			c0 := byte(s.Eta - p[j])
+			c1 := byte(s.Eta - p[j+1])
+			c2 := byte(s.Eta - p[j+2])
+			c3 := byte(s.Eta - p[j+3])
+			c4 := byte(s.Eta - p[j+4])
+			c5 := byte(s.Eta - p[j+5])
+			c6 := byte(s.Eta - p[j+6])
+			c7 := byte(s.Eta - p[j+7])
+			buf[i] = c0 | (c1 << 3) | (c2 << 6)
+			buf[i+1] = (c2 >> 2) | (c3 << 1) | (c4 << 4) | (c5 << 7)
+			buf[i+2] = (c5 >> 1) | (c6 << 2) | (c7 << 5)
+			j += 8
+		}
+	default:
+		return fmt.Errorf("fips204: unsupported DoubleEtaBits=%d", s.DoubleEtaBits)
 	}
 	return nil
 }
 
-func unpackLeqEta(p *ring.IntPoly, buf []byte) error {
-	j := 0
-	for i := 0; i < PolyLeqEtaSize; i++ {
-		n0 := int32(buf[i] & 0x0f)
-		n1 := int32(buf[i] >> 4)
-		if n0 > 2*ring.Eta || n1 > 2*ring.Eta {
-			return errors.New("fips204: packed secret coeff out of [0, 2*eta]")
+func (s Scheme) unpackLeqEta(p *ring.IntPoly, buf []byte) error {
+	maxSym := 2 * s.Eta
+	switch s.DoubleEtaBits {
+	case 4:
+		j := 0
+		for i := 0; i < s.PolyLeqEtaSize; i++ {
+			n0 := int32(buf[i] & 0x0f)
+			n1 := int32(buf[i] >> 4)
+			if n0 > maxSym || n1 > maxSym {
+				return errors.New("fips204: packed secret coeff out of [0, 2*eta]")
+			}
+			p[j] = s.Eta - n0
+			p[j+1] = s.Eta - n1
+			j += 2
 		}
-		p[j] = ring.Eta - n0
-		p[j+1] = ring.Eta - n1
-		j += 2
+	case 3:
+		j := 0
+		for i := 0; i < s.PolyLeqEtaSize; i += 3 {
+			vals := [8]int32{
+				int32(buf[i] & 0x07),
+				int32((buf[i] >> 3) & 0x07),
+				int32(((buf[i] >> 6) | (buf[i+1] << 2)) & 0x07),
+				int32((buf[i+1] >> 1) & 0x07),
+				int32((buf[i+1] >> 4) & 0x07),
+				int32(((buf[i+1] >> 7) | (buf[i+2] << 1)) & 0x07),
+				int32((buf[i+2] >> 2) & 0x07),
+				int32((buf[i+2] >> 5) & 0x07),
+			}
+			for u, v := range vals {
+				if v > maxSym {
+					return errors.New("fips204: packed secret coeff out of [0, 2*eta]")
+				}
+				p[j+u] = s.Eta - v
+			}
+			j += 8
+		}
+	default:
+		return fmt.Errorf("fips204: unsupported DoubleEtaBits=%d", s.DoubleEtaBits)
 	}
 	return nil
 }
 
-func packT0(p ring.IntPoly, buf []byte) error {
+func (s Scheme) packT0(p ring.IntPoly, buf []byte) error {
 	const halfD = 1 << (ring.D - 1) // 4096
 	for u := 0; u < ring.N; u++ {
 		if p[u] <= -halfD || p[u] > halfD {
@@ -171,7 +248,7 @@ func packT0(p ring.IntPoly, buf []byte) error {
 		}
 	}
 	j := 0
-	for i := 0; i < PolyT0Size; i += 13 {
+	for i := 0; i < s.PolyT0Size; i += 13 {
 		var t [8]uint32
 		for u := 0; u < 8; u++ {
 			t[u] = uint32(halfD - p[j+u])
@@ -194,10 +271,10 @@ func packT0(p ring.IntPoly, buf []byte) error {
 	return nil
 }
 
-func unpackT0(p *ring.IntPoly, buf []byte) {
+func (s Scheme) unpackT0(p *ring.IntPoly, buf []byte) {
 	const halfD = 1 << (ring.D - 1)
 	j := 0
-	for i := 0; i < PolyT0Size; i += 13 {
+	for i := 0; i < s.PolyT0Size; i += 13 {
 		t0 := uint32(buf[i]) | (uint32(buf[i+1]) << 8)
 		t1 := (uint32(buf[i+1]) >> 5) | (uint32(buf[i+2]) << 3) | (uint32(buf[i+3]) << 11)
 		t2 := (uint32(buf[i+3]) >> 2) | (uint32(buf[i+4]) << 6)
@@ -215,94 +292,165 @@ func unpackT0(p *ring.IntPoly, buf []byte) {
 	}
 }
 
-// PackW1 packs w1 into 768 bytes (128 bytes per polynomial, 4-bit coeffs in [0, 15]).
-func PackW1(w1 ring.VecK) (out [ring.K * PolyW1Size]byte) {
-	for i := 0; i < ring.K; i++ {
-		dst := out[i*PolyW1Size : (i+1)*PolyW1Size]
-		j := 0
-		for u := 0; u < PolyW1Size; u++ {
-			dst[u] = byte(w1[i][j]&0x0f) | byte((w1[i][j+1]&0x0f)<<4)
-			j += 2
+// PackW1 packs w1 into s.W1PackedSize bytes (768 B: 6-bit coeffs for ML-DSA-44, 4-bit for ML-DSA-65).
+func (s Scheme) PackW1(w1 ring.Vec) []byte {
+	if len(w1) != s.K {
+		panic(fmt.Sprintf("fips204: PackW1 length %d != %d", len(w1), s.K))
+	}
+	out := make([]byte, s.W1PackedSize)
+	for i := 0; i < s.K; i++ {
+		dst := out[i*s.PolyW1Size : (i+1)*s.PolyW1Size]
+		switch s.Gamma1Bits {
+		case 19:
+			j := 0
+			for u := 0; u < s.PolyW1Size; u++ {
+				dst[u] = byte(w1[i][j]&0x0f) | byte((w1[i][j+1]&0x0f)<<4)
+				j += 2
+			}
+		case 17:
+			j := 0
+			for u := 0; u < s.PolyW1Size; u += 3 {
+				dst[u] = byte(w1[i][j]) | byte(w1[i][j+1]<<6)
+				dst[u+1] = byte(w1[i][j+1]>>2) | byte(w1[i][j+2]<<4)
+				dst[u+2] = byte(w1[i][j+2]>>4) | byte(w1[i][j+3]<<2)
+				j += 4
+			}
+		default:
+			panic(fmt.Sprintf("fips204: unsupported Gamma1Bits=%d", s.Gamma1Bits))
 		}
 	}
 	return out
 }
 
-// PackSig packs (cTilde, z1, h) into the canonical 3309-byte FIPS 204 ML-DSA-65 signature.
-func PackSig(cTilde [CTildeSize]byte, z1 ring.IntVecL, h ring.VecK) (sig [SignatureSize]byte, err error) {
-	copy(sig[:CTildeSize], cTilde[:])
-	off := CTildeSize
-	for i := 0; i < ring.L; i++ {
-		if err = packLeGamma1(z1[i], sig[off:off+PolyLeGamma1Size]); err != nil {
-			return sig, err
-		}
-		off += PolyLeGamma1Size
+// PackSig packs (cTilde, z1, h) into the canonical FIPS 204 signature (2420B ML-DSA-44 / 3309B ML-DSA-65).
+func (s Scheme) PackSig(cTilde []byte, z1 ring.IntVec, h ring.Vec) ([]byte, error) {
+	if len(cTilde) != s.CTildeSize || len(z1) != s.L || len(h) != s.K {
+		return nil, fmt.Errorf("fips204: invalid PackSig input dimensions")
 	}
-	if err = packHint(h, sig[off:]); err != nil {
-		return sig, err
+	sig := make([]byte, s.SignatureSize)
+	copy(sig[:s.CTildeSize], cTilde)
+	off := s.CTildeSize
+	for i := 0; i < s.L; i++ {
+		if err := s.packLeGamma1(z1[i], sig[off:off+s.PolyLeGamma1Size]); err != nil {
+			return nil, err
+		}
+		off += s.PolyLeGamma1Size
+	}
+	if err := s.packHint(h, sig[off:]); err != nil {
+		return nil, err
 	}
 	return sig, nil
 }
 
-// UnpackSig strictly unpacks and validates signature size, ||z1||_inf < Gamma1 - Beta (FIPS 204 Algorithm 8),
+// UnpackSig strictly unpacks and validates signature size, ||z1||_inf < s.Gamma1 - s.Beta (FIPS 204 Algorithm 8),
 // and canonical hint encoding per FIPS 204 strong unforgeability.
-func UnpackSig(sigBytes []byte) (cTilde [CTildeSize]byte, z1 ring.IntVecL, h ring.VecK, ok bool) {
-	if len(sigBytes) != SignatureSize {
-		return cTilde, z1, h, false
+func (s Scheme) UnpackSig(sigBytes []byte) (cTilde []byte, z1 ring.IntVec, h ring.Vec, ok bool) {
+	if len(sigBytes) != s.SignatureSize {
+		return nil, nil, nil, false
 	}
-	copy(cTilde[:], sigBytes[:CTildeSize])
-	off := CTildeSize
-	for i := 0; i < ring.L; i++ {
-		unpackLeGamma1(&z1[i], sigBytes[off:off+PolyLeGamma1Size])
-		off += PolyLeGamma1Size
+	cTilde = append([]byte(nil), sigBytes[:s.CTildeSize]...)
+	z1 = make(ring.IntVec, s.L)
+	off := s.CTildeSize
+	for i := 0; i < s.L; i++ {
+		s.unpackLeGamma1(&z1[i], sigBytes[off:off+s.PolyLeGamma1Size])
+		off += s.PolyLeGamma1Size
 	}
-	if ring.InfNormIntVecL(z1) >= ring.Gamma1-ring.Beta {
-		return cTilde, z1, h, false
+	if ring.InfNormIntVec(z1) >= int64(s.Gamma1-s.Beta) {
+		return nil, nil, nil, false
 	}
-	if !unpackHint(&h, sigBytes[off:]) {
-		return cTilde, z1, h, false
+	h = make(ring.Vec, s.K)
+	if !s.unpackHint(h, sigBytes[off:]) {
+		return nil, nil, nil, false
 	}
 	return cTilde, z1, h, true
 }
 
-func packLeGamma1(p ring.IntPoly, buf []byte) error {
-	j := 0
-	for i := 0; i < PolyLeGamma1Size; i += 5 {
-		if p[j] <= -ring.Gamma1 || p[j] > ring.Gamma1 || p[j+1] <= -ring.Gamma1 || p[j+1] > ring.Gamma1 {
-			return errors.New("fips204: z1 coeff out of (-Gamma1, Gamma1]")
+func (s Scheme) packLeGamma1(p ring.IntPoly, buf []byte) error {
+	switch s.Gamma1Bits {
+	case 19:
+		j := 0
+		for i := 0; i < s.PolyLeGamma1Size; i += 5 {
+			if p[j] <= -s.Gamma1 || p[j] > s.Gamma1 || p[j+1] <= -s.Gamma1 || p[j+1] > s.Gamma1 {
+				return errors.New("fips204: z1 coeff out of (-Gamma1, Gamma1]")
+			}
+			p0 := uint32(s.Gamma1 - p[j])
+			p1 := uint32(s.Gamma1 - p[j+1])
+			buf[i+0] = byte(p0)
+			buf[i+1] = byte(p0 >> 8)
+			buf[i+2] = byte(p0>>16) | byte(p1<<4)
+			buf[i+3] = byte(p1 >> 4)
+			buf[i+4] = byte(p1 >> 12)
+			j += 2
 		}
-		p0 := uint32(ring.Gamma1 - p[j])
-		p1 := uint32(ring.Gamma1 - p[j+1])
-		buf[i+0] = byte(p0)
-		buf[i+1] = byte(p0 >> 8)
-		buf[i+2] = byte(p0>>16) | byte(p1<<4)
-		buf[i+3] = byte(p1 >> 4)
-		buf[i+4] = byte(p1 >> 12)
-		j += 2
+	case 17:
+		j := 0
+		for i := 0; i < s.PolyLeGamma1Size; i += 9 {
+			for u := 0; u < 4; u++ {
+				if p[j+u] <= -s.Gamma1 || p[j+u] > s.Gamma1 {
+					return errors.New("fips204: z1 coeff out of (-Gamma1, Gamma1]")
+				}
+			}
+			p0 := uint32(s.Gamma1 - p[j])
+			p1 := uint32(s.Gamma1 - p[j+1])
+			p2 := uint32(s.Gamma1 - p[j+2])
+			p3 := uint32(s.Gamma1 - p[j+3])
+
+			buf[i+0] = byte(p0)
+			buf[i+1] = byte(p0 >> 8)
+			buf[i+2] = byte(p0>>16) | byte(p1<<2)
+			buf[i+3] = byte(p1 >> 6)
+			buf[i+4] = byte(p1>>14) | byte(p2<<4)
+			buf[i+5] = byte(p2 >> 4)
+			buf[i+6] = byte(p2>>12) | byte(p3<<6)
+			buf[i+7] = byte(p3 >> 2)
+			buf[i+8] = byte(p3 >> 10)
+			j += 4
+		}
+	default:
+		return fmt.Errorf("fips204: unsupported Gamma1Bits=%d", s.Gamma1Bits)
 	}
 	return nil
 }
 
-func unpackLeGamma1(p *ring.IntPoly, buf []byte) {
-	j := 0
-	for i := 0; i < PolyLeGamma1Size; i += 5 {
-		p0 := uint32(buf[i]) | (uint32(buf[i+1]) << 8) | (uint32(buf[i+2]&0x0f) << 16)
-		p1 := (uint32(buf[i+2]) >> 4) | (uint32(buf[i+3]) << 4) | (uint32(buf[i+4]) << 12)
-		p[j] = ring.Gamma1 - int32(p0)
-		p[j+1] = ring.Gamma1 - int32(p1)
-		j += 2
+func (s Scheme) unpackLeGamma1(p *ring.IntPoly, buf []byte) {
+	switch s.Gamma1Bits {
+	case 19:
+		j := 0
+		for i := 0; i < s.PolyLeGamma1Size; i += 5 {
+			p0 := uint32(buf[i]) | (uint32(buf[i+1]) << 8) | (uint32(buf[i+2]&0x0f) << 16)
+			p1 := (uint32(buf[i+2]) >> 4) | (uint32(buf[i+3]) << 4) | (uint32(buf[i+4]) << 12)
+			p[j] = s.Gamma1 - int32(p0)
+			p[j+1] = s.Gamma1 - int32(p1)
+			j += 2
+		}
+	case 17:
+		j := 0
+		for i := 0; i < s.PolyLeGamma1Size; i += 9 {
+			p0 := uint32(buf[i]) | (uint32(buf[i+1]) << 8) | (uint32(buf[i+2]&0x03) << 16)
+			p1 := (uint32(buf[i+2]) >> 2) | (uint32(buf[i+3]) << 6) | (uint32(buf[i+4]&0x0f) << 14)
+			p2 := (uint32(buf[i+4]) >> 4) | (uint32(buf[i+5]) << 4) | (uint32(buf[i+6]&0x3f) << 12)
+			p3 := (uint32(buf[i+6]) >> 6) | (uint32(buf[i+7]) << 2) | (uint32(buf[i+8]) << 10)
+
+			p[j] = s.Gamma1 - int32(p0)
+			p[j+1] = s.Gamma1 - int32(p1)
+			p[j+2] = s.Gamma1 - int32(p2)
+			p[j+3] = s.Gamma1 - int32(p3)
+			j += 4
+		}
+	default:
+		panic(fmt.Sprintf("fips204: unsupported Gamma1Bits=%d", s.Gamma1Bits))
 	}
 }
 
-func packHint(h ring.VecK, buf []byte) error {
-	if len(buf) != ring.Omega+ring.K {
+func (s Scheme) packHint(h ring.Vec, buf []byte) error {
+	if len(buf) != s.Omega+s.K {
 		return errors.New("fips204: invalid hint buffer size")
 	}
 	var count uint8
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < s.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			if h[i][u] == 1 {
-				if int(count) >= ring.Omega {
+				if int(count) >= s.Omega {
 					return errors.New("fips204: hint weight exceeds omega")
 				}
 				buf[count] = uint8(u)
@@ -311,23 +459,25 @@ func packHint(h ring.VecK, buf []byte) error {
 				return errors.New("fips204: hint entry must be 0 or 1")
 			}
 		}
-		buf[ring.Omega+i] = count
+		buf[s.Omega+i] = count
 	}
-	for j := int(count); j < ring.Omega; j++ {
+	for j := int(count); j < s.Omega; j++ {
 		buf[j] = 0
 	}
 	return nil
 }
 
-func unpackHint(h *ring.VecK, buf []byte) bool {
-	if len(buf) != ring.Omega+ring.K {
+func (s Scheme) unpackHint(h ring.Vec, buf []byte) bool {
+	if len(buf) != s.Omega+s.K || len(h) != s.K {
 		return false
 	}
-	*h = ring.VecK{}
+	for i := range h {
+		h[i] = ring.Poly{}
+	}
 	prev := uint8(0)
-	for i := 0; i < ring.K; i++ {
-		sop := buf[ring.Omega+i]
-		if sop < prev || int(sop) > ring.Omega {
+	for i := 0; i < s.K; i++ {
+		sop := buf[s.Omega+i]
+		if sop < prev || int(sop) > s.Omega {
 			return false
 		}
 		for j := prev; j < sop; j++ {
@@ -338,7 +488,7 @@ func unpackHint(h *ring.VecK, buf []byte) bool {
 		}
 		prev = sop
 	}
-	for j := int(prev); j < ring.Omega; j++ {
+	for j := int(prev); j < s.Omega; j++ {
 		if buf[j] != 0 {
 			return false
 		}
@@ -346,11 +496,14 @@ func unpackHint(h *ring.VecK, buf []byte) bool {
 	return true
 }
 
-// PackModQ encodes a VecK of canonical mod-Q residues into 6144 big-endian bytes (§2.4).
-func PackModQ(v ring.VecK) []byte {
-	out := make([]byte, PackedModQSize)
+// PackModQ encodes a Vec of length s.K of canonical mod-Q residues into s.PackedModQSize big-endian bytes (§2.4).
+func (s Scheme) PackModQ(v ring.Vec) []byte {
+	if len(v) != s.K {
+		panic(fmt.Sprintf("fips204: PackModQ length %d != %d", len(v), s.K))
+	}
+	out := make([]byte, s.PackedModQSize)
 	off := 0
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < s.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			binary.BigEndian.PutUint32(out[off:off+4], v[i][u]%ring.Q)
 			off += 4
@@ -359,17 +512,18 @@ func PackModQ(v ring.VecK) []byte {
 	return out
 }
 
-// UnpackModQ decodes 6144 canonical big-endian mod-Q bytes into a VecK, rejecting values >= Q.
-func UnpackModQ(b []byte) (v ring.VecK, err error) {
-	if len(b) != PackedModQSize {
-		return v, fmt.Errorf("fips204: invalid PackModQ length %d", len(b))
+// UnpackModQ decodes s.PackedModQSize canonical big-endian mod-Q bytes into a Vec of length s.K, rejecting values >= Q.
+func (s Scheme) UnpackModQ(b []byte) (ring.Vec, error) {
+	if len(b) != s.PackedModQSize {
+		return nil, fmt.Errorf("fips204: invalid %s PackModQ length %d", s.Name, len(b))
 	}
+	v := make(ring.Vec, s.K)
 	off := 0
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < s.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			coeff := binary.BigEndian.Uint32(b[off : off+4])
 			if coeff >= ring.Q {
-				return v, fmt.Errorf("fips204: non-canonical coeff %d >= Q", coeff)
+				return nil, fmt.Errorf("fips204: non-canonical coeff %d >= Q", coeff)
 			}
 			v[i][u] = coeff
 			off += 4

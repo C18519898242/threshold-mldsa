@@ -437,12 +437,12 @@ const (
 
 // Multi-profile public key & export API (v0.5 parameterizes slice-backed PK/SK across ML-DSA-44 and ML-DSA-65):
 func (k *KeyShare) Origin() KeyOrigin
-func (k *KeyShare) PublicKeyBytes() []byte
+func (k *KeyShare) PublicKeyBytes() []byte                                                  // v0.5 API Breaking: KeyShare.PK changed from [1952]byte to []byte (1312B ML-DSA-44 / 1952B ML-DSA-65)
 func (k *KeyShare) MarshalBinary() ([]byte, error)
 func UnmarshalKeyShare(data []byte) (*KeyShare, error)
-func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)
-func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)
-func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error)
+func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)                   // v0.5 API Breaking: return type changed from ([4032]byte, error) to ([]byte, error)
+func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)          // v0.5 API Breaking: added leading profile parameter
+func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error) // v0.5 API Breaking: added leading profile parameter
 
 // SessionGuard enforces §2.2 per-key sequential lease, non-rollbackable quota reservation, and atomic batch consumption boundaries.
 // Signing constructors REQUIRE a non-nil SessionGuard shared across all sessions for the same party/key

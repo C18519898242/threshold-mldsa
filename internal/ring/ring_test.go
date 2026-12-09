@@ -86,16 +86,16 @@ func TestIntegerBoundsAndMinInt32(t *testing.T) {
 		t.Fatalf("ModQ(-1) = %d, want %d", got, Q-1)
 	}
 
-	var vl IntVecL
-	vl[L-1][N-1] = math.MinInt32
-	if got := InfNormIntVecL(vl); got != 2147483648 {
-		t.Fatalf("InfNormIntVecL(MinInt32) = %d, want 2147483648", got)
+	vl := NewIntVec(5)
+	vl[4][N-1] = math.MinInt32
+	if got := InfNormIntVec(vl); got != 2147483648 {
+		t.Fatalf("InfNormIntVec(vl MinInt32) = %d, want 2147483648", got)
 	}
 
-	var vk IntVecK
-	vk[K-1][N-1] = math.MinInt32
-	if got := InfNormIntVecK(vk); got != 2147483648 {
-		t.Fatalf("InfNormIntVecK(MinInt32) = %d, want 2147483648", got)
+	vk := NewIntVec(6)
+	vk[5][N-1] = math.MinInt32
+	if got := InfNormIntVec(vk); got != 2147483648 {
+		t.Fatalf("InfNormIntVec(vk MinInt32) = %d, want 2147483648", got)
 	}
 }
 
@@ -123,25 +123,26 @@ func TestEvalNegacyclicMagSqMatchesNaiveComplex(t *testing.T) {
 
 	// Verify s1 1/nu^2 scaling and PassesSpectralScreening boundary margin (B_max - 1e-3).
 	// Constant polynomial s1[0][0] = 2 -> |s1(zeta_j)|^2 = 4 -> S_j = 4 / 36 -> B_spec = sqrt(49 * 4 / 36) = 7/3.
-	var s1Only IntVecL
+	s1Only := NewIntVec(5)
 	s1Only[0][0] = 2
-	bS1 := SpectralBound(s1Only, IntVecK{}, 6, Tau)
+	bS1 := SpectralBound(s1Only, NewIntVec(6), 6, 49)
 	if math.Abs(bS1-(7.0/3.0)) > 1e-10 {
 		t.Fatalf("SpectralBound(s1 constant 2) = %.12f, want 7/3", bS1)
 	}
-	if PassesSpectralScreening(s1Only, IntVecK{}, 6, Tau, 2) {
+	if PassesSpectralScreening(s1Only, NewIntVec(6), 6, 49, 2) {
 		t.Fatalf("PassesSpectralScreening(bMax=2) should be false for 7/3")
 	}
-	if !PassesSpectralScreening(s1Only, IntVecK{}, 6, Tau, 3) {
+	if !PassesSpectralScreening(s1Only, NewIntVec(6), 6, 49, 3) {
 		t.Fatalf("PassesSpectralScreening(bMax=3) should be true for 7/3")
 	}
 }
 
 func TestR201SpectralRegressionVector(t *testing.T) {
-	// §3.3 mandatory R2-01 counterexample:
+	// §3.3 mandatory ML-DSA-65 R2-01 counterexample:
 	// s2[0] = -2 + X^64 - X^128 - X^192, c = sum_{j=0..15} X^j(-1 + X^128 - X^192) + X^16
-	var s1 IntVecL
-	var s2 IntVecK
+	const tau65 = 49
+	s1 := NewIntVec(5)
+	s2 := NewIntVec(6)
 	s2[0][0] = -2
 	s2[0][64] = 1
 	s2[0][128] = -1
@@ -164,8 +165,8 @@ func TestR201SpectralRegressionVector(t *testing.T) {
 			weight++
 		}
 	}
-	if weight != Tau {
-		t.Fatalf("challenge weight = %d, want %d", weight, Tau)
+	if weight != tau65 {
+		t.Fatalf("challenge weight = %d, want %d", weight, tau65)
 	}
 
 	prod := NegacyclicMulInt(c, s2[0])
@@ -177,7 +178,7 @@ func TestR201SpectralRegressionVector(t *testing.T) {
 		t.Fatalf("exact ||c*s||_2^2 = %d, want 599", normSq)
 	}
 
-	bSpec := SpectralBound(s1, s2, 6, Tau)
+	bSpec := SpectralBound(s1, s2, 6, tau65)
 	if math.Abs(bSpec-24.903531) > 1e-5 {
 		t.Fatalf("SpectralBound = %.6f, want ~24.903531", bSpec)
 	}
@@ -187,16 +188,55 @@ func TestR201SpectralRegressionVector(t *testing.T) {
 	}
 }
 
-func hashShareStream(s1 IntVecL, s2 IntVecK, prfKey [32]byte) string {
+func TestMLDSA44SpectralRegressionVector_44P202(t *testing.T) {
+	// §3.3 mandatory ML-DSA-44 (44-P2-02) regression vector:
+	// s1[0] = 2 (constant), rest 0; c = 1 + X + ... + X^38 (weight 39); nu = 2 => ||c*s||_{nu,2}^2 = 39 = B_spec^2.
+	const (
+		tau44 = 39
+		nu44  = 2
+	)
+	s1 := NewIntVec(4)
+	s2 := NewIntVec(4)
+	s1[0][0] = 2
+
+	var c IntPoly
+	for i := 0; i < tau44; i++ {
+		c[i] = 1
+	}
+
+	prod := NegacyclicMulInt(c, s1[0])
+	var sum1Sq int64
+	for i := 0; i < N; i++ {
+		sum1Sq += int64(prod[i]) * int64(prod[i])
+	}
+	weightedSq := float64(sum1Sq) / float64(nu44*nu44)
+	if weightedSq != 39.0 {
+		t.Fatalf("weighted ||c*s||_{2,2}^2 = %v, want 39", weightedSq)
+	}
+
+	bSpec := SpectralBound(s1, s2, nu44, tau44)
+	if math.Abs(bSpec*bSpec-39.0) > 1e-10 {
+		t.Fatalf("SpectralBound^2 = %.12f, want 39.0", bSpec*bSpec)
+	}
+
+	// Verify misusing tau=49 inflates B_spec by sqrt(49/39).
+	bSpec49 := SpectralBound(s1, s2, nu44, 49)
+	wantRatio := math.Sqrt(49.0 / 39.0)
+	if math.Abs((bSpec49/bSpec)-wantRatio) > 1e-12 {
+		t.Fatalf("tau=49 inflation ratio = %.12f, want %.12f", bSpec49/bSpec, wantRatio)
+	}
+}
+
+func hashShareStream(s1, s2 IntVec, prfKey [32]byte) string {
 	h := sha256.New()
 	var le [4]byte
-	for a := 0; a < L; a++ {
+	for a := range s1 {
 		for u := 0; u < N; u++ {
 			binary.LittleEndian.PutUint32(le[:], uint32(s1[a][u]))
 			_, _ = h.Write(le[:])
 		}
 	}
-	for b := 0; b < K; b++ {
+	for b := range s2 {
 		for u := 0; u < N; u++ {
 			binary.LittleEndian.PutUint32(le[:], uint32(s2[b][u]))
 			_, _ = h.Write(le[:])
@@ -236,7 +276,7 @@ func TestSampleShareFromXOFGoldenVectorsAndBoundaries(t *testing.T) {
 		_, _ = xof.Write([]byte("test-seed-vector"))
 		cr := &countingReader{r: xof}
 
-		s1, s2, prfKey, err := SampleShareFromXOF(cr, tc.eta)
+		s1, s2, prfKey, err := SampleShareFromXOF(cr, 6, 5, tc.eta)
 		if err != nil {
 			t.Fatalf("SampleShareFromXOF(eta=%d): %v", tc.eta, err)
 		}
@@ -256,17 +296,26 @@ func TestSampleShareFromXOFGoldenVectorsAndBoundaries(t *testing.T) {
 		}
 	}
 
+	// Verify ML-DSA-44 dimensions (k=4, l=4, eta=2) draw 2048 coefficients + 32B PRF without panic/shortfall.
+	xof44 := sha3.NewSHAKE256()
+	_, _ = xof44.Write([]byte("test-seed-vector-44"))
+	s1_44, s2_44, _, err := SampleShareFromXOF(xof44, 4, 4, 2)
+	if err != nil || len(s1_44) != 4 || len(s2_44) != 4 {
+		t.Fatalf("SampleShareFromXOF(4,4,2) failed: len=(%d,%d) err=%v", len(s1_44), len(s2_44), err)
+	}
+
 	// Synthetic stream: verify rejected bytes are consumed, s1->s2 transition, and final 32B PRF boundary.
 	// With eta=2 (mask=0x07, limit=4): 0x05, 0x06, 0x07, 0x0f must be rejected;
 	// 0x00 -> +2, 0x01 -> +1, 0x02 -> 0, 0x03 -> -1, 0x04 -> -2.
-	stream := make([]byte, 0, L*N+K*N+4+32)
+	const kSyn, lSyn = 6, 5
+	stream := make([]byte, 0, lSyn*N+kSyn*N+4+32)
 	stream = append(stream, 0x05, 0x06, 0x07, 0x0f) // rejected prefix
 	stream = append(stream, 0x00, 0x01, 0x02, 0x03, 0x04)
-	for len(stream) < 4+L*N {
+	for len(stream) < 4+lSyn*N {
 		stream = append(stream, 0x02) // remaining s1 coeffs = 0
 	}
 	stream = append(stream, 0x04) // first s2[0][0] = -2 right at s1/s2 boundary
-	for i := 1; i < K*N; i++ {
+	for i := 1; i < kSyn*N; i++ {
 		stream = append(stream, 0x00) // remaining s2 coeffs = +2
 	}
 	wantSyntheticPRF := [32]byte{}
@@ -275,7 +324,7 @@ func TestSampleShareFromXOFGoldenVectorsAndBoundaries(t *testing.T) {
 	}
 	stream = append(stream, wantSyntheticPRF[:]...)
 
-	s1Syn, s2Syn, prfSyn, err := SampleShareFromXOF(bytes.NewReader(stream), 2)
+	s1Syn, s2Syn, prfSyn, err := SampleShareFromXOF(bytes.NewReader(stream), kSyn, lSyn, 2)
 	if err != nil {
 		t.Fatalf("synthetic SampleShareFromXOF: %v", err)
 	}
@@ -285,19 +334,19 @@ func TestSampleShareFromXOFGoldenVectorsAndBoundaries(t *testing.T) {
 			t.Fatalf("synthetic s1[0][%d] = %d, want %d", u, s1Syn[0][u], w)
 		}
 	}
-	if s2Syn[0][0] != -2 || s2Syn[0][1] != 2 || s2Syn[K-1][N-1] != 2 {
+	if s2Syn[0][0] != -2 || s2Syn[0][1] != 2 || s2Syn[kSyn-1][N-1] != 2 {
 		t.Fatalf("synthetic s2 boundary mismatch: s2[0][0]=%d, s2[0][1]=%d, s2[last]=%d",
-			s2Syn[0][0], s2Syn[0][1], s2Syn[K-1][N-1])
+			s2Syn[0][0], s2Syn[0][1], s2Syn[kSyn-1][N-1])
 	}
 	if prfSyn != wantSyntheticPRF {
 		t.Fatalf("synthetic PRF boundary mismatch")
 	}
 
 	// EOF / short-read errors: truncated in coefficients and truncated in PRF.
-	if _, _, _, err := SampleShareFromXOF(bytes.NewReader(stream[:100]), 2); !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	if _, _, _, err := SampleShareFromXOF(bytes.NewReader(stream[:100]), kSyn, lSyn, 2); !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		t.Fatalf("truncated coeff stream err = %v, want EOF/ErrUnexpectedEOF", err)
 	}
-	if _, _, _, err := SampleShareFromXOF(bytes.NewReader(stream[:len(stream)-1]), 2); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, _, _, err := SampleShareFromXOF(bytes.NewReader(stream[:len(stream)-1]), kSyn, lSyn, 2); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("truncated PRF stream err = %v, want io.ErrUnexpectedEOF", err)
 	}
 }

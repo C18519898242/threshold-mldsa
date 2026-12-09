@@ -1,5 +1,3 @@
-// Package fips204 implements ML-DSA-65 FIPS 204 rounding, MakeHint/UseHint, ExpandA,
-// SampleInBall, ComputeMu, bit packing, and ML-DSA.Verify_internal (VerifyMu).
 package fips204
 
 import "github.com/C18519898242/threshold-mldsa/internal/ring"
@@ -16,35 +14,35 @@ func Power2Round(r uint32) (r1 uint32, r0 int32) {
 }
 
 // DecomposeFIPS implements FIPS 204 Algorithm 36 (high-first signature: r1, r0)
-// for ML-DSA-65 (gamma2 = (Q-1)/32 = 261888, alpha = 2*gamma2 = 523776).
-func DecomposeFIPS(r uint32) (r1 uint32, r0 int32) {
+// parameterized by s.Gamma2 and s.Alpha = 2*s.Gamma2.
+func (s Scheme) DecomposeFIPS(r uint32) (r1 uint32, r0 int32) {
 	rMod := int32(r % ring.Q)
-	rem := rMod % ring.Alpha
-	if rem > ring.Gamma2 {
-		rem -= ring.Alpha
+	rem := rMod % s.Alpha
+	if rem > s.Gamma2 {
+		rem -= s.Alpha
 	}
 	if rMod-rem == ring.Q-1 {
 		return 0, rem - 1
 	}
-	return uint32((rMod - rem) / ring.Alpha), rem
+	return uint32((rMod - rem) / s.Alpha), rem
 }
 
-// HighBitsFIPS returns r1 from DecomposeFIPS(r).
-func HighBitsFIPS(r uint32) uint32 {
-	r1, _ := DecomposeFIPS(r)
+// HighBitsFIPS returns r1 from s.DecomposeFIPS(r).
+func (s Scheme) HighBitsFIPS(r uint32) uint32 {
+	r1, _ := s.DecomposeFIPS(r)
 	return r1
 }
 
-// LowBitsFIPS returns r0 from DecomposeFIPS(r).
-func LowBitsFIPS(r uint32) int32 {
-	_, r0 := DecomposeFIPS(r)
+// LowBitsFIPS returns r0 from s.DecomposeFIPS(r).
+func (s Scheme) LowBitsFIPS(r uint32) int32 {
+	_, r0 := s.DecomposeFIPS(r)
 	return r0
 }
 
 // MakeHintFIPS implements FIPS 204 Algorithm 39 given zModQ, rModQ in [0, Q).
-func MakeHintFIPS(zModQ, rModQ uint32) uint8 {
-	r1 := HighBitsFIPS(rModQ)
-	v1 := HighBitsFIPS(ring.AddModQ(rModQ%ring.Q, zModQ%ring.Q))
+func (s Scheme) MakeHintFIPS(zModQ, rModQ uint32) uint8 {
+	r1 := s.HighBitsFIPS(rModQ)
+	v1 := s.HighBitsFIPS(ring.AddModQ(rModQ%ring.Q, zModQ%ring.Q))
 	if r1 != v1 {
 		return 1
 	}
@@ -52,22 +50,30 @@ func MakeHintFIPS(zModQ, rModQ uint32) uint8 {
 }
 
 // MakeHintFromLowBits implements circl's low-bit hint shortcut (§7.2).
-// Precondition: z0ModQ = (w0 - f) mod Q in [0, Q) and w1 = HighBitsFIPS(w).
-func MakeHintFromLowBits(z0ModQ, w1 uint32) uint8 {
-	if z0ModQ <= ring.Gamma2 || z0ModQ > ring.Q-ring.Gamma2 || (z0ModQ == ring.Q-ring.Gamma2 && w1 == 0) {
+// Precondition: z0ModQ = (w0 - f) mod Q in [0, Q) and w1 = s.HighBitsFIPS(w).
+func (s Scheme) MakeHintFromLowBits(z0ModQ, w1 uint32) uint8 {
+	qMinusG2 := uint32(ring.Q - s.Gamma2)
+	if z0ModQ <= uint32(s.Gamma2) || z0ModQ > qMinusG2 || (z0ModQ == qMinusG2 && w1 == 0) {
 		return 0
 	}
 	return 1
 }
 
-// UseHintFIPS implements FIPS 204 Algorithm 40 for ML-DSA-65 (m = 16).
-func UseHintFIPS(h uint8, rModQ uint32) uint32 {
-	r1, r0 := DecomposeFIPS(rModQ)
+// UseHintFIPS implements FIPS 204 Algorithm 40 wrapping modulo s.HighBitsMod
+// (44 for ML-DSA-44, 16 for ML-DSA-65).
+func (s Scheme) UseHintFIPS(h uint8, rModQ uint32) uint32 {
+	r1, r0 := s.DecomposeFIPS(rModQ)
 	if h == 0 {
 		return r1
 	}
 	if r0 > 0 {
-		return (r1 + 1) & 15
+		if r1+1 >= s.HighBitsMod {
+			return 0
+		}
+		return r1 + 1
 	}
-	return (r1 + 15) & 15
+	if r1 == 0 {
+		return s.HighBitsMod - 1
+	}
+	return r1 - 1
 }

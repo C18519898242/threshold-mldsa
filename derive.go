@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
 )
 
@@ -35,11 +34,11 @@ type deriveSession struct {
 
 	step     uint8 // 0=init, 1=p1_done, 2=p2_done, 3=finalized
 	aborted  bool
-	s1Share  ring.IntVecL
-	s2Share  ring.IntVecK
+	s1Share  ring.IntVec
+	s2Share  ring.IntVec
 	prfKey   [32]byte
 	saltT    [32]byte
-	myT      ring.VecK
+	myT      ring.Vec
 	comT     [3][64]byte
 	echoTCom [64]byte
 }
@@ -79,7 +78,7 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 		ds.abort()
 		return nil, err
 	}
-	matA := fips204.ExpandA(ds.rhoPath)
+	matA := params.scheme.ExpandA(ds.rhoPath)
 	ds.myT = computePublicT(matA, ds.s1Share, ds.s2Share)
 	return ds, nil
 }
@@ -88,8 +87,8 @@ func (d *deriveSession) Zeroize() {
 	if d == nil {
 		return
 	}
-	ring.ZeroizeIntVecL(&d.s1Share)
-	ring.ZeroizeIntVecK(&d.s2Share)
+	ring.ZeroizeIntVec(d.s1Share)
+	ring.ZeroizeIntVec(d.s2Share)
 	clear(d.prfKey[:])
 	clear(d.saltT[:])
 	d.aborted = true
@@ -100,6 +99,7 @@ func (d *deriveSession) abort() {
 }
 
 func (d *deriveSession) sampleChildShare() error {
+	sc := d.params.scheme
 	pByte := [1]byte{byte(d.root.PartyID)}
 	for ctr := uint64(0); ctr <= math.MaxUint32; ctr++ {
 		var ctrBE [4]byte
@@ -114,25 +114,23 @@ func (d *deriveSession) sampleChildShare() error {
 		_, _ = xof.Write(d.pathBytes)
 		_, _ = xof.Write(ctrBE[:])
 
-		s1, s2, prfK, err := ring.SampleShareFromXOF(xof, int(d.params.EtaShare))
+		s1, s2, prfK, err := ring.SampleShareFromXOF(xof, sc.K, sc.L, int(d.params.EtaShare))
 		if err != nil {
-			ring.ZeroizeIntVecL(&s1)
-			ring.ZeroizeIntVecK(&s2)
+			ring.ZeroizeIntVec(s1)
+			ring.ZeroizeIntVec(s2)
 			clear(prfK[:])
 			return err
 		}
-		if ring.PassesSpectralScreening(s1, s2, int(d.params.Nu), ring.Tau, int(d.params.BMax)) {
+		if ring.PassesSpectralScreening(s1, s2, int(d.params.Nu), sc.Tau, int(d.params.BMax)) {
 			d.s1Share = s1
 			d.s2Share = s2
 			d.prfKey = prfK
 			d.pathCtr = uint32(ctr)
-			ring.ZeroizeIntVecL(&s1)
-			ring.ZeroizeIntVecK(&s2)
 			clear(prfK[:])
 			return nil
 		}
-		ring.ZeroizeIntVecL(&s1)
-		ring.ZeroizeIntVecK(&s2)
+		ring.ZeroizeIntVec(s1)
+		ring.ZeroizeIntVec(s2)
 		clear(prfK[:])
 	}
 	return ErrCounterOverflow
@@ -164,7 +162,7 @@ func (d *deriveSession) Phase1CommitT() (RoundMessage, error) {
 		d.abort()
 		return RoundMessage{}, err
 	}
-	packedT := fips204.PackModQ(d.myT)
+	packedT := d.params.scheme.PackModQ(d.myT)
 	com := d.comTForParty(d.root.PartyID, d.saltT[:], packedT)
 	d.comT[int(d.root.PartyID)-1] = com
 	d.step = 1
@@ -210,11 +208,12 @@ func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) 
 	)
 	d.step = 2
 
-	packedT := fips204.PackModQ(d.myT)
-	payload := make([]byte, fips204.PackedModQSize+32+64)
-	copy(payload[:fips204.PackedModQSize], packedT)
-	copy(payload[fips204.PackedModQSize:fips204.PackedModQSize+32], d.saltT[:])
-	copy(payload[fips204.PackedModQSize+32:], d.echoTCom[:])
+	sc := d.params.scheme
+	packedT := sc.PackModQ(d.myT)
+	payload := make([]byte, sc.PackedModQSize+32+64)
+	copy(payload[:sc.PackedModQSize], packedT)
+	copy(payload[sc.PackedModQSize:sc.PackedModQSize+32], d.saltT[:])
+	copy(payload[sc.PackedModQSize+32:], d.echoTCom[:])
 	return RoundMessage{
 		SessionID: d.sessionID,
 		From:      d.root.PartyID,
@@ -235,29 +234,30 @@ func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
 		return nil, err
 	}
 
-	var partyPublicT [3]ring.VecK
+	sc := d.params.scheme
+	var partyPublicT [3]ring.Vec
 	partyPublicT[int(d.root.PartyID)-1] = d.myT
 
-	wantLen := fips204.PackedModQSize + 32 + 64
+	wantLen := sc.PackedModQSize + 32 + 64
 	for _, m := range ordered {
 		if len(m.Payload) != wantLen {
 			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "invalid derive Phase 2 payload length"}
 		}
 		var peerEcho [64]byte
-		copy(peerEcho[:], m.Payload[fips204.PackedModQSize+32:])
+		copy(peerEcho[:], m.Payload[sc.PackedModQSize+32:])
 		if peerEcho != d.echoTCom {
 			d.abort()
 			return nil, ErrEquivocationDetected
 		}
-		packedT := m.Payload[:fips204.PackedModQSize]
-		salt := m.Payload[fips204.PackedModQSize : fips204.PackedModQSize+32]
+		packedT := m.Payload[:sc.PackedModQSize]
+		salt := m.Payload[sc.PackedModQSize : sc.PackedModQSize+32]
 		gotCom := d.comTForParty(m.From, salt, packedT)
 		if gotCom != d.comT[int(m.From)-1] {
 			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "derive Phase 2 T commitment mismatch"}
 		}
-		peerT, err := fips204.UnpackModQ(packedT)
+		peerT, err := sc.UnpackModQ(packedT)
 		if err != nil {
 			d.abort()
 			return nil, &IdentifiableAbortError{Party: m.From, Reason: "non-canonical derive Phase 2 T encoding"}
@@ -298,7 +298,7 @@ func RecoverDerivedShare(
 	rootKeyContext, chainCode [32]byte,
 	path []uint32,
 	pathCtr uint32,
-	partyPublicT [3]ring.VecK,
+	partyPublicT [3]ring.Vec,
 ) (*KeyShare, error) {
 	defer clear(rootSeed[:])
 
@@ -309,8 +309,12 @@ func RecoverDerivedShare(
 	if err != nil {
 		return nil, err
 	}
+	sc := params.scheme
 	if !partyID.Valid() {
 		return nil, fmt.Errorf("%w: invalid partyID %d", ErrInvalidMessage, partyID)
+	}
+	if len(partyPublicT[int(partyID)-1]) != sc.K {
+		return nil, fmt.Errorf("%w: partyPublicT length mismatch for profile", ErrInvalidMessage)
 	}
 	pathBytes, err := EncodePathBytes(path)
 	if err != nil {
@@ -332,18 +336,18 @@ func RecoverDerivedShare(
 	_, _ = xof.Write(pathBytes)
 	_, _ = xof.Write(ctrBE[:])
 
-	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	s1, s2, prfKey, err := ring.SampleShareFromXOF(xof, sc.K, sc.L, int(params.EtaShare))
 	defer func() {
-		ring.ZeroizeIntVecL(&s1)
-		ring.ZeroizeIntVecK(&s2)
+		ring.ZeroizeIntVec(s1)
+		ring.ZeroizeIntVec(s2)
 		clear(prfKey[:])
 	}()
 	if err != nil {
 		return nil, err
 	}
-	matA := fips204.ExpandA(rhoPath)
+	matA := sc.ExpandA(rhoPath)
 	tRecomp := computePublicT(matA, s1, s2)
-	if tRecomp != partyPublicT[int(partyID)-1] {
+	if !ring.VecEqual(tRecomp, partyPublicT[int(partyID)-1]) {
 		return nil, fmt.Errorf("%w: recovered derived share T mismatch at pathCtr=%d", ErrInvalidMessage, pathCtr)
 	}
 

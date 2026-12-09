@@ -9,6 +9,7 @@ import (
 
 	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
@@ -20,8 +21,6 @@ const (
 
 	msgModePure       uint8 = 0x00
 	msgModeExternalMu uint8 = 0x01
-
-	signR3AcceptedBytes = 1 + (ring.L+ring.K)*ring.N*4 // 1 + 2816*4 = 11265 bytes
 )
 
 // SignSession drives strict per-key sequential 3-of-3 signing with atomic Consumed state (§7, §8).
@@ -35,19 +34,23 @@ type SignSession interface {
 }
 
 type slotMask struct {
-	y1     ring.IntVecL
-	y2     ring.IntVecK
-	delta1 [ring.L][ring.N]float64
-	delta2 [ring.K][ring.N]float64
-	w      ring.VecK
+	y1     ring.IntVec
+	y2     ring.IntVec
+	delta1 [][ring.N]float64
+	delta2 [][ring.N]float64
+	w      ring.Vec
 	salt   [32]byte
 }
 
 func (m *slotMask) zeroizeSecrets() {
-	ring.ZeroizeIntVecL(&m.y1)
-	ring.ZeroizeIntVecK(&m.y2)
-	clear(m.delta1[:])
-	clear(m.delta2[:])
+	ring.ZeroizeIntVec(m.y1)
+	ring.ZeroizeIntVec(m.y2)
+	for i := range m.delta1 {
+		clear(m.delta1[i][:])
+	}
+	for i := range m.delta2 {
+		clear(m.delta2[i][:])
+	}
 }
 
 type batchStep uint8
@@ -62,11 +65,12 @@ const (
 type signSession struct {
 	muLock sync.Mutex
 
-	share   *KeyShare
-	params  ProfileParams
-	guard   SessionGuard
-	matA    ring.Mat
-	circlPK *mldsa65.PublicKey // nil in ExternalMu mode or unpacked lazily if needed
+	share     *KeyShare
+	params    ProfileParams
+	guard     SessionGuard
+	matA      ring.Mat
+	circlPK44 *mldsa44.PublicKey // populated in Pure mode for MLDSA44
+	circlPK65 *mldsa65.PublicKey // populated in Pure mode for MLDSA65*
 
 	sessionID [32]byte
 	msgMode   uint8
@@ -84,15 +88,15 @@ type signSession struct {
 	slots       []slotMask     // length = ParallelSlots
 	comW        [][3][64]byte  // [slot][partyIdx]
 	echoComHash [64]byte       // per-batch EchoComHash
-	wAgg        []ring.VecK    // [slot]
-	w0          []ring.IntVecK // [slot]
-	w1          []ring.VecK    // [slot]
-	cTilde      [][48]byte     // [slot]
+	wAgg        []ring.Vec     // [slot]
+	w0          []ring.IntVec  // [slot]
+	w1          []ring.Vec     // [slot]
+	cTilde      [][]byte       // [slot]
 	cBall       []ring.IntPoly // [slot]
-	peerW       [][3]ring.VecK // [slot][partyIdx]
+	peerW       [][3]ring.Vec  // [slot][partyIdx]
 	myAccepted  []bool         // [slot]
-	myZ1        []ring.IntVecL // [slot]
-	myZ2        []ring.IntVecK // [slot]
+	myZ1        []ring.IntVec  // [slot]
+	myZ2        []ring.IntVec  // [slot]
 
 	suspects []SuspectEvidence
 }
@@ -118,11 +122,22 @@ func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, gu
 	s.msg = append([]byte(nil), msg...)
 	s.ctx = append([]byte(nil), ctx...)
 
-	var pkCircl mldsa65.PublicKey
-	if err := pkCircl.UnmarshalBinary(share.PK[:]); err != nil {
-		return nil, fmt.Errorf("%w: invalid PK in KeyShare: %v", ErrInvalidMessage, err)
+	switch s.params.Profile {
+	case MLDSA44:
+		var pkCircl mldsa44.PublicKey
+		if err := pkCircl.UnmarshalBinary(share.PK); err != nil {
+			return nil, fmt.Errorf("%w: invalid ML-DSA-44 PK in KeyShare: %v", ErrInvalidMessage, err)
+		}
+		s.circlPK44 = &pkCircl
+	case MLDSA65Default, MLDSA65ExportCompat:
+		var pkCircl mldsa65.PublicKey
+		if err := pkCircl.UnmarshalBinary(share.PK); err != nil {
+			return nil, fmt.Errorf("%w: invalid ML-DSA-65 PK in KeyShare: %v", ErrInvalidMessage, err)
+		}
+		s.circlPK65 = &pkCircl
+	default:
+		return nil, ErrUnsupportedParameterSet
 	}
-	s.circlPK = &pkCircl
 	return s, nil
 }
 
@@ -149,6 +164,10 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 	if err != nil {
 		return nil, err
 	}
+	sc := params.scheme
+	if err := validateKeyShareDimensions(share, sc); err != nil {
+		return nil, err
+	}
 	pathBytes := share.PathBytes
 	if len(pathBytes) == 0 {
 		pathBytes = rootPathBytes
@@ -165,27 +184,31 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 	signCtx = append(signCtx, mu[:]...)
 	signCtx = append(signCtx, sessionID[:]...)
 
-	k := int(params.ParallelSlots)
+	slotsCount := int(params.ParallelSlots)
+	cTildes := make([][]byte, slotsCount)
+	for i := range cTildes {
+		cTildes[i] = make([]byte, sc.CTildeSize)
+	}
 	return &signSession{
 		share:      share,
 		params:     params,
 		guard:      guard,
-		matA:       fips204.ExpandA(share.Rho),
+		matA:       sc.ExpandA(share.Rho),
 		sessionID:  sessionID,
 		msgMode:    msgMode,
 		mu:         mu,
 		signCtx:    signCtx,
-		slots:      make([]slotMask, k),
-		comW:       make([][3][64]byte, k),
-		wAgg:       make([]ring.VecK, k),
-		w0:         make([]ring.IntVecK, k),
-		w1:         make([]ring.VecK, k),
-		cTilde:     make([][48]byte, k),
-		cBall:      make([]ring.IntPoly, k),
-		peerW:      make([][3]ring.VecK, k),
-		myAccepted: make([]bool, k),
-		myZ1:       make([]ring.IntVecL, k),
-		myZ2:       make([]ring.IntVecK, k),
+		slots:      make([]slotMask, slotsCount),
+		comW:       make([][3][64]byte, slotsCount),
+		wAgg:       make([]ring.Vec, slotsCount),
+		w0:         make([]ring.IntVec, slotsCount),
+		w1:         make([]ring.Vec, slotsCount),
+		cTilde:     cTildes,
+		cBall:      make([]ring.IntPoly, slotsCount),
+		peerW:      make([][3]ring.Vec, slotsCount),
+		myAccepted: make([]bool, slotsCount),
+		myZ1:       make([]ring.IntVec, slotsCount),
+		myZ2:       make([]ring.IntVec, slotsCount),
 	}, nil
 }
 
@@ -227,8 +250,8 @@ func (s *signSession) doneErr() error {
 func (s *signSession) zeroizeBatchLocked() {
 	for i := range s.slots {
 		s.slots[i].zeroizeSecrets()
-		ring.ZeroizeIntVecL(&s.myZ1[i])
-		ring.ZeroizeIntVecK(&s.myZ2[i])
+		ring.ZeroizeIntVec(s.myZ1[i])
+		ring.ZeroizeIntVec(s.myZ2[i])
 		s.myAccepted[i] = false
 	}
 }
@@ -271,23 +294,21 @@ func randUniformOpenZeroOne() (float64, error) {
 	}
 }
 
-func sampleDrop2Mask(nu, rPrime uint32) (sm slotMask, err error) {
-	const dim = (ring.L + ring.K) * ring.N // 2816
-	const totalG = dim + 2                 // 2818 (Drop-2 scaling)
-	var g [totalG]float64
-	defer clear(g[:])
+func sampleDrop2Mask(k, l int, nu, rPrime uint32) (sm slotMask, err error) {
+	dim := (l + k) * ring.N // 2048 (ML-DSA-44) or 2816 (ML-DSA-65)
+	totalG := dim + 2       // 2050 or 2818 (Drop-2 scaling)
+	g := make([]float64, totalG)
+	defer clear(g)
 	var normSq float64
 
 	for i := 0; i < totalG; i += 2 {
 		u1, err := randUniformOpenZeroOne()
 		if err != nil {
-			sm.zeroizeSecrets()
-			return sm, err
+			return slotMask{}, err
 		}
 		u2, err := randUniformOpenZeroOne()
 		if err != nil {
-			sm.zeroizeSecrets()
-			return sm, err
+			return slotMask{}, err
 		}
 		mag := math.Sqrt(-2.0 * math.Log(u1))
 		theta := 2.0 * math.Pi * u2
@@ -298,12 +319,19 @@ func sampleDrop2Mask(nu, rPrime uint32) (sm slotMask, err error) {
 		normSq += g0*g0 + g1*g1
 	}
 
+	sm = slotMask{
+		y1:     make(ring.IntVec, l),
+		y2:     make(ring.IntVec, k),
+		delta1: make([][ring.N]float64, l),
+		delta2: make([][ring.N]float64, k),
+	}
+
 	invNorm := 1.0 / math.Sqrt(normSq)
 	scale1 := float64(nu) * float64(rPrime) * invNorm
 	scale2 := float64(rPrime) * invNorm
 
 	idx := 0
-	for a := 0; a < ring.L; a++ {
+	for a := 0; a < l; a++ {
 		for u := 0; u < ring.N; u++ {
 			yTilde := g[idx] * scale1
 			yInt := int32(math.Floor(yTilde + 0.5))
@@ -312,7 +340,7 @@ func sampleDrop2Mask(nu, rPrime uint32) (sm slotMask, err error) {
 			idx++
 		}
 	}
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < k; b++ {
 		for u := 0; u < ring.N; u++ {
 			yTilde := g[idx] * scale2
 			yInt := int32(math.Floor(yTilde + 0.5))
@@ -346,13 +374,14 @@ func (s *signSession) StartBatch() (RoundMessage, error) {
 		s.leaseHeld = true
 	}
 
-	k := int(s.params.ParallelSlots)
-	payload := make([]byte, 4+k*64)
+	sc := s.params.scheme
+	slotsCount := int(s.params.ParallelSlots)
+	payload := make([]byte, 4+slotsCount*64)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
 
 	selfIdx := int(s.share.PartyID) - 1
-	for m := 0; m < k; m++ {
-		sm, err := sampleDrop2Mask(s.params.Nu, s.params.RPrime)
+	for m := 0; m < slotsCount; m++ {
+		sm, err := sampleDrop2Mask(sc.K, sc.L, s.params.Nu, s.params.RPrime)
 		if err != nil {
 			s.abortLocked()
 			return RoundMessage{}, err
@@ -366,9 +395,8 @@ func (s *signSession) StartBatch() (RoundMessage, error) {
 		s.slots[m] = sm
 		s.peerW[m][selfIdx] = sm.w
 
-		packedW := fips204.PackModQ(sm.w)
+		packedW := sc.PackModQ(sm.w)
 		com := s.comWForSlot(s.batch, uint32(m), s.share.PartyID, sm.salt[:], packedW)
-		sm.zeroizeSecrets()
 		s.comW[m][selfIdx] = com
 		copy(payload[4+m*64:4+(m+1)*64], com[:])
 	}
@@ -398,8 +426,9 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 		return RoundMessage{}, err
 	}
 
-	k := int(s.params.ParallelSlots)
-	wantLen := 4 + k*64
+	sc := s.params.scheme
+	slotsCount := int(s.params.ParallelSlots)
+	wantLen := 4 + slotsCount*64
 	for _, msg := range ordered {
 		if len(msg.Payload) != wantLen {
 			s.abortLocked()
@@ -410,7 +439,7 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 			return RoundMessage{}, &IdentifiableAbortError{Party: msg.From, Reason: "Round 1 batch index mismatch"}
 		}
 		pIdx := int(msg.From) - 1
-		for m := 0; m < k; m++ {
+		for m := 0; m < slotsCount; m++ {
 			copy(s.comW[m][pIdx][:], msg.Payload[4+m*64:4+(m+1)*64])
 		}
 	}
@@ -418,26 +447,26 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	// EchoComHash = SHAKE256("mldsa-tss/sign-echo/v4" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)
 	var batchBE [4]byte
 	binary.BigEndian.PutUint32(batchBE[:], s.batch)
-	parts := make([][]byte, 0, 3+3*k)
+	parts := make([][]byte, 0, 3+3*slotsCount)
 	parts = append(parts, []byte("mldsa-tss/sign-echo/v4"), s.signCtx, batchBE[:])
 	for pIdx := 0; pIdx < 3; pIdx++ {
-		for m := 0; m < k; m++ {
+		for m := 0; m < slotsCount; m++ {
 			parts = append(parts, s.comW[m][pIdx][:])
 		}
 	}
 	shake256Fixed(s.echoComHash[:], parts...)
 
-	slotRevealSize := 32 + fips204.PackedModQSize
-	payload := make([]byte, 4+64+k*slotRevealSize)
+	slotRevealSize := 32 + sc.PackedModQSize
+	payload := make([]byte, 4+64+slotsCount*slotRevealSize)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
 	copy(payload[4:68], s.echoComHash[:])
 	off := 68
-	for m := 0; m < k; m++ {
+	for m := 0; m < slotsCount; m++ {
 		copy(payload[off:off+32], s.slots[m].salt[:])
 		off += 32
-		packedW := fips204.PackModQ(s.slots[m].w)
-		copy(payload[off:off+fips204.PackedModQSize], packedW)
-		off += fips204.PackedModQSize
+		packedW := sc.PackModQ(s.slots[m].w)
+		copy(payload[off:off+sc.PackedModQSize], packedW)
+		off += sc.PackedModQSize
 	}
 
 	s.step = batchR2Opened
@@ -468,9 +497,10 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		return RoundMessage{}, err
 	}
 
-	k := int(s.params.ParallelSlots)
-	slotRevealSize := 32 + fips204.PackedModQSize
-	wantLen := 4 + 64 + k*slotRevealSize
+	sc := s.params.scheme
+	slotsCount := int(s.params.ParallelSlots)
+	slotRevealSize := 32 + sc.PackedModQSize
+	wantLen := 4 + 64 + slotsCount*slotRevealSize
 
 	for _, msg := range ordered {
 		if len(msg.Payload) != wantLen {
@@ -490,18 +520,18 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 
 		pIdx := int(msg.From) - 1
 		off := 68
-		for m := 0; m < k; m++ {
+		for m := 0; m < slotsCount; m++ {
 			salt := msg.Payload[off : off+32]
 			off += 32
-			packedW := msg.Payload[off : off+fips204.PackedModQSize]
-			off += fips204.PackedModQSize
+			packedW := msg.Payload[off : off+sc.PackedModQSize]
+			off += sc.PackedModQSize
 
 			gotCom := s.comWForSlot(s.batch, uint32(m), msg.From, salt, packedW)
 			if gotCom != s.comW[m][pIdx] {
 				s.abortLocked()
 				return RoundMessage{}, &IdentifiableAbortError{Party: msg.From, Reason: fmt.Sprintf("Round 2 w commitment mismatch at slot %d", m)}
 			}
-			peerW, uErr := fips204.UnpackModQ(packedW)
+			peerW, uErr := sc.UnpackModQ(packedW)
 			if uErr != nil {
 				s.abortLocked()
 				return RoundMessage{}, &IdentifiableAbortError{Party: msg.From, Reason: fmt.Sprintf("non-canonical Round 2 w at slot %d", m)}
@@ -511,20 +541,22 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	}
 
 	// Derive FIPS 204 challenges before consuming slots.
-	for m := 0; m < k; m++ {
-		var wSum ring.VecK
+	for m := 0; m < slotsCount; m++ {
+		wSum := ring.NewVec(sc.K)
 		for pIdx := 0; pIdx < 3; pIdx++ {
-			wSum = ring.VecKAddModQ(wSum, s.peerW[m][pIdx])
+			wSum = ring.VecAddModQ(wSum, s.peerW[m][pIdx])
 		}
 		s.wAgg[m] = wSum
-		for b := 0; b < ring.K; b++ {
+		s.w1[m] = ring.NewVec(sc.K)
+		s.w0[m] = ring.NewIntVec(sc.K)
+		for b := 0; b < sc.K; b++ {
 			for u := 0; u < ring.N; u++ {
-				s.w1[m][b][u], s.w0[m][b][u] = fips204.DecomposeFIPS(wSum[b][u])
+				s.w1[m][b][u], s.w0[m][b][u] = sc.DecomposeFIPS(wSum[b][u])
 			}
 		}
-		w1Packed := fips204.PackW1(s.w1[m])
-		shake256Fixed(s.cTilde[m][:], s.mu[:], w1Packed[:])
-		s.cBall[m] = fips204.SampleInBall(s.cTilde[m])
+		w1Packed := sc.PackW1(s.w1[m])
+		shake256Fixed(s.cTilde[m], s.mu[:], w1Packed)
+		s.cBall[m] = sc.SampleInBall(s.cTilde[m])
 	}
 
 	// §2.2 Atomic consumption & quota reservation barrier BEFORE reading s1Share/s2Share.
@@ -540,18 +572,19 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	s.step = batchR3Consumed
 
 	// Compute exact integer z = y + c*s, evaluate ||z_approx||_{nu,2} <= r, and immediately zeroize y/delta.
-	payload := make([]byte, 0, 4+k*signR3AcceptedBytes)
+	signR3AcceptedBytes := 1 + (sc.L+sc.K)*ring.N*4
+	payload := make([]byte, 0, 4+slotsCount*signR3AcceptedBytes)
 	payload = appendUint32BE(payload, s.batch)
 
 	rSqLimit := float64(s.params.R) * float64(s.params.R)
 	invNuSq := 1.0 / (float64(s.params.Nu) * float64(s.params.Nu))
 
-	for m := 0; m < k; m++ {
-		var z1 ring.IntVecL
-		var z2 ring.IntVecK
+	for m := 0; m < slotsCount; m++ {
+		z1 := ring.NewIntVec(sc.L)
+		z2 := ring.NewIntVec(sc.K)
 		var sum1SqF, sum2SqF float64
 
-		for a := 0; a < ring.L; a++ {
+		for a := 0; a < sc.L; a++ {
 			cs1 := ring.NegacyclicMulInt(s.cBall[m], s.share.s1Share[a])
 			for u := 0; u < ring.N; u++ {
 				zCoeff := s.slots[m].y1[a][u] + cs1[u]
@@ -561,7 +594,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 			}
 			clear(cs1[:])
 		}
-		for b := 0; b < ring.K; b++ {
+		for b := 0; b < sc.K; b++ {
 			cs2 := ring.NegacyclicMulInt(s.cBall[m], s.share.s2Share[b])
 			for u := 0; u < ring.N; u++ {
 				zCoeff := s.slots[m].y2[b][u] + cs2[u]
@@ -581,11 +614,11 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 			s.myZ1[m] = z1
 			s.myZ2[m] = z2
 			payload = append(payload, 1)
-			payload = appendIntVecLLE(payload, z1)
-			payload = appendIntVecKLE(payload, z2)
+			payload = appendIntVecLE(payload, z1)
+			payload = appendIntVecLE(payload, z2)
 		} else {
-			ring.ZeroizeIntVecL(&z1)
-			ring.ZeroizeIntVecK(&z2)
+			ring.ZeroizeIntVec(z1)
+			ring.ZeroizeIntVec(z2)
 			payload = append(payload, 0)
 		}
 	}
@@ -598,20 +631,9 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	}, nil
 }
 
-func appendIntVecLLE(dst []byte, v ring.IntVecL) []byte {
+func appendIntVecLE(dst []byte, v ring.IntVec) []byte {
 	var b [4]byte
-	for a := 0; a < ring.L; a++ {
-		for u := 0; u < ring.N; u++ {
-			binary.LittleEndian.PutUint32(b[:], uint32(v[a][u]))
-			dst = append(dst, b[:]...)
-		}
-	}
-	return dst
-}
-
-func appendIntVecKLE(dst []byte, v ring.IntVecK) []byte {
-	var b [4]byte
-	for c := 0; c < ring.K; c++ {
+	for c := range v {
 		for u := 0; u < ring.N; u++ {
 			binary.LittleEndian.PutUint32(b[:], uint32(v[c][u]))
 			dst = append(dst, b[:]...)
@@ -622,20 +644,21 @@ func appendIntVecKLE(dst []byte, v ring.IntVecK) []byte {
 
 type decodedRound3Slot struct {
 	accepted bool
-	z1       ring.IntVecL
-	z2       ring.IntVecK
+	z1       ring.IntVec
+	z2       ring.IntVec
 }
 
-func decodeRound3Payload(from PartyID, expectedBatch uint32, k int, payload []byte) ([]decodedRound3Slot, error) {
+func decodeRound3Payload(from PartyID, expectedBatch uint32, slotsCount, k, l int, payload []byte) ([]decodedRound3Slot, error) {
 	if len(payload) < 4 {
 		return nil, &IdentifiableAbortError{Party: from, Reason: "Round 3 payload truncated"}
 	}
 	if gotB := binary.BigEndian.Uint32(payload[0:4]); gotB != expectedBatch {
 		return nil, &IdentifiableAbortError{Party: from, Reason: "Round 3 batch index mismatch"}
 	}
-	out := make([]decodedRound3Slot, k)
+	out := make([]decodedRound3Slot, slotsCount)
 	off := 4
-	for m := 0; m < k; m++ {
+	needBytes := (l + k) * ring.N * 4
+	for m := 0; m < slotsCount; m++ {
 		if off >= len(payload) {
 			return nil, &IdentifiableAbortError{Party: from, Reason: fmt.Sprintf("Round 3 truncated at slot %d", m)}
 		}
@@ -645,17 +668,19 @@ func decodeRound3Payload(from PartyID, expectedBatch uint32, k int, payload []by
 		case 0:
 			out[m].accepted = false
 		case 1:
-			if off+((ring.L+ring.K)*ring.N*4) > len(payload) {
+			if off+needBytes > len(payload) {
 				return nil, &IdentifiableAbortError{Party: from, Reason: fmt.Sprintf("Round 3 missing z vectors at slot %d", m)}
 			}
 			out[m].accepted = true
-			for a := 0; a < ring.L; a++ {
+			out[m].z1 = make(ring.IntVec, l)
+			out[m].z2 = make(ring.IntVec, k)
+			for a := 0; a < l; a++ {
 				for u := 0; u < ring.N; u++ {
 					out[m].z1[a][u] = int32(binary.LittleEndian.Uint32(payload[off : off+4]))
 					off += 4
 				}
 			}
-			for b := 0; b < ring.K; b++ {
+			for b := 0; b < k; b++ {
 				for u := 0; u < ring.N; u++ {
 					out[m].z2[b][u] = int32(binary.LittleEndian.Uint32(payload[off : off+4]))
 					off += 4
@@ -671,37 +696,36 @@ func decodeRound3Payload(from PartyID, expectedBatch uint32, k int, payload []by
 	return out, nil
 }
 
-func pearsonCorrZ2(a, b ring.IntVecK) float64 {
-	const count = float64(ring.K * ring.N)
-	var sumA, sumB float64
-	for c := 0; c < ring.K; c++ {
-		for u := 0; u < ring.N; u++ {
-			sumA += float64(a[c][u])
-			sumB += float64(b[c][u])
-		}
-	}
-	meanA := sumA / count
-	meanB := sumB / count
-	var cov, varA, varB float64
-	for c := 0; c < ring.K; c++ {
-		for u := 0; u < ring.N; u++ {
-			da := float64(a[c][u]) - meanA
-			db := float64(b[c][u]) - meanB
-			cov += da * db
-			varA += da * da
-			varB += db * db
-		}
-	}
-	denom := math.Sqrt(varA * varB)
-	if denom == 0 {
+// uncenteredCosineZ2 computes <a, b> / (||a||_2 * ||b||_2) for non-aborting telemetry (§7.4 OP7-P2-2).
+// Accumulates dot, normA2, normB2 in int64, then converts to float64 BEFORE multiplying/sqrt
+// so normA2 * normB2 cannot overflow int64. Returns 0 if either norm is 0.
+func uncenteredCosineZ2(a, b ring.IntVec) float64 {
+	if len(a) != len(b) || len(a) == 0 {
 		return 0
 	}
-	return cov / denom
+	var dot, normA2, normB2 int64
+	for c := range a {
+		for u := 0; u < ring.N; u++ {
+			av := int64(a[c][u])
+			bv := int64(b[c][u])
+			dot += av * bv
+			normA2 += av * av
+			normB2 += bv * bv
+		}
+	}
+	if normA2 == 0 || normB2 == 0 {
+		return 0
+	}
+	return float64(dot) / (math.Sqrt(float64(normA2)) * math.Sqrt(float64(normB2)))
 }
 
-func (s *signSession) checkPerPartyResponse(party PartyID, slotIdx int, z1 ring.IntVecL, z2 ring.IntVecK) error {
+func (s *signSession) checkPerPartyResponse(party PartyID, slotIdx int, z1, z2 ring.IntVec) error {
+	sc := s.params.scheme
+	if len(z1) != sc.L || len(z2) != sc.K {
+		return &IdentifiableAbortError{Party: party, Reason: fmt.Sprintf("invalid z dimensions at slot %d", slotIdx)}
+	}
 	var sum1Sq, sum2Sq int64
-	for a := 0; a < ring.L; a++ {
+	for a := 0; a < sc.L; a++ {
 		for u := 0; u < ring.N; u++ {
 			v := int64(z1[a][u])
 			absV := v
@@ -718,7 +742,7 @@ func (s *signSession) checkPerPartyResponse(party PartyID, slotIdx int, z1 ring.
 		return &IdentifiableAbortError{Party: party, Reason: fmt.Sprintf("z1 L2 norm exceeds component cap at slot %d", slotIdx)}
 	}
 
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			v := int64(z2[b][u])
 			absV := v
@@ -745,7 +769,7 @@ func (s *signSession) checkPerPartyResponse(party PartyID, slotIdx int, z1 ring.
 	lhs := computePublicT(s.matA, z1, z2)
 	cHat := ring.NTT(ring.IntPolyToPoly(s.cBall[slotIdx]))
 	pIdx := int(party) - 1
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		cT := ring.InvNTT(ring.PointwiseMul(cHat, ring.NTT(s.share.PartyPublicT[pIdx][b])))
 		for u := 0; u < ring.N; u++ {
 			rhs := ring.AddModQ(s.peerW[slotIdx][pIdx][b][u], cT[u])
@@ -773,11 +797,12 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
-	k := int(s.params.ParallelSlots)
+	sc := s.params.scheme
+	slotsCount := int(s.params.ParallelSlots)
 	var peerSlots [3][]decodedRound3Slot
 	selfIdx := int(s.share.PartyID) - 1
-	peerSlots[selfIdx] = make([]decodedRound3Slot, k)
-	for m := 0; m < k; m++ {
+	peerSlots[selfIdx] = make([]decodedRound3Slot, slotsCount)
+	for m := 0; m < slotsCount; m++ {
 		peerSlots[selfIdx][m] = decodedRound3Slot{
 			accepted: s.myAccepted[m],
 			z1:       s.myZ1[m],
@@ -785,7 +810,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		}
 	}
 	for _, msg := range ordered {
-		dec, dErr := decodeRound3Payload(msg.From, s.batch, k, msg.Payload)
+		dec, dErr := decodeRound3Payload(msg.From, s.batch, slotsCount, sc.K, sc.L, msg.Payload)
 		if dErr != nil {
 			s.abortLocked()
 			return nil, false, dErr
@@ -794,7 +819,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 	}
 
 	// Iterate deterministically over ALL m = 0 .. K-1 slots (R3-02).
-	for m := 0; m < k; m++ {
+	for m := 0; m < slotsCount; m++ {
 		if !peerSlots[0][m].accepted || !peerSlots[1][m].accepted || !peerSlots[2][m].accepted {
 			continue
 		}
@@ -806,10 +831,10 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 			}
 		}
 
-		// Non-aborting z2 peer correlation telemetry between the two remote peers (OP3-W2).
+		// Non-aborting z2 peer correlation telemetry between the two remote peers (OP3-W2, 44-P2-01, OP7-P2-2).
 		pA := int(ordered[0].From) - 1
 		pB := int(ordered[1].From) - 1
-		if corr := pearsonCorrZ2(peerSlots[pA][m].z2, peerSlots[pB][m].z2); corr > s.params.Z2CorrThreshold {
+		if corr := uncenteredCosineZ2(peerSlots[pA][m].z2, peerSlots[pB][m].z2); corr > s.params.Z2CorrThreshold {
 			s.suspects = append(s.suspects, SuspectEvidence{
 				Batch:  s.batch,
 				Slot:   uint32(m),
@@ -819,10 +844,10 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		}
 
 		// Aggregate exact integers z1^(m), z2^(m).
-		var z1Agg ring.IntVecL
+		z1Agg := ring.NewIntVec(sc.L)
 		var maxZ1Abs int64
 		var maxZ1Coord uint16
-		for a := 0; a < ring.L; a++ {
+		for a := 0; a < sc.L; a++ {
 			for u := 0; u < ring.N; u++ {
 				sum := int64(peerSlots[0][m].z1[a][u]) + int64(peerSlots[1][m].z1[a][u]) + int64(peerSlots[2][m].z1[a][u])
 				z1Agg[a][u] = int32(sum)
@@ -836,7 +861,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 				}
 			}
 		}
-		if maxZ1Abs >= ring.Gamma1-ring.Beta {
+		if maxZ1Abs >= int64(sc.Gamma1-sc.Beta) {
 			a := int(maxZ1Coord) / ring.N
 			u := int(maxZ1Coord) % ring.N
 			s.suspects = append(s.suspects, SuspectEvidence{
@@ -854,14 +879,15 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		}
 
 		// Compute f = z2^(m) - c^(m)*t0 and check ||f||_inf <= Gamma2.
-		var fVec ring.IntVecK
+		fVec := ring.NewIntVec(sc.K)
 		var fExceeds bool
-		for b := 0; b < ring.K; b++ {
+		gamma2Lim := int64(sc.Gamma2)
+		for b := 0; b < sc.K; b++ {
 			ct0 := ring.NegacyclicMulInt(s.cBall[m], s.share.T0[b])
 			for u := 0; u < ring.N; u++ {
 				z2Sum := int64(peerSlots[0][m].z2[b][u]) + int64(peerSlots[1][m].z2[b][u]) + int64(peerSlots[2][m].z2[b][u])
 				fVal := z2Sum - int64(ct0[u])
-				if fVal > ring.Gamma2 || fVal < -ring.Gamma2 {
+				if fVal > gamma2Lim || fVal < -gamma2Lim {
 					fExceeds = true
 					break
 				}
@@ -876,28 +902,28 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		}
 
 		// Compute hints via circl low-bits shortcut and verify weight(h) <= Omega.
-		var h ring.VecK
+		h := ring.NewVec(sc.K)
 		hintWeight := 0
-		for b := 0; b < ring.K; b++ {
+		for b := 0; b < sc.K; b++ {
 			for u := 0; u < ring.N; u++ {
 				z0ModQ := ring.ModQ64(int64(s.w0[m][b][u]) - int64(fVec[b][u]))
-				hb := fips204.MakeHintFromLowBits(z0ModQ, s.w1[m][b][u])
+				hb := sc.MakeHintFromLowBits(z0ModQ, s.w1[m][b][u])
 				h[b][u] = uint32(hb)
 				hintWeight += int(hb)
 			}
 		}
-		if hintWeight > ring.Omega {
+		if hintWeight > sc.Omega {
 			continue
 		}
 
-		sig, pErr := fips204.PackSig(s.cTilde[m], z1Agg, h)
-		if pErr != nil || !s.selfVerify(sig[:]) {
+		sig, pErr := sc.PackSig(s.cTilde[m], z1Agg, h)
+		if pErr != nil || !s.selfVerify(sig) {
 			s.abortLocked() // fail closed, preserve Consumed state & free lease
 			return nil, false, ErrInternalSelfVerifyFailed
 		}
 
 		s.abortLocked() // frees key lease & clears batch secrets
-		return sig[:], false, nil
+		return sig, false, nil
 	}
 
 	s.zeroizeBatchLocked()
@@ -912,11 +938,17 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 }
 
 func (s *signSession) selfVerify(sig []byte) bool {
-	if !fips204.VerifyMu(s.share.PK[:], s.mu, sig) {
+	sc := s.params.scheme
+	if !sc.VerifyMu(s.share.PK, s.mu, sig) {
 		return false
 	}
 	if s.msgMode == msgModePure {
-		if s.circlPK == nil || !mldsa65.Verify(s.circlPK, s.msg, s.ctx, sig) {
+		switch s.params.Profile {
+		case MLDSA44:
+			return s.circlPK44 != nil && mldsa44.Verify(s.circlPK44, s.msg, s.ctx, sig)
+		case MLDSA65Default, MLDSA65ExportCompat:
+			return s.circlPK65 != nil && mldsa65.Verify(s.circlPK65, s.msg, s.ctx, sig)
+		default:
 			return false
 		}
 	}

@@ -376,12 +376,12 @@ const (
 
 // 多档位公钥与私钥导出/导入接口（v0.5 起 PK/SK 按 ML-DSA-44 与 ML-DSA-65 尺寸参数化返回切片）：
 func (k *KeyShare) Origin() KeyOrigin
-func (k *KeyShare) PublicKeyBytes() []byte
+func (k *KeyShare) PublicKeyBytes() []byte                                                  // v0.5 API Breaking：KeyShare.PK 由 [1952]byte 改为 []byte（ML-DSA-44 为 1312B / ML-DSA-65 为 1952B）
 func (k *KeyShare) MarshalBinary() ([]byte, error)
 func UnmarshalKeyShare(data []byte) (*KeyShare, error)
-func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)
-func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)
-func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error)
+func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)                   // v0.5 API Breaking：返回值由 ([4032]byte, error) 改为 ([]byte, error)
+func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)          // v0.5 API Breaking：新增前置 profile 参数
+func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error) // v0.5 API Breaking：新增前置 profile 参数
 
 // SessionGuard 执行 §2.2 同密钥串行租约、不可回滚配额预留与原子批次消费屏障。
 // 签名构造器强制要求传入非空且在同一方/同密钥跨会话复用的 SessionGuard（传入 nil 报 ErrMissingGuard）；

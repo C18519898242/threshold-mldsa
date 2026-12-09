@@ -32,11 +32,18 @@ func (o KeyOrigin) Valid() bool {
 	return o >= KeyOriginModeADKG && o <= KeyOriginModeBImport
 }
 
+func allowsModeB(p Profile) bool {
+	return p == MLDSA44 || p == MLDSA65Default
+}
+
 // KeyShare stores one party's local secret share and immutable public context (§4.3).
+// Because KeyShare holds slice-backed secret and public vectors, do not shallow-copy
+// it by value (*share); callers needing an independent copy must use MarshalBinary
+// and UnmarshalKeyShare.
 type KeyShare struct {
 	// Secret fields (encrypted at rest by host via MarshalBinary; cleared via Zeroize).
-	s1Share     ring.IntVecL
-	s2Share     ring.IntVecK
+	s1Share     ring.IntVec
+	s2Share     ring.IntVec
 	prfKeyShare [32]byte
 	rootSeed    [32]byte
 	hasRootSeed bool
@@ -55,12 +62,12 @@ type KeyShare struct {
 	Rho              [32]byte
 	ChainCode        [32]byte
 	KeyContext       [32]byte
-	T1               ring.VecK
-	T0               ring.IntVecK
+	T1               ring.Vec
+	T0               ring.IntVec
 	TR               [64]byte
-	PK               [fips204.PublicKeySize]byte
+	PK               []byte // v0.5 API Breaking: variable length (1312B ML-DSA-44 / 1952B ML-DSA-65)
 	PKHash           [64]byte
-	PartyPublicT     [3]ring.VecK
+	PartyPublicT     [3]ring.Vec
 }
 
 // Zeroize overwrites all sensitive secret fields held in KeyShare.
@@ -68,17 +75,21 @@ func (k *KeyShare) Zeroize() {
 	if k == nil {
 		return
 	}
-	ring.ZeroizeIntVecL(&k.s1Share)
-	ring.ZeroizeIntVecK(&k.s2Share)
+	ring.ZeroizeIntVec(k.s1Share)
+	ring.ZeroizeIntVec(k.s2Share)
 	clear(k.prfKeyShare[:])
 	clear(k.rootSeed[:])
 	k.hasRootSeed = false
 }
 
-// PublicKeyBytes returns a defensive copy of the 1952-byte FIPS 204 ML-DSA-65 public key.
+// PublicKeyBytes returns a defensive copy of the FIPS 204 public key bytes
+// (1312 bytes for ML-DSA-44, 1952 bytes for ML-DSA-65).
 func (k *KeyShare) PublicKeyBytes() []byte {
+	if k == nil {
+		return nil
+	}
 	out := make([]byte, len(k.PK))
-	copy(out, k.PK[:])
+	copy(out, k.PK)
 	return out
 }
 
@@ -95,7 +106,7 @@ func (k *KeyShare) Origin() KeyOrigin {
 	return k.origin
 }
 
-func regenerateRootShareFromSeed(params ProfileParams, partyID PartyID, keyContext, rootSeed [32]byte, shareCtr uint32) (s1 ring.IntVecL, s2 ring.IntVecK, prfKey [32]byte, err error) {
+func regenerateRootShareFromSeed(params ProfileParams, partyID PartyID, keyContext, rootSeed [32]byte, shareCtr uint32) (s1, s2 ring.IntVec, prfKey [32]byte, err error) {
 	defer clear(rootSeed[:])
 
 	pByte := [1]byte{byte(partyID)}
@@ -112,7 +123,7 @@ func regenerateRootShareFromSeed(params ProfileParams, partyID PartyID, keyConte
 	_, _ = xof.Write(rootTag)
 	_, _ = xof.Write(ctrBE[:])
 
-	return ring.SampleShareFromXOF(xof, int(params.EtaShare))
+	return ring.SampleShareFromXOF(xof, params.scheme.K, params.scheme.L, int(params.EtaShare))
 }
 
 func computeKeyContext(suiteID [59]byte, walletID []byte, rho, chainCode [32]byte) (kc [32]byte, err error) {
@@ -156,6 +167,18 @@ func validateCanonicalPathBytes(pathBytes []byte) (path []uint32, isRoot bool, e
 	return path, false, nil
 }
 
+func validateKeyShareDimensions(k *KeyShare, sc fips204.Scheme) error {
+	if len(k.s1Share) != sc.L || len(k.s2Share) != sc.K || len(k.T1) != sc.K || len(k.T0) != sc.K || len(k.PK) != sc.PublicKeySize {
+		return fmt.Errorf("%w: KeyShare vector/PK dimensions mismatch profile", ErrInvalidMessage)
+	}
+	for pIdx := 0; pIdx < 3; pIdx++ {
+		if len(k.PartyPublicT[pIdx]) != sc.K {
+			return fmt.Errorf("%w: KeyShare PartyPublicT[%d] dimensions mismatch profile", ErrInvalidMessage, pIdx)
+		}
+	}
+	return nil
+}
+
 // MarshalBinary encodes KeyShare into a versioned canonical binary format for host encrypted-at-rest storage (§4.3).
 func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	if k == nil {
@@ -165,11 +188,15 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	sc := params.scheme
 	if !k.origin.Valid() || !k.PartyID.Valid() {
 		return nil, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
 	}
 	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
 		return nil, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
+	}
+	if err := validateKeyShareDimensions(k, sc); err != nil {
+		return nil, err
 	}
 	pathFromBytes, isRoot, err := validateCanonicalPathBytes(k.PathBytes)
 	if err != nil {
@@ -181,13 +208,13 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	if (k.origin == KeyOriginModeADerive) == isRoot {
 		return nil, fmt.Errorf("%w: KeyShare Origin %d inconsistent with PathBytes", ErrInvalidMessage, k.origin)
 	}
-	if k.origin == KeyOriginModeBImport && (k.Profile != MLDSA65Default || !isRoot || k.hasRootSeed) {
+	if k.origin == KeyOriginModeBImport && (!allowsModeB(k.Profile) || !isRoot || k.hasRootSeed) {
 		return nil, fmt.Errorf("%w: invalid Mode B KeyShare metadata", ErrInvalidMessage)
 	}
 	if k.hasRootSeed && k.origin != KeyOriginModeADKG {
 		return nil, fmt.Errorf("%w: rootSeed only permitted on Mode A root KeyShare", ErrInvalidMessage)
 	}
-	if ring.InfNormIntVecL(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVecK(k.s2Share) > int64(params.EtaShare) {
+	if ring.InfNormIntVec(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVec(k.s2Share) > int64(params.EtaShare) {
 		return nil, fmt.Errorf("%w: KeyShare secret exceeds profile eta_share", ErrInvalidMessage)
 	}
 
@@ -209,9 +236,9 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 
 	totalLen := len(keyShareMagic) + 1 + 1 + 1 + 1 + 1 + 4 +
 		len(walletPrefixed) + len(pathPrefixed) +
-		32 + 32 + 32 + fips204.PublicKeySize + 64 +
-		3*fips204.PackedModQSize +
-		ring.L*ring.N + ring.K*ring.N + 32 + seedLen
+		32 + 32 + 32 + sc.PublicKeySize + 64 +
+		3*sc.PackedModQSize +
+		sc.L*ring.N + sc.K*ring.N + 32 + seedLen
 
 	buf := make([]byte, 0, totalLen)
 	buf = append(buf, keyShareMagic...)
@@ -222,17 +249,17 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 	buf = append(buf, k.Rho[:]...)
 	buf = append(buf, k.ChainCode[:]...)
 	buf = append(buf, k.KeyContext[:]...)
-	buf = append(buf, k.PK[:]...)
+	buf = append(buf, k.PK...)
 	buf = append(buf, k.TR[:]...)
 	for pIdx := 0; pIdx < 3; pIdx++ {
-		buf = append(buf, fips204.PackModQ(k.PartyPublicT[pIdx])...)
+		buf = append(buf, sc.PackModQ(k.PartyPublicT[pIdx])...)
 	}
-	for a := 0; a < ring.L; a++ {
+	for a := 0; a < sc.L; a++ {
 		for u := 0; u < ring.N; u++ {
 			buf = append(buf, byte(int8(k.s1Share[a][u])))
 		}
 	}
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			buf = append(buf, byte(int8(k.s2Share[b][u])))
 		}
@@ -264,6 +291,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if err != nil {
 		return nil, err
 	}
+	sc := params.scheme
 	origin := KeyOrigin(data[off])
 	off++
 	if !origin.Valid() {
@@ -298,7 +326,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if hasRootSeed {
 		seedLen = 32
 	}
-	const fixedBody = uint64(32 + 32 + 32 + fips204.PublicKeySize + 64 + 3*fips204.PackedModQSize + ring.L*ring.N + ring.K*ring.N + 32)
+	fixedBody := uint64(32 + 32 + 32 + sc.PublicKeySize + 64 + 3*sc.PackedModQSize + sc.L*ring.N + sc.K*ring.N + 32)
 	if pLen == 0 || pLen > uint64(len(data)-off) || uint64(len(data)-off)-pLen != fixedBody+seedLen {
 		return nil, fmt.Errorf("%w: invalid KeyShare length", ErrInvalidMessage)
 	}
@@ -312,7 +340,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if (origin == KeyOriginModeADerive) == isRoot {
 		return nil, fmt.Errorf("%w: KeyShare origin %d inconsistent with PathBytes", ErrInvalidMessage, origin)
 	}
-	if origin == KeyOriginModeBImport && (prof != MLDSA65Default || !isRoot || hasRootSeed) {
+	if origin == KeyOriginModeBImport && (!allowsModeB(prof) || !isRoot || hasRootSeed) {
 		return nil, fmt.Errorf("%w: invalid Mode B KeyShare fields", ErrInvalidMessage)
 	}
 	if hasRootSeed && origin != KeyOriginModeADKG {
@@ -341,36 +369,38 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 		}
 	}
 
-	var storedPK [fips204.PublicKeySize]byte
-	copy(storedPK[:], data[off:off+fips204.PublicKeySize])
-	off += fips204.PublicKeySize
+	storedPK := append([]byte(nil), data[off:off+sc.PublicKeySize]...)
+	off += sc.PublicKeySize
 
 	var storedTR [64]byte
 	copy(storedTR[:], data[off:off+64])
 	off += 64
 
-	var partyPublicT [3]ring.VecK
+	var partyPublicT [3]ring.Vec
 	for pIdx := 0; pIdx < 3; pIdx++ {
-		tVec, uErr := fips204.UnpackModQ(data[off : off+fips204.PackedModQSize])
+		tVec, uErr := sc.UnpackModQ(data[off : off+sc.PackedModQSize])
 		if uErr != nil {
 			return nil, fmt.Errorf("%w: non-canonical PartyPublicT[%d]: %v", ErrInvalidMessage, pIdx, uErr)
 		}
 		partyPublicT[pIdx] = tVec
-		off += fips204.PackedModQSize
+		off += sc.PackedModQSize
 	}
 
-	var s1 ring.IntVecL
-	var s2 ring.IntVecK
+	s1 := make(ring.IntVec, sc.L)
+	s2 := make(ring.IntVec, sc.K)
 	var prfKey, rootSeed [32]byte
+	ok := false
 	defer func() {
-		ring.ZeroizeIntVecL(&s1)
-		ring.ZeroizeIntVecK(&s2)
-		clear(prfKey[:])
-		clear(rootSeed[:])
+		if !ok {
+			ring.ZeroizeIntVec(s1)
+			ring.ZeroizeIntVec(s2)
+			clear(prfKey[:])
+			clear(rootSeed[:])
+		}
 	}()
 
 	maxEta := int32(params.EtaShare)
-	for a := 0; a < ring.L; a++ {
+	for a := 0; a < sc.L; a++ {
 		for u := 0; u < ring.N; u++ {
 			c := int32(int8(data[off]))
 			off++
@@ -380,7 +410,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 			s1[a][u] = c
 		}
 	}
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			c := int32(int8(data[off]))
 			off++
@@ -395,9 +425,9 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if hasRootSeed {
 		copy(rootSeed[:], data[off:off+32])
 		s1Rec, s2Rec, prfRec, rErr := regenerateRootShareFromSeed(params, partyID, keyContext, rootSeed, shareCtr)
-		matched := rErr == nil && s1Rec == s1 && s2Rec == s2 && prfRec == prfKey
-		ring.ZeroizeIntVecL(&s1Rec)
-		ring.ZeroizeIntVecK(&s2Rec)
+		matched := rErr == nil && ring.IntVecEqual(s1Rec, s1) && ring.IntVecEqual(s2Rec, s2) && prfRec == prfKey
+		ring.ZeroizeIntVec(s1Rec)
+		ring.ZeroizeIntVec(s2Rec)
 		clear(prfRec[:])
 		if rErr != nil {
 			return nil, rErr
@@ -407,31 +437,31 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 		}
 	}
 
-	matA := fips204.ExpandA(rho)
-	if computePublicT(matA, s1, s2) != partyPublicT[int(partyID)-1] {
+	matA := sc.ExpandA(rho)
+	if !ring.VecEqual(computePublicT(matA, s1, s2), partyPublicT[int(partyID)-1]) {
 		return nil, fmt.Errorf("%w: KeyShare fails A*s1 + s2 == T^(%d) mod q", ErrInvalidMessage, partyID)
 	}
 
-	var tAgg ring.VecK
+	tAgg := make(ring.Vec, sc.K)
 	for pIdx := 0; pIdx < 3; pIdx++ {
-		tAgg = ring.VecKAddModQ(tAgg, partyPublicT[pIdx])
+		tAgg = ring.VecAddModQ(tAgg, partyPublicT[pIdx])
 	}
-	var t1 ring.VecK
-	var t0 ring.IntVecK
-	for b := 0; b < ring.K; b++ {
+	t1 := make(ring.Vec, sc.K)
+	t0 := make(ring.IntVec, sc.K)
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			t1[b][u], t0[b][u] = fips204.Power2Round(tAgg[b][u])
 		}
 	}
-	pkRecomp, err := fips204.PackPublicKey(rho, t1)
+	pkRecomp, err := sc.PackPublicKey(rho, t1)
 	if err != nil {
 		return nil, err
 	}
-	if pkRecomp != storedPK {
+	if !bytes.Equal(pkRecomp, storedPK) {
 		return nil, fmt.Errorf("%w: KeyShare PK does not match aggregated PartyPublicT", ErrInvalidMessage)
 	}
 	var trRecomp [64]byte
-	shake256Fixed(trRecomp[:], pkRecomp[:])
+	shake256Fixed(trRecomp[:], pkRecomp)
 	if trRecomp != storedTR {
 		return nil, fmt.Errorf("%w: KeyShare TR does not match SHAKE256(PK)", ErrInvalidMessage)
 	}
@@ -464,11 +494,12 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if hasRootSeed {
 		ks.rootSeed = rootSeed
 	}
+	ok = true
 	return ks, nil
 }
 
-// ExtendedRecoveryKey holds combined secret material when summed shares exceed standard Eta = 4
-// (e.g., MLDSA65Default where s in [-6, 6]), supporting lossless recovery export (§5).
+// ExtendedRecoveryKey holds combined secret material when summed shares exceed standard Eta
+// (e.g., MLDSA44 or MLDSA65Default where s in [-6, 6]), supporting lossless recovery export (§5).
 type ExtendedRecoveryKey struct {
 	Profile    Profile
 	KeyContext [32]byte
@@ -476,9 +507,9 @@ type ExtendedRecoveryKey struct {
 	Rho        [32]byte
 	K          [32]byte
 	TR         [64]byte
-	S1         ring.IntVecL
-	S2         ring.IntVecK
-	T0         ring.IntVecK
+	S1         ring.IntVec
+	S2         ring.IntVec
+	T0         ring.IntVec
 }
 
 // Zeroize clears secret fields inside ExtendedRecoveryKey.
@@ -486,8 +517,8 @@ func (e *ExtendedRecoveryKey) Zeroize() {
 	if e == nil {
 		return
 	}
-	ring.ZeroizeIntVecL(&e.S1)
-	ring.ZeroizeIntVecK(&e.S2)
+	ring.ZeroizeIntVec(e.S1)
+	ring.ZeroizeIntVec(e.S2)
 	clear(e.K[:])
 }
 
@@ -499,6 +530,10 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 	params, err := GetParams(e.Profile)
 	if err != nil {
 		return nil, err
+	}
+	sc := params.scheme
+	if len(e.S1) != sc.L || len(e.S2) != sc.K || len(e.T0) != sc.K {
+		return nil, fmt.Errorf("%w: ExtendedRecoveryKey dimensions mismatch profile", ErrInvalidMessage)
 	}
 	if _, _, err := validateCanonicalPathBytes(e.PathBytes); err != nil {
 		return nil, err
@@ -524,14 +559,14 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 		buf.WriteByte(byte(int8(c)))
 		return nil
 	}
-	for i := 0; i < ring.L; i++ {
+	for i := 0; i < sc.L; i++ {
 		for u := 0; u < ring.N; u++ {
 			if err := writeInt8Vec(e.S1[i][u]); err != nil {
 				return nil, err
 			}
 		}
 	}
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < sc.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			if err := writeInt8Vec(e.S2[i][u]); err != nil {
 				return nil, err
@@ -539,7 +574,7 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 		}
 	}
 	var le2 [2]byte
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < sc.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			if e.T0[i][u] <= -(1<<12) || e.T0[i][u] > (1<<12) {
 				return nil, fmt.Errorf("mldsa: extended t0 coeff %d out of (-4096, 4096]", e.T0[i][u])
@@ -566,8 +601,14 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	sc := params.scheme
 
-	out := &ExtendedRecoveryKey{Profile: prof}
+	out := &ExtendedRecoveryKey{
+		Profile: prof,
+		S1:      make(ring.IntVec, sc.L),
+		S2:      make(ring.IntVec, sc.K),
+		T0:      make(ring.IntVec, sc.K),
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -580,7 +621,7 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 
 	pLen := uint64(binary.BigEndian.Uint32(data[off : off+4]))
 	off += 4
-	const bodyFixed = uint64(32 + 32 + 64 + ring.L*ring.N + ring.K*ring.N + ring.K*ring.N*2)
+	bodyFixed := uint64(32 + 32 + 64 + sc.L*ring.N + sc.K*ring.N + sc.K*ring.N*2)
 	if pLen == 0 || pLen > uint64(len(data)-off) || uint64(len(data)-off)-pLen != bodyFixed {
 		return nil, errors.New("mldsa: invalid extended recovery key length")
 	}
@@ -603,7 +644,7 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 	off += 64
 
 	maxS := int32(3 * params.EtaShare)
-	for i := 0; i < ring.L; i++ {
+	for i := 0; i < sc.L; i++ {
 		for u := 0; u < ring.N; u++ {
 			c := int32(int8(data[off]))
 			off++
@@ -613,7 +654,7 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 			out.S1[i][u] = c
 		}
 	}
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < sc.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			c := int32(int8(data[off]))
 			off++
@@ -623,7 +664,7 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 			out.S2[i][u] = c
 		}
 	}
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < sc.K; i++ {
 		for u := 0; u < ring.N; u++ {
 			c := int32(int16(binary.LittleEndian.Uint16(data[off : off+2])))
 			off += 2
@@ -634,24 +675,24 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 		}
 	}
 
-	matA := fips204.ExpandA(out.Rho)
+	matA := sc.ExpandA(out.Rho)
 	tFull := computePublicT(matA, out.S1, out.S2)
-	var t1Recomp ring.VecK
-	var t0Recomp ring.IntVecK
-	for b := 0; b < ring.K; b++ {
+	t1Recomp := make(ring.Vec, sc.K)
+	t0Recomp := make(ring.IntVec, sc.K)
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			t1Recomp[b][u], t0Recomp[b][u] = fips204.Power2Round(tFull[b][u])
 		}
 	}
-	if t0Recomp != out.T0 {
+	if !ring.IntVecEqual(t0Recomp, out.T0) {
 		return nil, fmt.Errorf("%w: extended recovery key t0 algebraic mismatch", ErrInvalidMessage)
 	}
-	pkRecomp, err := fips204.PackPublicKey(out.Rho, t1Recomp)
+	pkRecomp, err := sc.PackPublicKey(out.Rho, t1Recomp)
 	if err != nil {
 		return nil, err
 	}
 	var trRecomp [64]byte
-	shake256Fixed(trRecomp[:], pkRecomp[:])
+	shake256Fixed(trRecomp[:], pkRecomp)
 	if trRecomp != out.TR {
 		return nil, fmt.Errorf("%w: extended recovery key tr mismatch", ErrInvalidMessage)
 	}
@@ -660,23 +701,15 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 	return out, nil
 }
 
-func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.IntVecL, s2 ring.IntVecK, prfK [32]byte, err error) {
-	ok := false
-	defer func() {
-		if !ok {
-			ring.ZeroizeIntVecL(&s1)
-			ring.ZeroizeIntVecK(&s2)
-			clear(prfK[:])
-		}
-	}()
-
+func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, ring.IntVec, ring.IntVec, [32]byte, error) {
+	var ordered [3]*KeyShare
 	for _, sh := range shares {
 		if sh == nil || !sh.PartyID.Valid() {
-			return ordered, s1, s2, prfK, fmt.Errorf("%w: missing or invalid party share", ErrInvalidMessage)
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: missing or invalid party share", ErrInvalidMessage)
 		}
 		idx := int(sh.PartyID) - 1
 		if ordered[idx] != nil {
-			return ordered, s1, s2, prfK, fmt.Errorf("%w: duplicate party ID %d", ErrInvalidMessage, sh.PartyID)
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: duplicate party ID %d", ErrInvalidMessage, sh.PartyID)
 		}
 		ordered[idx] = sh
 	}
@@ -684,10 +717,14 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 	ref := ordered[0]
 	params, err := GetParams(ref.Profile)
 	if err != nil {
-		return ordered, s1, s2, prfK, err
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
 	}
+	sc := params.scheme
 	if !ref.origin.Valid() || ref.SuiteID != params.SuiteID || ref.ParameterHash != params.ParameterHash || ref.OrderedPartyIDs != orderedPartyIDsFixed {
-		return ordered, s1, s2, prfK, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
+	}
+	if err := validateKeyShareDimensions(ref, sc); err != nil {
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
 	}
 
 	pathBytes := ref.PathBytes
@@ -696,26 +733,26 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 	}
 	pathFromBytes, isRoot, err := validateCanonicalPathBytes(pathBytes)
 	if err != nil {
-		return ordered, s1, s2, prfK, err
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
 	}
 	if !slices.Equal(ref.Path, pathFromBytes) || (ref.origin == KeyOriginModeADerive) == isRoot {
-		return ordered, s1, s2, prfK, fmt.Errorf("%w: share path metadata mismatch", ErrInvalidMessage)
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: share path metadata mismatch", ErrInvalidMessage)
 	}
-	if ref.origin == KeyOriginModeBImport && (ref.Profile != MLDSA65Default || !isRoot) {
-		return ordered, s1, s2, prfK, fmt.Errorf("%w: invalid Mode B share metadata", ErrInvalidMessage)
+	if ref.origin == KeyOriginModeBImport && (!allowsModeB(ref.Profile) || !isRoot) {
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid Mode B share metadata", ErrInvalidMessage)
 	}
 
 	if isRoot {
 		wantKC, kcErr := computeKeyContext(params.SuiteID, ref.WalletInstanceID, ref.Rho, ref.ChainCode)
 		if kcErr != nil {
-			return ordered, s1, s2, prfK, kcErr
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, kcErr
 		}
 		if wantKC != ref.KeyContext {
-			return ordered, s1, s2, prfK, fmt.Errorf("%w: root share keyContext mismatch", ErrInvalidMessage)
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: root share keyContext mismatch", ErrInvalidMessage)
 		}
 	} else {
 		if computeDerivedRho(ref.KeyContext, pathBytes) != ref.Rho {
-			return ordered, s1, s2, prfK, fmt.Errorf("%w: derived child rho mismatch", ErrInvalidMessage)
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: derived child rho mismatch", ErrInvalidMessage)
 		}
 	}
 
@@ -733,36 +770,69 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 			cur.ChainCode != ref.ChainCode ||
 			cur.Rho != ref.Rho ||
 			cur.TR != ref.TR ||
-			cur.PK != ref.PK ||
+			!bytes.Equal(cur.PK, ref.PK) ||
 			cur.PKHash != ref.PKHash ||
-			cur.T1 != ref.T1 ||
-			cur.T0 != ref.T0 ||
-			cur.PartyPublicT != ref.PartyPublicT {
-			return ordered, s1, s2, prfK, fmt.Errorf("%w: share public context mismatch", ErrInvalidMessage)
+			!ring.VecEqual(cur.T1, ref.T1) ||
+			!ring.IntVecEqual(cur.T0, ref.T0) {
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: share public context mismatch", ErrInvalidMessage)
+		}
+		for p := 0; p < 3; p++ {
+			if !ring.VecEqual(cur.PartyPublicT[p], ref.PartyPublicT[p]) {
+				return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: share public context mismatch", ErrInvalidMessage)
+			}
+		}
+		if err := validateKeyShareDimensions(cur, sc); err != nil {
+			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
 		}
 	}
 
-	matA := fips204.ExpandA(ref.Rho)
-	var tAgg ring.VecK
+	s1 := make(ring.IntVec, sc.L)
+	s2 := make(ring.IntVec, sc.K)
+	prfK, err := combineAndVerifySharesInto(ordered, params, pathBytes, s1, s2)
+	if err != nil {
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
+	}
+	return ordered, params, s1, s2, prfK, nil
+}
+
+func combineAndVerifySharesInto(ordered [3]*KeyShare, params ProfileParams, pathBytes []byte, s1, s2 ring.IntVec) ([32]byte, error) {
+	sc := params.scheme
+	if len(s1) != sc.L || len(s2) != sc.K {
+		return [32]byte{}, fmt.Errorf("%w: invalid target share combine buffer dimensions", ErrInvalidMessage)
+	}
+	var prfK [32]byte
+	ok := false
+	defer func() {
+		if !ok {
+			ring.ZeroizeIntVec(s1)
+			ring.ZeroizeIntVec(s2)
+			clear(prfK[:])
+		}
+	}()
+
+	ref := ordered[0]
+	matA := sc.ExpandA(ref.Rho)
+	tAgg := make(ring.Vec, sc.K)
 	maxEta := int64(params.EtaShare)
 	for idx := 0; idx < 3; idx++ {
 		sh := ordered[idx]
-		if ring.InfNormIntVecL(sh.s1Share) > maxEta || ring.InfNormIntVecK(sh.s2Share) > maxEta {
-			return ordered, s1, s2, prfK, &IdentifiableAbortError{
+		if ring.InfNormIntVec(sh.s1Share) > maxEta || ring.InfNormIntVec(sh.s2Share) > maxEta {
+			return [32]byte{}, &IdentifiableAbortError{
 				Party:  sh.PartyID,
 				Reason: "share exceeds profile eta_share bound",
 			}
 		}
-		var s1ModQ ring.VecL
-		for a := 0; a < ring.L; a++ {
+		s1ModQ := make(ring.Vec, sc.L)
+		for a := 0; a < sc.L; a++ {
 			s1ModQ[a] = ring.IntPolyToPoly(sh.s1Share[a])
 		}
 		as1 := ring.MatVecMulNTT(matA, s1ModQ)
-		for b := 0; b < ring.K; b++ {
+		clear(s1ModQ)
+		for b := 0; b < sc.K; b++ {
 			for u := 0; u < ring.N; u++ {
 				tRecomp := ring.AddModQ(as1[b][u], ring.ModQ(sh.s2Share[b][u]))
 				if tRecomp != ref.PartyPublicT[idx][b][u] {
-					return ordered, s1, s2, prfK, &IdentifiableAbortError{
+					return [32]byte{}, &IdentifiableAbortError{
 						Party:  sh.PartyID,
 						Reason: "share does not satisfy A*s1 + s2 == T^(i) mod q",
 					}
@@ -770,35 +840,35 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 				tAgg[b][u] = ring.AddModQ(tAgg[b][u], tRecomp)
 			}
 		}
-		for a := 0; a < ring.L; a++ {
+		for a := 0; a < sc.L; a++ {
 			for u := 0; u < ring.N; u++ {
 				s1[a][u] += sh.s1Share[a][u]
 			}
 		}
-		for b := 0; b < ring.K; b++ {
+		for b := 0; b < sc.K; b++ {
 			for u := 0; u < ring.N; u++ {
 				s2[b][u] += sh.s2Share[b][u]
 			}
 		}
 	}
 
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
 			t1Got, t0Got := fips204.Power2Round(tAgg[b][u])
 			if t1Got != ref.T1[b][u] || t0Got != ref.T0[b][u] {
-				return ordered, s1, s2, prfK, fmt.Errorf("%w: aggregated t Power2Round mismatch", ErrInternalSelfVerifyFailed)
+				return [32]byte{}, fmt.Errorf("%w: aggregated t Power2Round mismatch", ErrInternalSelfVerifyFailed)
 			}
 		}
 	}
 
-	pkRecomp, pkErr := fips204.PackPublicKey(ref.Rho, ref.T1)
-	if pkErr != nil || pkRecomp != ref.PK {
-		return ordered, s1, s2, prfK, fmt.Errorf("%w: share PK inconsistent with T1", ErrInternalSelfVerifyFailed)
+	pkRecomp, pkErr := sc.PackPublicKey(ref.Rho, ref.T1)
+	if pkErr != nil || !bytes.Equal(pkRecomp, ref.PK) {
+		return [32]byte{}, fmt.Errorf("%w: share PK inconsistent with T1", ErrInternalSelfVerifyFailed)
 	}
 	var trRecomp [64]byte
-	shake256Fixed(trRecomp[:], pkRecomp[:])
+	shake256Fixed(trRecomp[:], pkRecomp)
 	if trRecomp != ref.TR || ref.PKHash != ref.TR {
-		return ordered, s1, s2, prfK, fmt.Errorf("%w: share TR/PKHash inconsistent with PK", ErrInternalSelfVerifyFailed)
+		return [32]byte{}, fmt.Errorf("%w: share TR/PKHash inconsistent with PK", ErrInternalSelfVerifyFailed)
 	}
 
 	if ref.origin == KeyOriginModeBImport {
@@ -817,34 +887,37 @@ func combineAndVerifyShares(shares [3]*KeyShare) (ordered [3]*KeyShare, s1 ring.
 		)
 	}
 	ok = true
-	return ordered, s1, s2, prfK, nil
+	return prfK, nil
 }
 
-// CombineExportStandardPrivateKey combines 3 additive KeyShares into a standard 4032-byte
-// FIPS 204 ML-DSA-65 private key if ||s1||_inf, ||s2||_inf <= 4 (ExportCompat / Mode B).
-// Returns ErrExceedsStandardEta when summed coefficients exceed [-4, 4] (§5).
+// CombineExportStandardPrivateKey combines 3 additive KeyShares into a standard FIPS 204
+// private key (2560B ML-DSA-44 / 4032B ML-DSA-65) if ||s1||_inf, ||s2||_inf <= eta
+// (ExportCompat / Mode B). Returns ErrExceedsStandardEta when summed coefficients exceed [-eta, eta] (§5).
 // For Mode B shares, the restored key matches the originally imported private key byte-for-byte including K.
-func CombineExportStandardPrivateKey(shares [3]*KeyShare) (sk [fips204.PrivateKeySize]byte, err error) {
-	ordered, s1, s2, prfK, err := combineAndVerifyShares(shares)
+//
+// v0.5 API Breaking: returns ([]byte, error) instead of ([4032]byte, error).
+func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error) {
+	ordered, params, s1, s2, prfK, err := combineAndVerifyShares(shares)
 	defer func() {
-		ring.ZeroizeIntVecL(&s1)
-		ring.ZeroizeIntVecK(&s2)
+		ring.ZeroizeIntVec(s1)
+		ring.ZeroizeIntVec(s2)
 		clear(prfK[:])
 	}()
 	if err != nil {
-		return sk, err
+		return nil, err
 	}
 
-	if ring.InfNormIntVecL(s1) > ring.Eta || ring.InfNormIntVecK(s2) > ring.Eta {
-		return sk, ErrExceedsStandardEta
+	sc := params.scheme
+	if ring.InfNormIntVec(s1) > int64(sc.Eta) || ring.InfNormIntVec(s2) > int64(sc.Eta) {
+		return nil, ErrExceedsStandardEta
 	}
 	ref := ordered[0]
-	return fips204.PackPrivateKey(ref.Rho, prfK, ref.TR, s1, s2, ref.T0)
+	return sc.PackPrivateKey(ref.Rho, prfK, ref.TR, s1, s2, ref.T0)
 }
 
 // CombineExportExtendedKey combines 3 additive KeyShares into an ExtendedRecoveryKey (§5).
 func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error) {
-	ordered, s1, s2, prfK, err := combineAndVerifyShares(shares)
+	ordered, _, s1, s2, prfK, err := combineAndVerifyShares(shares)
 	if err != nil {
 		return nil, err
 	}
@@ -862,6 +935,6 @@ func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)
 		TR:         ref.TR,
 		S1:         s1,
 		S2:         s2,
-		T0:         ref.T0,
+		T0:         ring.CloneIntVec(ref.T0),
 	}, nil
 }

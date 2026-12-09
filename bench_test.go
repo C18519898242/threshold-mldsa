@@ -102,11 +102,15 @@ func BenchmarkDKG_ExportCompat(b *testing.B) {
 	benchDKG(b, MLDSA65ExportCompat)
 }
 
-func BenchmarkDerive_Default(b *testing.B) {
+func BenchmarkDKG_MLDSA44(b *testing.B) {
+	benchDKG(b, MLDSA44)
+}
+
+func benchDerive(b *testing.B, profile Profile) {
 	walletID := []byte("bench-derive-wallet")
 	var dkgSID [32]byte
 	dkgSID[0] = 0xD1
-	roots, _ := runDKGForBench(b, MLDSA65Default, walletID, dkgSID, benchSeeds())
+	roots, _ := runDKGForBench(b, profile, walletID, dkgSID, benchSeeds())
 	defer func() {
 		for p := 0; p < 3; p++ {
 			roots[p].Zeroize()
@@ -158,6 +162,14 @@ func BenchmarkDerive_Default(b *testing.B) {
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(totalWireBytes)/float64(b.N), "wire_bytes/op")
+}
+
+func BenchmarkDerive_Default(b *testing.B) {
+	benchDerive(b, MLDSA65Default)
+}
+
+func BenchmarkDerive_MLDSA44(b *testing.B) {
+	benchDerive(b, MLDSA44)
 }
 
 func benchSignPure(b *testing.B, profile Profile) {
@@ -253,11 +265,15 @@ func BenchmarkSignPure_ExportCompat(b *testing.B) {
 	benchSignPure(b, MLDSA65ExportCompat)
 }
 
-func BenchmarkKeyShareMarshalUnmarshal(b *testing.B) {
+func BenchmarkSignPure_MLDSA44(b *testing.B) {
+	benchSignPure(b, MLDSA44)
+}
+
+func benchKeyShareMarshalUnmarshal(b *testing.B, profile Profile) {
 	walletID := []byte("bench-persist-wallet")
 	var dkgSID [32]byte
 	dkgSID[0] = 0xF0
-	shares, _ := runDKGForBench(b, MLDSA65Default, walletID, dkgSID, benchSeeds())
+	shares, _ := runDKGForBench(b, profile, walletID, dkgSID, benchSeeds())
 	defer func() {
 		for p := 0; p < 3; p++ {
 			shares[p].Zeroize()
@@ -276,4 +292,12 @@ func BenchmarkKeyShareMarshalUnmarshal(b *testing.B) {
 		}
 		ks.Zeroize()
 	}
+}
+
+func BenchmarkKeyShareMarshalUnmarshal(b *testing.B) {
+	benchKeyShareMarshalUnmarshal(b, MLDSA65Default)
+}
+
+func BenchmarkKeyShareMarshalUnmarshal_MLDSA44(b *testing.B) {
+	benchKeyShareMarshalUnmarshal(b, MLDSA44)
 }

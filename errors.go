@@ -21,7 +21,7 @@ func (p PartyID) Valid() bool {
 
 // Sentinel errors matching docs/PROTOCOL_SPEC.md §8.
 var (
-	ErrUnsupportedParameterSet  = errors.New("mldsa: parameter set unsupported in v0.4")
+	ErrUnsupportedParameterSet  = errors.New("mldsa: parameter set unsupported")
 	ErrContextTooLong           = errors.New("mldsa: context string exceeds 255 bytes")
 	ErrInvalidMuLength          = errors.New("mldsa: external mu must be 64 bytes")
 	ErrEquivocationDetected     = errors.New("mldsa: peer commitment echo mismatch (equivocation)")

@@ -15,9 +15,12 @@ import (
 //	coeff = int32(etaShare) - int32(t)
 //
 // followed by 32 bytes for K^(i) from the exact same XOF stream.
-func SampleShareFromXOF(xof io.Reader, etaShare int) (s1 IntVecL, s2 IntVecK, prfKey [32]byte, err error) {
+func SampleShareFromXOF(xof io.Reader, k, l, etaShare int) (s1, s2 IntVec, prfKey [32]byte, err error) {
 	if xof == nil {
-		return s1, s2, prfKey, errors.New("ring: nil XOF reader")
+		return nil, nil, prfKey, errors.New("ring: nil XOF reader")
+	}
+	if k <= 0 || l <= 0 {
+		return nil, nil, prfKey, fmt.Errorf("ring: invalid dimensions k=%d l=%d", k, l)
 	}
 
 	var mask byte
@@ -27,9 +30,11 @@ func SampleShareFromXOF(xof io.Reader, etaShare int) (s1 IntVecL, s2 IntVecK, pr
 	case 2:
 		mask = 0x07
 	default:
-		return s1, s2, prfKey, fmt.Errorf("ring: unsupported etaShare=%d", etaShare)
+		return nil, nil, prfKey, fmt.Errorf("ring: unsupported etaShare=%d", etaShare)
 	}
 
+	s1 = make(IntVec, l)
+	s2 = make(IntVec, k)
 	limit := byte(2 * etaShare)
 	var b [1]byte
 
@@ -48,18 +53,25 @@ func SampleShareFromXOF(xof io.Reader, etaShare int) (s1 IntVecL, s2 IntVecK, pr
 		return nil
 	}
 
-	for a := 0; a < L; a++ {
+	for a := 0; a < l; a++ {
 		if err = samplePoly(&s1[a]); err != nil {
-			return s1, s2, prfKey, err
+			ZeroizeIntVec(s1)
+			ZeroizeIntVec(s2)
+			return nil, nil, prfKey, err
 		}
 	}
-	for c := 0; c < K; c++ {
+	for c := 0; c < k; c++ {
 		if err = samplePoly(&s2[c]); err != nil {
-			return s1, s2, prfKey, err
+			ZeroizeIntVec(s1)
+			ZeroizeIntVec(s2)
+			return nil, nil, prfKey, err
 		}
 	}
 	if _, err = io.ReadFull(xof, prfKey[:]); err != nil {
-		return s1, s2, prfKey, err
+		ZeroizeIntVec(s1)
+		ZeroizeIntVec(s2)
+		clear(prfKey[:])
+		return nil, nil, prfKey, err
 	}
 	return s1, s2, prfKey, nil
 }

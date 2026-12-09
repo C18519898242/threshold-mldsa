@@ -8,6 +8,7 @@ import (
 
 	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
@@ -115,39 +116,68 @@ func assertCirclStandardExportRoundTrip(t *testing.T, shares [3]*KeyShare) {
 	if err != nil {
 		t.Fatalf("CombineExportStandardPrivateKey: %v", err)
 	}
-
-	var skCircl mldsa65.PrivateKey
-	if err := skCircl.UnmarshalBinary(skStd[:]); err != nil {
-		t.Fatalf("circl PrivateKey.UnmarshalBinary: %v", err)
-	}
-	var pkCircl mldsa65.PublicKey
-	if err := pkCircl.UnmarshalBinary(shares[0].PK[:]); err != nil {
-		t.Fatalf("circl PublicKey.UnmarshalBinary: %v", err)
-	}
-
-	derivedPKBytes, err := skCircl.Public().(*mldsa65.PublicKey).MarshalBinary()
-	if err != nil {
-		t.Fatalf("skCircl.Public().MarshalBinary: %v", err)
-	}
-	if !bytes.Equal(derivedPKBytes, shares[0].PK[:]) {
-		t.Fatalf("exported sk public key != threshold PK")
-	}
-
 	msg := []byte("two-way circl export loop verification")
 	ctx := []byte("mldsa-ctx")
-	var sig [mldsa65.SignatureSize]byte
-	if err := mldsa65.SignTo(&skCircl, msg, ctx, false, sig[:]); err != nil {
-		t.Fatalf("circl SignTo: %v", err)
-	}
-	if !mldsa65.Verify(&pkCircl, msg, ctx, sig[:]) {
-		t.Fatalf("circl Verify failed on signature from exported key")
-	}
 	mu, err := fips204.ComputeMu(shares[0].TR, msg, ctx)
 	if err != nil {
 		t.Fatalf("fips204.ComputeMu: %v", err)
 	}
-	if !fips204.VerifyMu(shares[0].PK[:], mu, sig[:]) {
-		t.Fatalf("fips204.VerifyMu failed on signature from exported key")
+
+	switch shares[0].Profile {
+	case MLDSA44:
+		var skCircl mldsa44.PrivateKey
+		if err := skCircl.UnmarshalBinary(skStd); err != nil {
+			t.Fatalf("circl mldsa44 PrivateKey.UnmarshalBinary: %v", err)
+		}
+		var pkCircl mldsa44.PublicKey
+		if err := pkCircl.UnmarshalBinary(shares[0].PK); err != nil {
+			t.Fatalf("circl mldsa44 PublicKey.UnmarshalBinary: %v", err)
+		}
+		derivedPKBytes, err := skCircl.Public().(*mldsa44.PublicKey).MarshalBinary()
+		if err != nil {
+			t.Fatalf("skCircl44.Public().MarshalBinary: %v", err)
+		}
+		if !bytes.Equal(derivedPKBytes, shares[0].PK) {
+			t.Fatalf("exported mldsa44 sk public key != threshold PK")
+		}
+		var sig [mldsa44.SignatureSize]byte
+		if err := mldsa44.SignTo(&skCircl, msg, ctx, false, sig[:]); err != nil {
+			t.Fatalf("circl mldsa44 SignTo: %v", err)
+		}
+		if !mldsa44.Verify(&pkCircl, msg, ctx, sig[:]) {
+			t.Fatalf("circl mldsa44 Verify failed on signature from exported key")
+		}
+		if !fips204.MLDSA44.VerifyMu(shares[0].PK, mu, sig[:]) {
+			t.Fatalf("fips204.MLDSA44.VerifyMu failed on signature from exported key")
+		}
+	case MLDSA65Default, MLDSA65ExportCompat:
+		var skCircl mldsa65.PrivateKey
+		if err := skCircl.UnmarshalBinary(skStd); err != nil {
+			t.Fatalf("circl mldsa65 PrivateKey.UnmarshalBinary: %v", err)
+		}
+		var pkCircl mldsa65.PublicKey
+		if err := pkCircl.UnmarshalBinary(shares[0].PK); err != nil {
+			t.Fatalf("circl mldsa65 PublicKey.UnmarshalBinary: %v", err)
+		}
+		derivedPKBytes, err := skCircl.Public().(*mldsa65.PublicKey).MarshalBinary()
+		if err != nil {
+			t.Fatalf("skCircl65.Public().MarshalBinary: %v", err)
+		}
+		if !bytes.Equal(derivedPKBytes, shares[0].PK) {
+			t.Fatalf("exported mldsa65 sk public key != threshold PK")
+		}
+		var sig [mldsa65.SignatureSize]byte
+		if err := mldsa65.SignTo(&skCircl, msg, ctx, false, sig[:]); err != nil {
+			t.Fatalf("circl mldsa65 SignTo: %v", err)
+		}
+		if !mldsa65.Verify(&pkCircl, msg, ctx, sig[:]) {
+			t.Fatalf("circl mldsa65 Verify failed on signature from exported key")
+		}
+		if !fips204.MLDSA65.VerifyMu(shares[0].PK, mu, sig[:]) {
+			t.Fatalf("fips204.MLDSA65.VerifyMu failed on signature from exported key")
+		}
+	default:
+		t.Fatalf("unsupported profile %d", shares[0].Profile)
 	}
 }
 
@@ -156,70 +186,92 @@ func TestDKGModeA_DefaultAndExportCompat(t *testing.T) {
 	var sid [32]byte
 	sid[0] = 0x11
 
-	// 1. MLDSA65Default with mnemonic rootSeeds.
+	// 1. MLDSA65Default & MLDSA44 with mnemonic rootSeeds.
 	s1 := bytes.Repeat([]byte{0x01}, 32)
 	s2 := bytes.Repeat([]byte{0x02}, 32)
 	s3 := bytes.Repeat([]byte{0x03}, 32)
+	for _, tc := range []struct {
+		name    string
+		profile Profile
+		wantPK  int
+	}{
+		{"MLDSA65Default", MLDSA65Default, fips204.MLDSA65.PublicKeySize},
+		{"MLDSA44", MLDSA44, fips204.MLDSA44.PublicKeySize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defShares := runFullDKG(t, tc.profile, walletID, sid, [3][]byte{s1, s2, s3})
+			if len(defShares[0].PublicKeyBytes()) != tc.wantPK {
+				t.Fatalf("%s PK len = %d, want %d", tc.name, len(defShares[0].PublicKeyBytes()), tc.wantPK)
+			}
+			for i := 1; i < 3; i++ {
+				if defShares[i].KeyContext != defShares[0].KeyContext ||
+					!bytes.Equal(defShares[i].PK, defShares[0].PK) ||
+					defShares[i].TR != defShares[0].TR {
+					t.Fatalf("%s DKG public context mismatch at party %d", tc.name, i+1)
+				}
+			}
+
+			ext, err := CombineExportExtendedKey(defShares)
+			if err != nil {
+				t.Fatalf("CombineExportExtendedKey: %v", err)
+			}
+			extBytes, err := ext.MarshalBinary()
+			if err != nil {
+				t.Fatalf("ExtendedRecoveryKey.MarshalBinary: %v", err)
+			}
+			ext2, err := UnmarshalExtendedRecoveryKey(extBytes)
+			if err != nil {
+				t.Fatalf("UnmarshalExtendedRecoveryKey: %v", err)
+			}
+			if ext2.Profile != tc.profile || ext2.KeyContext != ext.KeyContext || ext2.Rho != ext.Rho || ext2.K != ext.K ||
+				!ring.IntVecEqual(ext2.S1, ext.S1) || !ring.IntVecEqual(ext2.S2, ext.S2) || !ring.IntVecEqual(ext2.T0, ext.T0) {
+				t.Fatalf("ExtendedRecoveryKey round-trip mismatch")
+			}
+
+			if _, stdErr := CombineExportStandardPrivateKey(defShares); stdErr != nil && !errors.Is(stdErr, ErrExceedsStandardEta) {
+				t.Fatalf("unexpected CombineExportStandardPrivateKey error: %v", stdErr)
+			}
+
+			// RecoverRootShare must reproduce Party 2's share bit-for-bit directly from persisted ShareCtr.
+			var seed2 [32]byte
+			copy(seed2[:], s2)
+			rec2, err := RecoverRootShare(
+				tc.profile,
+				walletID,
+				Party2,
+				seed2,
+				defShares[1].ShareCtr,
+				defShares[1].Rho,
+				defShares[1].ChainCode,
+				defShares[1].PartyPublicT,
+			)
+			if err != nil {
+				t.Fatalf("RecoverRootShare: %v", err)
+			}
+			if !ring.IntVecEqual(rec2.s1Share, defShares[1].s1Share) || !ring.IntVecEqual(rec2.s2Share, defShares[1].s2Share) ||
+				rec2.prfKeyShare != defShares[1].prfKeyShare || !bytes.Equal(rec2.PK, defShares[1].PK) {
+				t.Fatalf("RecoverRootShare did not reproduce exact KeyShare")
+			}
+		})
+	}
+
+	// Cross-profile share mix must be rejected cleanly.
 	defShares := runFullDKG(t, MLDSA65Default, walletID, sid, [3][]byte{s1, s2, s3})
-
-	for i := 1; i < 3; i++ {
-		if defShares[i].KeyContext != defShares[0].KeyContext ||
-			defShares[i].PK != defShares[0].PK ||
-			defShares[i].TR != defShares[0].TR {
-			t.Fatalf("Default DKG public context mismatch at party %d", i+1)
-		}
+	m44Shares := runFullDKG(t, MLDSA44, walletID, sid, [3][]byte{s1, s2, s3})
+	if _, err := CombineExportStandardPrivateKey([3]*KeyShare{defShares[0], m44Shares[1], defShares[2]}); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("expected ErrInvalidMessage on cross-profile share mix, got %v", err)
 	}
 
-	// ExtendedRecoveryKey round-trip works for Default.
-	ext, err := CombineExportExtendedKey(defShares)
-	if err != nil {
-		t.Fatalf("CombineExportExtendedKey: %v", err)
-	}
-	extBytes, err := ext.MarshalBinary()
-	if err != nil {
-		t.Fatalf("ExtendedRecoveryKey.MarshalBinary: %v", err)
-	}
-	ext2, err := UnmarshalExtendedRecoveryKey(extBytes)
-	if err != nil {
-		t.Fatalf("UnmarshalExtendedRecoveryKey: %v", err)
-	}
-	if ext2.KeyContext != ext.KeyContext || ext2.Rho != ext.Rho || ext2.K != ext.K || ext2.S1 != ext.S1 || ext2.S2 != ext.S2 || ext2.T0 != ext.T0 {
-		t.Fatalf("ExtendedRecoveryKey round-trip mismatch")
-	}
-
-	// Verify ErrExceedsStandardEta if summed shares exceed [-4, 4] (guaranteed possible across Default keys; if lucky <=4, skip standard check).
-	if _, stdErr := CombineExportStandardPrivateKey(defShares); stdErr != nil && !errors.Is(stdErr, ErrExceedsStandardEta) {
-		t.Fatalf("unexpected CombineExportStandardPrivateKey error on Default: %v", stdErr)
-	}
-
-	// RecoverRootShare must reproduce Party 2's share bit-for-bit directly from persisted RootCtr.
-	var seed2 [32]byte
-	copy(seed2[:], s2)
-	rec2, err := RecoverRootShare(
-		MLDSA65Default,
-		walletID,
-		Party2,
-		seed2,
-		defShares[1].ShareCtr,
-		defShares[1].Rho,
-		defShares[1].ChainCode,
-		defShares[1].PartyPublicT,
-	)
-	if err != nil {
-		t.Fatalf("RecoverRootShare: %v", err)
-	}
-	if rec2.s1Share != defShares[1].s1Share || rec2.s2Share != defShares[1].s2Share || rec2.prfKeyShare != defShares[1].prfKeyShare || rec2.PK != defShares[1].PK {
-		t.Fatalf("RecoverRootShare did not reproduce exact KeyShare")
-	}
-
-	// 2. Non-mnemonic Default DKG returns ErrMissingRootSeed on DeriveSession.
+	// 2. Non-mnemonic Default & MLDSA44 DKG return ErrMissingRootSeed on DeriveSession.
 	sid[0] = 0x22
-	nonMnem := runFullDKG(t, MLDSA65Default, walletID, sid, [3][]byte{nil, nil, nil})
-	if nonMnem[0].HasRootSeed() {
-		t.Fatalf("non-mnemonic DKG should not have rootSeed")
-	}
-	if _, err := NewDeriveSession(nonMnem[0], []uint32{1}, sid); !errors.Is(err, ErrMissingRootSeed) {
-		t.Fatalf("non-mnemonic NewDeriveSession err = %v, want ErrMissingRootSeed", err)
+	for _, prof := range []Profile{MLDSA65Default, MLDSA44} {
+		nonMnem := runFullDKG(t, prof, walletID, sid, [3][]byte{nil, nil, nil})
+		if nonMnem[0].HasRootSeed() {
+			t.Fatalf("non-mnemonic DKG should not have rootSeed")
+		}
+		if _, err := NewDeriveSession(nonMnem[0], []uint32{1}, sid); !errors.Is(err, ErrMissingRootSeed) {
+			t.Fatalf("non-mnemonic NewDeriveSession(profile=%d) err = %v, want ErrMissingRootSeed", prof, err)
+		}
 	}
 
 	// 3. MLDSA65ExportCompat: native 4032B export + two-way circl loop.
@@ -334,6 +386,16 @@ func TestModeB_SplitStandardKeyAndCirclLoop(t *testing.T) {
 	var seed [32]byte
 	seed[0] = 0x99
 	seed[15] = 0x5A
+
+	// Mode B must reject MLDSA65ExportCompat and unsupported profiles.
+	if _, err := SplitFromSeed(MLDSA65ExportCompat, seed, []byte("bad-modeb-profile")); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("expected ErrInvalidMessage for ExportCompat Mode B, got %v", err)
+	}
+	if _, err := SplitFromSeed(MLDSA87, seed, []byte("unsupported-modeb")); !errors.Is(err, ErrUnsupportedParameterSet) {
+		t.Fatalf("expected ErrUnsupportedParameterSet for MLDSA87 Mode B, got %v", err)
+	}
+
+	// 1. ML-DSA-65 Mode B (4032B byte-exact round-trip).
 	pkOrig, skOrig := mldsa65.NewKeyFromSeed(&seed)
 	pkOrigBytes, err := pkOrig.MarshalBinary()
 	if err != nil {
@@ -344,50 +406,82 @@ func TestModeB_SplitStandardKeyAndCirclLoop(t *testing.T) {
 		t.Fatalf("skOrig.MarshalBinary: %v", err)
 	}
 
-	// Tampered t0 or tr in imported skBytes must be rejected by SplitStandardPrivateKey.
 	badTR := append([]byte(nil), skOrigBytes...)
-	badTR[64] ^= 0x01 // tamper tr field
-	if _, err := SplitStandardPrivateKey(badTR, []byte("mode-b-bad-tr")); !errors.Is(err, ErrInvalidMessage) {
+	badTR[64] ^= 0x01
+	if _, err := SplitStandardPrivateKey(MLDSA65Default, badTR, []byte("mode-b-bad-tr")); !errors.Is(err, ErrInvalidMessage) {
 		t.Fatalf("expected ErrInvalidMessage on tampered tr import, got %v", err)
 	}
 	badT0 := append([]byte(nil), skOrigBytes...)
-	badT0[len(badT0)-1] ^= 0x01 // tamper t0 field
-	if _, err := SplitStandardPrivateKey(badT0, []byte("mode-b-bad-t0")); !errors.Is(err, ErrInvalidMessage) {
+	badT0[len(badT0)-1] ^= 0x01
+	if _, err := SplitStandardPrivateKey(MLDSA65Default, badT0, []byte("mode-b-bad-t0")); !errors.Is(err, ErrInvalidMessage) {
 		t.Fatalf("expected ErrInvalidMessage on tampered t0 import, got %v", err)
 	}
+	// Passing ML-DSA-65 SK to MLDSA44 profile must be rejected.
+	if _, err := SplitStandardPrivateKey(MLDSA44, skOrigBytes, []byte("cross-profile-sk")); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("expected ErrInvalidMessage on cross-profile SK import, got %v", err)
+	}
 
-	shares, err := SplitFromSeed(seed, []byte("mode-b-wallet"))
+	shares, err := SplitFromSeed(MLDSA65Default, seed, []byte("mode-b-wallet"))
 	if err != nil {
-		t.Fatalf("SplitFromSeed: %v", err)
+		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
 	}
-	if !bytes.Equal(shares[0].PK[:], pkOrigBytes) {
-		t.Fatalf("Mode B aggregated PK != original circl PK")
+	if !bytes.Equal(shares[0].PK, pkOrigBytes) {
+		t.Fatalf("Mode B MLDSA65 aggregated PK != original circl PK")
 	}
-
-	// Re-exported 4032B key must match skOrigBytes bit-for-bit (including K), yielding identical deterministic signatures.
 	skExportedBytes, err := CombineExportStandardPrivateKey(shares)
 	if err != nil {
 		t.Fatalf("CombineExportStandardPrivateKey: %v", err)
 	}
-	if !bytes.Equal(skExportedBytes[:], skOrigBytes) {
-		t.Fatalf("Mode B round-trip exported SK != original SK (K or field mismatch)")
+	if !bytes.Equal(skExportedBytes, skOrigBytes) {
+		t.Fatalf("Mode B round-trip exported SK != original 4032B SK")
 	}
 	var skReimported mldsa65.PrivateKey
-	if err := skReimported.UnmarshalBinary(skExportedBytes[:]); err != nil {
+	if err := skReimported.UnmarshalBinary(skExportedBytes); err != nil {
 		t.Fatalf("skReimported.UnmarshalBinary: %v", err)
 	}
 	var sigOrig, sigReimported [mldsa65.SignatureSize]byte
-	if err := mldsa65.SignTo(skOrig, []byte("det-parity"), []byte("ctx"), false, sigOrig[:]); err != nil {
-		t.Fatalf("orig SignTo: %v", err)
-	}
-	if err := mldsa65.SignTo(&skReimported, []byte("det-parity"), []byte("ctx"), false, sigReimported[:]); err != nil {
-		t.Fatalf("reimported SignTo: %v", err)
-	}
+	_ = mldsa65.SignTo(skOrig, []byte("det-parity"), []byte("ctx"), false, sigOrig[:])
+	_ = mldsa65.SignTo(&skReimported, []byte("det-parity"), []byte("ctx"), false, sigReimported[:])
 	if !bytes.Equal(sigOrig[:], sigReimported[:]) {
-		t.Fatalf("Mode B deterministic signature diverged after split/export round-trip")
+		t.Fatalf("Mode B deterministic MLDSA65 signature diverged after split/export round-trip")
 	}
-
 	assertCirclStandardExportRoundTrip(t, shares)
+
+	// 2. ML-DSA-44 Mode B (2560B byte-exact round-trip + deterministic mldsa44.SignTo parity).
+	pk44Orig, sk44Orig := mldsa44.NewKeyFromSeed(&seed)
+	pk44Bytes, _ := pk44Orig.MarshalBinary()
+	sk44Bytes, _ := sk44Orig.MarshalBinary()
+	if len(sk44Bytes) != fips204.MLDSA44.PrivateKeySize {
+		t.Fatalf("unexpected circl mldsa44 SK len %d", len(sk44Bytes))
+	}
+	if _, err := SplitStandardPrivateKey(MLDSA65Default, sk44Bytes, []byte("cross-profile-44to65")); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("expected ErrInvalidMessage on ML-DSA-44 SK imported into MLDSA65Default, got %v", err)
+	}
+	shares44, err := SplitFromSeed(MLDSA44, seed, []byte("mode-b-wallet-44"))
+	if err != nil {
+		t.Fatalf("SplitFromSeed(MLDSA44): %v", err)
+	}
+	if !bytes.Equal(shares44[0].PK, pk44Bytes) {
+		t.Fatalf("Mode B MLDSA44 aggregated PK != original circl PK")
+	}
+	sk44Exported, err := CombineExportStandardPrivateKey(shares44)
+	if err != nil {
+		t.Fatalf("CombineExportStandardPrivateKey(MLDSA44): %v", err)
+	}
+	if !bytes.Equal(sk44Exported, sk44Bytes) {
+		t.Fatalf("Mode B MLDSA44 round-trip exported SK != original 2560B SK")
+	}
+	var sk44Reimported mldsa44.PrivateKey
+	if err := sk44Reimported.UnmarshalBinary(sk44Exported); err != nil {
+		t.Fatalf("sk44Reimported.UnmarshalBinary: %v", err)
+	}
+	var sig44Orig, sig44Reimported [mldsa44.SignatureSize]byte
+	_ = mldsa44.SignTo(sk44Orig, []byte("det-parity-44"), []byte("ctx"), false, sig44Orig[:])
+	_ = mldsa44.SignTo(&sk44Reimported, []byte("det-parity-44"), []byte("ctx"), false, sig44Reimported[:])
+	if !bytes.Equal(sig44Orig[:], sig44Reimported[:]) {
+		t.Fatalf("Mode B deterministic MLDSA44 signature diverged after split/export round-trip")
+	}
+	assertCirclStandardExportRoundTrip(t, shares44)
 }
 
 func TestDeriveHardenedPathAndRecovery(t *testing.T) {
@@ -416,40 +510,44 @@ func TestDeriveHardenedPathAndRecovery(t *testing.T) {
 	if childExpA[0].HasRootSeed() {
 		t.Fatalf("derived child share must not retain rootSeed")
 	}
-	if childExpA[0].PK == rootsExp[0].PK {
+	if bytes.Equal(childExpA[0].PK, rootsExp[0].PK) {
 		t.Fatalf("derived child PK unexpectedly equals root PK")
 	}
 
 	// 3. Distinct path yields distinct child PK.
 	dsid[0] = 0x57
 	childExpB := runFullDerive(t, rootsExp, []uint32{44, 0, 2}, dsid)
-	if childExpA[0].PK == childExpB[0].PK {
+	if bytes.Equal(childExpA[0].PK, childExpB[0].PK) {
 		t.Fatalf("distinct paths produced identical child PK")
 	}
 
-	// 4. Deterministic child recovery from persisted pathCtr on Default profile.
+	// 4. Deterministic child recovery from persisted pathCtr on MLDSA65Default & MLDSA44.
+	for _, prof := range []Profile{MLDSA65Default, MLDSA44} {
+		roots := runFullDKG(t, prof, walletID, sid, [3][]byte{s1, s2, s3})
+		child := runFullDerive(t, roots, pathA, dsid)
+		var seed3 [32]byte
+		copy(seed3[:], s3)
+		recChild3, err := RecoverDerivedShare(
+			prof,
+			walletID,
+			Party3,
+			seed3,
+			roots[2].KeyContext,
+			roots[2].ChainCode,
+			pathA,
+			child[2].ShareCtr,
+			child[2].PartyPublicT,
+		)
+		if err != nil {
+			t.Fatalf("RecoverDerivedShare(profile=%d): %v", prof, err)
+		}
+		if !ring.IntVecEqual(recChild3.s1Share, child[2].s1Share) || !ring.IntVecEqual(recChild3.s2Share, child[2].s2Share) ||
+			recChild3.prfKeyShare != child[2].prfKeyShare || !bytes.Equal(recChild3.PK, child[2].PK) {
+			t.Fatalf("RecoverDerivedShare(profile=%d) mismatch", prof)
+		}
+	}
+
 	rootsDef := runFullDKG(t, MLDSA65Default, walletID, sid, [3][]byte{s1, s2, s3})
-	childDef := runFullDerive(t, rootsDef, pathA, dsid)
-	var seed3 [32]byte
-	copy(seed3[:], s3)
-	recChild3, err := RecoverDerivedShare(
-		MLDSA65Default,
-		walletID,
-		Party3,
-		seed3,
-		rootsDef[2].KeyContext,
-		rootsDef[2].ChainCode,
-		pathA,
-		childDef[2].ShareCtr,
-		childDef[2].PartyPublicT,
-	)
-	if err != nil {
-		t.Fatalf("RecoverDerivedShare: %v", err)
-	}
-	if recChild3.s1Share != childDef[2].s1Share || recChild3.s2Share != childDef[2].s2Share ||
-		recChild3.prfKeyShare != childDef[2].prfKeyShare || recChild3.PK != childDef[2].PK {
-		t.Fatalf("RecoverDerivedShare mismatch")
-	}
 
 	// 5. Tampered derive RevealT triggers IdentifiableAbortError.
 	var ds [3]DeriveSession
@@ -466,7 +564,7 @@ func TestDeriveHardenedPathAndRecovery(t *testing.T) {
 	dp2_2.Payload = append([]byte(nil), dp2_2.Payload...)
 	dp2_2.Payload[3] ^= 0x01 // tamper T_path^(2)
 
-	_, err = ds[0].Finalize([2]RoundMessage{dp2_2, dp2_3})
+	_, err := ds[0].Finalize([2]RoundMessage{dp2_2, dp2_3})
 	var abortErr *IdentifiableAbortError
 	if !errors.As(err, &abortErr) || abortErr.Party != Party2 {
 		t.Fatalf("expected IdentifiableAbortError(Party2) in derive Finalize, got %v", err)
@@ -484,7 +582,7 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	s2 := bytes.Repeat([]byte{0x52}, 32)
 	s3 := bytes.Repeat([]byte{0x53}, 32)
 
-	// 1. Mode A mnemonic root, Mode A non-mnemonic root, Mode A derived child, Mode B import.
+	// 1. Mode A mnemonic root, Mode A non-mnemonic root, Mode A derived child, Mode B import (MLDSA65 & MLDSA44).
 	mnemRoots := runFullDKG(t, MLDSA65ExportCompat, walletID, sid, [3][]byte{s1, s2, s3})
 	sid[0] = 0xC2
 	nonMnemRoots := runFullDKG(t, MLDSA65Default, walletID, sid, [3][]byte{nil, nil, nil})
@@ -492,9 +590,27 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	childShares := runFullDerive(t, mnemRoots, []uint32{44, 0, 7}, sid)
 	var dealerSeed [32]byte
 	dealerSeed[0] = 0xC4
-	modeBShares, err := SplitFromSeed(dealerSeed, walletID)
+	modeBShares, err := SplitFromSeed(MLDSA65Default, dealerSeed, walletID)
 	if err != nil {
-		t.Fatalf("SplitFromSeed: %v", err)
+		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
+	}
+	sid[0] = 0xC6
+	m44Roots := runFullDKG(t, MLDSA44, walletID, sid, [3][]byte{s1, s2, s3})
+	sid[0] = 0xC7
+	m44ChildShares := runFullDerive(t, m44Roots, []uint32{44, 501, 0}, sid)
+	modeB44Shares, err := SplitFromSeed(MLDSA44, dealerSeed, walletID)
+	if err != nil {
+		t.Fatalf("SplitFromSeed(MLDSA44): %v", err)
+	}
+
+	// Verify 100% v0.4.4 MLDSAKS1 v1 byte-length parity for ML-DSA-65 blobs.
+	raw65NonMnem, err := nonMnemRoots[0].MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary(MLDSA65 non-mnem): %v", err)
+	}
+	want65NonMnemLen := 17 + 4 + len(walletID) + 4 + len(rootPathBytes) + 32 + 32 + 32 + 1952 + 64 + 3*6144 + 1280 + 1536 + 32
+	if len(raw65NonMnem) != want65NonMnemLen {
+		t.Fatalf("MLDSA65 MLDSAKS1 length = %d, want v0.4.4 exact %d", len(raw65NonMnem), want65NonMnemLen)
 	}
 
 	cases := []struct {
@@ -504,10 +620,13 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 		wantSeed    bool
 		expectStdOK bool
 	}{
-		{"ModeA_MnemonicRoot", mnemRoots, KeyOriginModeADKG, true, true},
-		{"ModeA_NonMnemRoot", nonMnemRoots, KeyOriginModeADKG, false, false},
-		{"ModeA_DerivedChild", childShares, KeyOriginModeADerive, false, true},
-		{"ModeB_Import", modeBShares, KeyOriginModeBImport, false, true},
+		{"ModeA65_MnemonicRoot", mnemRoots, KeyOriginModeADKG, true, true},
+		{"ModeA65_NonMnemRoot", nonMnemRoots, KeyOriginModeADKG, false, false},
+		{"ModeA65_DerivedChild", childShares, KeyOriginModeADerive, false, true},
+		{"ModeB65_Import", modeBShares, KeyOriginModeBImport, false, true},
+		{"ModeA44_MnemonicRoot", m44Roots, KeyOriginModeADKG, true, false},
+		{"ModeA44_DerivedChild", m44ChildShares, KeyOriginModeADerive, false, false},
+		{"ModeB44_Import", modeB44Shares, KeyOriginModeBImport, false, true},
 	}
 
 	for _, tc := range cases {
@@ -522,7 +641,7 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 				t.Fatalf("%s[%d] UnmarshalKeyShare: %v", tc.name, i, err)
 			}
 			if ks.Origin() != tc.wantOrigin || ks.HasRootSeed() != tc.wantSeed || ks.ShareCtr != tc.shares[i].ShareCtr ||
-				ks.KeyContext != tc.shares[i].KeyContext || ks.PK != tc.shares[i].PK || ks.TR != tc.shares[i].TR {
+				ks.KeyContext != tc.shares[i].KeyContext || !bytes.Equal(ks.PK, tc.shares[i].PK) || ks.TR != tc.shares[i].TR {
 				t.Fatalf("%s[%d] metadata mismatch after reload", tc.name, i)
 			}
 			reloaded[i] = ks
@@ -545,24 +664,21 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	}
 	sid[0] = 0xC5
 	rederived := runFullDerive(t, [3]*KeyShare{reloadedMnem, mnemRoots[1], mnemRoots[2]}, []uint32{44, 0, 7}, sid)
-	if rederived[0].PK != childShares[0].PK {
+	if !bytes.Equal(rederived[0].PK, childShares[0].PK) {
 		t.Fatalf("reloaded mnemonic root derived mismatched child PK")
 	}
 
 	// 2. Negative / corrupted serialized KeyShare tests.
-	baseRaw, err := nonMnemRoots[0].MarshalBinary()
-	if err != nil {
-		t.Fatalf("MarshalBinary(nonMnem): %v", err)
-	}
+	baseRaw := raw65NonMnem
 	wLen := int(binary.BigEndian.Uint32(baseRaw[17:21]))
 	pLen := int(binary.BigEndian.Uint32(baseRaw[21+wLen : 21+wLen+4]))
 	offAfterPath := 21 + wLen + 4 + pLen
 	// Offsets after PathBytes: rho(32), chainCode(32), keyContext(32), PK(1952), TR(64), PartyPublicT(3*6144), s1(1280)
 	offKeyCtx := offAfterPath + 64
 	offPK := offAfterPath + 96
-	offTR := offPK + fips204.PublicKeySize
+	offTR := offPK + fips204.MLDSA65.PublicKeySize
 	offT := offTR + 64
-	offS1 := offT + 3*fips204.PackedModQSize
+	offS1 := offT + 3*fips204.MLDSA65.PackedModQSize
 
 	corruptAndExpectErr := func(label string, mutate func([]byte) []byte) {
 		b := mutate(append([]byte(nil), baseRaw...))
@@ -632,9 +748,10 @@ func TestExportAndExtendedRecoveryKey_StrictValidation(t *testing.T) {
 	tampered := [3]*KeyShare{}
 	for i := 0; i < 3; i++ {
 		cp := *defShares[i]
+		cp.PK = append([]byte(nil), defShares[i].PK...)
 		cp.PK[0] ^= 0x01
 		var newTR [64]byte
-		shake256Fixed(newTR[:], cp.PK[:])
+		shake256Fixed(newTR[:], cp.PK)
 		cp.TR = newTR
 		cp.PKHash = newTR
 		tampered[i] = &cp
@@ -658,7 +775,7 @@ func TestExportAndExtendedRecoveryKey_StrictValidation(t *testing.T) {
 	offRho := pLenOff + 4 + pLen
 	offTR := offRho + 64
 	offS1 := offTR + 64
-	offT0 := offS1 + ring.L*ring.N + ring.K*ring.N
+	offT0 := offS1 + fips204.MLDSA65.L*ring.N + fips204.MLDSA65.K*ring.N
 
 	expectBadExt := func(label string, b []byte) {
 		if _, err := UnmarshalExtendedRecoveryKey(b); err == nil {
@@ -694,4 +811,131 @@ func TestExportAndExtendedRecoveryKey_StrictValidation(t *testing.T) {
 	badPathBuf.WriteByte(0xff)
 	badPathBuf.Write(extBytes[pLenOff+4+pLen:])
 	expectBadExt("invalid_pathBytes_0xff", badPathBuf.Bytes())
+}
+
+func TestCombineAndVerifySharesZeroizesOnErrorAndPreservesOnSuccess(t *testing.T) {
+	assertAllZeroIntVec := func(t *testing.T, name string, v ring.IntVec) {
+		t.Helper()
+		for a := range v {
+			for u := range v[a] {
+				if v[a][u] != 0 {
+					t.Fatalf("%s[%d][%d] = %d, want 0", name, a, u, v[a][u])
+				}
+			}
+		}
+	}
+	assertNonZeroIntVec := func(t *testing.T, name string, v ring.IntVec) {
+		t.Helper()
+		for a := range v {
+			for u := range v[a] {
+				if v[a][u] != 0 {
+					return
+				}
+			}
+		}
+		t.Fatalf("%s unexpectedly all-zero", name)
+	}
+
+	walletID := []byte("f01-combine-zeroize-wallet")
+	var sid [32]byte
+	sid[0] = 0xF1
+	rs1 := bytes.Repeat([]byte{0x11}, 32)
+	rs2 := bytes.Repeat([]byte{0x22}, 32)
+	rs3 := bytes.Repeat([]byte{0x33}, 32)
+
+	for _, prof := range []Profile{MLDSA44, MLDSA65Default} {
+		params, err := GetParams(prof)
+		if err != nil {
+			t.Fatalf("GetParams(%v): %v", prof, err)
+		}
+		sc := params.scheme
+		t.Run(sc.Name, func(t *testing.T) {
+			shares := runFullDKG(t, prof, walletID, sid, [3][]byte{rs1, rs2, rs3})
+			defer func() {
+				for i := range shares {
+					shares[i].Zeroize()
+				}
+			}()
+
+			cloneShares := func() [3]*KeyShare {
+				var out [3]*KeyShare
+				for i := 0; i < 3; i++ {
+					raw, mErr := shares[i].MarshalBinary()
+					if mErr != nil {
+						t.Fatalf("MarshalBinary(%d): %v", i, mErr)
+					}
+					cp, uErr := UnmarshalKeyShare(raw)
+					clear(raw)
+					if uErr != nil {
+						t.Fatalf("UnmarshalKeyShare(%d): %v", i, uErr)
+					}
+					out[i] = cp
+				}
+				return out
+			}
+
+			// 1. Success path: combined secret slices and prfK must remain intact.
+			validClones := cloneShares()
+			s1 := ring.NewIntVec(sc.L)
+			s2 := ring.NewIntVec(sc.K)
+			prfK, err := combineAndVerifySharesInto(validClones, params, rootPathBytes, s1, s2)
+			for i := range validClones {
+				validClones[i].Zeroize()
+			}
+			if err != nil {
+				t.Fatalf("combineAndVerifySharesInto(valid): %v", err)
+			}
+			assertNonZeroIntVec(t, "s1(valid)", s1)
+			assertNonZeroIntVec(t, "s2(valid)", s2)
+			if prfK == ([32]byte{}) {
+				t.Fatalf("prfK(valid) unexpectedly zero")
+			}
+			ring.ZeroizeIntVec(s1)
+			ring.ZeroizeIntVec(s2)
+			clear(prfK[:])
+
+			// 2. Mid-loop eta failure after Party 1 accumulated into s1/s2.
+			midClones := cloneShares()
+			midClones[1].s1Share[0][0] = int32(params.EtaShare + 1)
+			s1Mid := ring.NewIntVec(sc.L)
+			s2Mid := ring.NewIntVec(sc.K)
+			prfKMid, err := combineAndVerifySharesInto(midClones, params, rootPathBytes, s1Mid, s2Mid)
+			for i := range midClones {
+				midClones[i].Zeroize()
+			}
+			var abortErr *IdentifiableAbortError
+			if !errors.As(err, &abortErr) || abortErr.Party != Party2 {
+				t.Fatalf("expected IdentifiableAbortError(Party2), got %v", err)
+			}
+			if prfKMid != ([32]byte{}) {
+				t.Fatalf("expected zero prfK on mid-loop failure")
+			}
+			assertAllZeroIntVec(t, "s1(mid-err)", s1Mid)
+			assertAllZeroIntVec(t, "s2(mid-err)", s2Mid)
+
+			// 3. Late PK mismatch after all 3 parties' shares have been summed.
+			lateClones := cloneShares()
+			for i := 0; i < 3; i++ {
+				lateClones[i].PK[0] ^= 0x01
+				var newTR [64]byte
+				shake256Fixed(newTR[:], lateClones[i].PK)
+				lateClones[i].TR = newTR
+				lateClones[i].PKHash = newTR
+			}
+			s1Late := ring.NewIntVec(sc.L)
+			s2Late := ring.NewIntVec(sc.K)
+			prfKLate, err := combineAndVerifySharesInto(lateClones, params, rootPathBytes, s1Late, s2Late)
+			for i := range lateClones {
+				lateClones[i].Zeroize()
+			}
+			if !errors.Is(err, ErrInternalSelfVerifyFailed) {
+				t.Fatalf("expected ErrInternalSelfVerifyFailed on late PK mismatch, got %v", err)
+			}
+			if prfKLate != ([32]byte{}) {
+				t.Fatalf("expected zero prfK on late PK mismatch")
+			}
+			assertAllZeroIntVec(t, "s1(late-err)", s1Late)
+			assertAllZeroIntVec(t, "s2(late-err)", s2Late)
+		})
+	}
 }

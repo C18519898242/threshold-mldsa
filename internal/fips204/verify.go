@@ -1,35 +1,36 @@
 package fips204
 
 import (
+	"bytes"
 	"crypto/sha3"
 
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
 )
 
-// VerifyMu implements FIPS 204 ML-DSA.Verify_internal(pk, mu, sig) for ML-DSA-65 (§7.4 OP2-P2-4).
-// Required because github.com/cloudflare/circl/sign/mldsa/mldsa65 does not export VerifyMu.
-func VerifyMu(pkBytes []byte, mu [64]byte, sigBytes []byte) bool {
-	rho, t1, err := UnpackPublicKey(pkBytes)
+// VerifyMu implements FIPS 204 ML-DSA.Verify_internal(pk, mu, sig) parameterized by s (§7.4 OP2-P2-4).
+// Required because github.com/cloudflare/circl does not export VerifyMu.
+func (s Scheme) VerifyMu(pkBytes []byte, mu [64]byte, sigBytes []byte) bool {
+	rho, t1, err := s.UnpackPublicKey(pkBytes)
 	if err != nil {
 		return false
 	}
-	cTilde, z1, h, ok := UnpackSig(sigBytes)
+	cTilde, z1, h, ok := s.UnpackSig(sigBytes)
 	if !ok {
 		return false
 	}
 
-	matA := ExpandA(rho)
-	var zModQ ring.VecL
-	for i := 0; i < ring.L; i++ {
+	matA := s.ExpandA(rho)
+	zModQ := make(ring.Vec, s.L)
+	for i := 0; i < s.L; i++ {
 		zModQ[i] = ring.IntPolyToPoly(z1[i])
 	}
 	az := ring.MatVecMulNTT(matA, zModQ)
 
-	cPoly := ring.IntPolyToPoly(SampleInBall(cTilde))
+	cPoly := ring.IntPolyToPoly(s.SampleInBall(cTilde))
 	cHat := ring.NTT(cPoly)
 
-	var wApprox ring.VecK
-	for i := 0; i < ring.K; i++ {
+	wApprox := make(ring.Vec, s.K)
+	for i := 0; i < s.K; i++ {
 		var t1Shifted ring.Poly
 		for u := 0; u < ring.N; u++ {
 			t1Shifted[u] = (t1[i][u] << ring.D) % ring.Q
@@ -40,19 +41,19 @@ func VerifyMu(pkBytes []byte, mu [64]byte, sigBytes []byte) bool {
 		}
 	}
 
-	var w1 ring.VecK
-	for i := 0; i < ring.K; i++ {
+	w1 := make(ring.Vec, s.K)
+	for i := 0; i < s.K; i++ {
 		for u := 0; u < ring.N; u++ {
-			w1[i][u] = UseHintFIPS(uint8(h[i][u]), wApprox[i][u])
+			w1[i][u] = s.UseHintFIPS(uint8(h[i][u]), wApprox[i][u])
 		}
 	}
 
-	w1Packed := PackW1(w1)
-	var cPrime [CTildeSize]byte
+	w1Packed := s.PackW1(w1)
+	cPrime := make([]byte, s.CTildeSize)
 	xof := sha3.NewSHAKE256()
 	_, _ = xof.Write(mu[:])
-	_, _ = xof.Write(w1Packed[:])
-	_, _ = xof.Read(cPrime[:])
+	_, _ = xof.Write(w1Packed)
+	_, _ = xof.Read(cPrime)
 
-	return cPrime == cTilde
+	return bytes.Equal(cPrime, cTilde)
 }

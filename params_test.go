@@ -35,7 +35,20 @@ func TestGetParamsAndGoldenVectors(t *testing.T) {
 		t.Fatalf("ExportCompat SuiteID = %s, want %s", got, wantExpSuite)
 	}
 
-	for _, unsupported := range []Profile{MLDSA44, MLDSA87, Profile(0), Profile(99)} {
+	m44, err := GetParams(MLDSA44)
+	if err != nil {
+		t.Fatalf("GetParams(MLDSA44) failed: %v", err)
+	}
+	wantM44 := "b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f"
+	if got := hex.EncodeToString(m44.ParameterHash[:]); got != wantM44 {
+		t.Fatalf("MLDSA44 parameterHash = %s, want %s", got, wantM44)
+	}
+	wantM44Suite := "0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f"
+	if got := hex.EncodeToString(m44.SuiteID[:]); got != wantM44Suite {
+		t.Fatalf("MLDSA44 SuiteID = %s, want %s", got, wantM44Suite)
+	}
+
+	for _, unsupported := range []Profile{MLDSA87, Profile(0), Profile(99)} {
 		if _, err := GetParams(unsupported); !errors.Is(err, ErrUnsupportedParameterSet) {
 			t.Fatalf("GetParams(%d) error = %v, want ErrUnsupportedParameterSet", unsupported, err)
 		}

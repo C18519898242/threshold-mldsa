@@ -4,6 +4,7 @@ import (
 	"crypto/sha3"
 	"encoding/binary"
 	"errors"
+	"fmt"
 
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
 )
@@ -12,15 +13,16 @@ import (
 var ErrContextTooLong = errors.New("fips204: context length exceeds 255 bytes")
 
 // ExpandA derives the k x l NTT-domain matrix A from 32-byte seed rho (FIPS 204 Algorithm 32).
-func ExpandA(rho [32]byte) ring.Mat {
-	var mat ring.Mat
+func (s Scheme) ExpandA(rho [32]byte) ring.Mat {
+	mat := make(ring.Mat, s.K)
 	var iv [34]byte
 	copy(iv[:32], rho[:])
 
 	var buf [168]byte // SHAKE128 rate
-	for i := 0; i < ring.K; i++ {
+	for i := 0; i < s.K; i++ {
+		mat[i] = make([]ring.Poly, s.L)
 		iv[33] = byte(i)
-		for j := 0; j < ring.L; j++ {
+		for j := 0; j < s.L; j++ {
 			iv[32] = byte(j)
 			xof := sha3.NewSHAKE128()
 			_, _ = xof.Write(iv[:])
@@ -41,18 +43,22 @@ func ExpandA(rho [32]byte) ring.Mat {
 	return mat
 }
 
-// SampleInBall implements FIPS 204 Algorithm 29 for ML-DSA-65 (tau = 49, 48-byte cTilde).
-func SampleInBall(cTilde [48]byte) ring.IntPoly {
+// SampleInBall implements FIPS 204 Algorithm 29 parameterized by s.Tau and s.CTildeSize
+// (32 bytes / tau=39 for ML-DSA-44; 48 bytes / tau=49 for ML-DSA-65).
+func (s Scheme) SampleInBall(cTilde []byte) ring.IntPoly {
+	if len(cTilde) != s.CTildeSize {
+		panic(fmt.Sprintf("fips204: SampleInBall cTilde length %d != %d", len(cTilde), s.CTildeSize))
+	}
 	var c ring.IntPoly
 	xof := sha3.NewSHAKE256()
-	_, _ = xof.Write(cTilde[:])
+	_, _ = xof.Write(cTilde)
 
 	var hdr [8]byte
 	_, _ = xof.Read(hdr[:])
 	signs := binary.LittleEndian.Uint64(hdr[:])
 
 	var b [1]byte
-	for i := ring.N - ring.Tau; i < ring.N; i++ {
+	for i := ring.N - s.Tau; i < ring.N; i++ {
 		for {
 			_, _ = xof.Read(b[:])
 			j := int(b[0])

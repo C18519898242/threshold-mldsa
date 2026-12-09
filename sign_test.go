@@ -10,6 +10,7 @@ import (
 
 	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 	"github.com/C18519898242/threshold-mldsa/internal/ring"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
@@ -108,11 +109,11 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 	guardsDef := makeThreeGuards()
 
 	var pkDef mldsa65.PublicKey
-	if err := pkDef.UnmarshalBinary(defShares[0].PK[:]); err != nil {
+	if err := pkDef.UnmarshalBinary(defShares[0].PK); err != nil {
 		t.Fatalf("UnmarshalBinary PK: %v", err)
 	}
 
-	msg := []byte("hello threshold ML-DSA-65 pure signing")
+	msg := []byte("hello threshold ML-DSA pure signing")
 	for idx, ctx := range [][]byte{nil, []byte("ctx-17-bytes-ok!!"), bytes.Repeat([]byte{'A'}, 255)} {
 		var sid [32]byte
 		sid[0] = byte(idx + 1)
@@ -124,7 +125,7 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ComputeMu: %v", err)
 		}
-		if !fips204.VerifyMu(defShares[0].PK[:], mu, sig) {
+		if !fips204.MLDSA65.VerifyMu(defShares[0].PK, mu, sig) {
 			t.Fatalf("Default pure signature failed VerifyMu")
 		}
 	}
@@ -138,7 +139,7 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 	var extSID [32]byte
 	extSID[0] = 0x40
 	sigExtMu := runFullSignExternalMu(t, defShares, guardsDef, extSID, extMu[:])
-	if !fips204.VerifyMu(defShares[0].PK[:], extMu, sigExtMu) {
+	if !fips204.MLDSA65.VerifyMu(defShares[0].PK, extMu, sigExtMu) {
 		t.Fatalf("Default external-mu signature failed VerifyMu")
 	}
 	if !mldsa65.Verify(&pkDef, msg, extCtx, sigExtMu) {
@@ -153,7 +154,7 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 	childSID[0] = 0x51
 	childShares := runFullDerive(t, expShares, []uint32{44, 0, 1}, childSID)
 	var pkChild mldsa65.PublicKey
-	if err := pkChild.UnmarshalBinary(childShares[0].PK[:]); err != nil {
+	if err := pkChild.UnmarshalBinary(childShares[0].PK); err != nil {
 		t.Fatalf("child PK UnmarshalBinary: %v", err)
 	}
 	var signChildSID [32]byte
@@ -163,20 +164,62 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 		t.Fatalf("ExportCompat derived child signature failed circl Verify")
 	}
 
-	// Mode B split key signing + circl verify.
+	// Mode B split key signing + circl verify (MLDSA65Default).
 	var seed [32]byte
 	seed[0] = 0x66
-	modeBShares, err := SplitFromSeed(seed, []byte("modeb-sign"))
+	modeBShares, err := SplitFromSeed(MLDSA65Default, seed, []byte("modeb-sign"))
 	if err != nil {
-		t.Fatalf("SplitFromSeed: %v", err)
+		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
 	}
 	var pkModeB mldsa65.PublicKey
-	_ = pkModeB.UnmarshalBinary(modeBShares[0].PK[:])
+	_ = pkModeB.UnmarshalBinary(modeBShares[0].PK)
 	var modeBSID [32]byte
 	modeBSID[0] = 0x67
 	sigModeB := runFullSignPure(t, modeBShares, makeThreeGuards(), modeBSID, msg, nil)
 	if !mldsa65.Verify(&pkModeB, msg, nil, sigModeB) {
-		t.Fatalf("Mode B signature failed circl Verify")
+		t.Fatalf("Mode B MLDSA65 signature failed circl Verify")
+	}
+
+	// ML-DSA-44 profile (Solana / Tron): Pure ctx 0/17/255, External-mu, Derived child, Mode B.
+	dkgSID[0] = 0x70
+	m44Shares := runFullDKG(t, MLDSA44, walletID, dkgSID, [3][]byte{s1, s2, s3})
+	guards44 := makeThreeGuards()
+	var pk44 mldsa44.PublicKey
+	if err := pk44.UnmarshalBinary(m44Shares[0].PK); err != nil {
+		t.Fatalf("mldsa44 PK UnmarshalBinary: %v", err)
+	}
+	for idx, ctx := range [][]byte{nil, []byte("solana-pq-ctx!!"), bytes.Repeat([]byte{'S'}, 255)} {
+		var sid [32]byte
+		sid[0] = byte(0x80 + idx)
+		sig := runFullSignPure(t, m44Shares, guards44, sid, msg, ctx)
+		if len(sig) != fips204.MLDSA44.SignatureSize {
+			t.Fatalf("MLDSA44 sig len = %d, want %d", len(sig), fips204.MLDSA44.SignatureSize)
+		}
+		if !mldsa44.Verify(&pk44, msg, ctx, sig) {
+			t.Fatalf("MLDSA44 pure signature (ctx len=%d) failed circl mldsa44.Verify", len(ctx))
+		}
+		mu44, err := fips204.ComputeMu(m44Shares[0].TR, msg, ctx)
+		if err != nil {
+			t.Fatalf("MLDSA44 ComputeMu: %v", err)
+		}
+		if !fips204.MLDSA44.VerifyMu(m44Shares[0].PK, mu44, sig) {
+			t.Fatalf("MLDSA44 pure signature failed VerifyMu")
+		}
+	}
+	extMu44, _ := fips204.ComputeMu(m44Shares[0].TR, msg, extCtx)
+	extSID[0] = 0x85
+	sigExt44 := runFullSignExternalMu(t, m44Shares, guards44, extSID, extMu44[:])
+	if !fips204.MLDSA44.VerifyMu(m44Shares[0].PK, extMu44, sigExt44) || !mldsa44.Verify(&pk44, msg, extCtx, sigExt44) {
+		t.Fatalf("MLDSA44 external-mu signature failed VerifyMu / circl mldsa44.Verify")
+	}
+	childSID[0] = 0x86
+	m44Child := runFullDerive(t, m44Shares, []uint32{44, 501, 0}, childSID)
+	var pk44Child mldsa44.PublicKey
+	_ = pk44Child.UnmarshalBinary(m44Child[0].PK)
+	signChildSID[0] = 0x87
+	sig44Child := runFullSignPure(t, m44Child, guards44, signChildSID, msg, []byte("tron-tip899"))
+	if !mldsa44.Verify(&pk44Child, msg, []byte("tron-tip899"), sig44Child) {
+		t.Fatalf("MLDSA44 derived child signature failed circl mldsa44.Verify")
 	}
 }
 
@@ -327,7 +370,8 @@ func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
 	var dkgSID [32]byte
 	dkgSID[0] = 0x81
 	shares := runFullDKG(t, MLDSA65Default, walletID, dkgSID, [3][]byte{nil, nil, nil})
-	matA := fips204.ExpandA(shares[0].Rho)
+	sc := fips204.MLDSA65
+	matA := sc.ExpandA(shares[0].Rho)
 
 	msg := []byte("r302-slot-fallback-msg")
 	guards := makeThreeGuards()
@@ -364,25 +408,29 @@ func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
 				}
 				// Deterministically force slot 0 to a valid compliant mask with high hint count
 				// (||y2||_2 ≈ 352,727 <= 400,000, weighted L2 << R, y2_agg ≈ +27,000 -> weight(h) > 55).
-				var y1 ring.IntVecL
-				for a := 0; a < ring.L; a++ {
+				y1 := ring.NewIntVec(sc.L)
+				for a := 0; a < sc.L; a++ {
 					for u := 0; u < ring.N; u++ {
 						y1[a][u] = int32((sessNum*31+uint64(batch)*17+uint64(i)*7+uint64(a)*13+uint64(u))%2001) - 1000
 					}
 				}
-				var y2 ring.IntVecK
-				for b := 0; b < ring.K; b++ {
+				y2 := ring.NewIntVec(sc.K)
+				for b := 0; b < sc.K; b++ {
 					for u := 0; u < ring.N; u++ {
 						y2[b][u] = 9000
 					}
 				}
 				sess[i].slots[0].y1 = y1
 				sess[i].slots[0].y2 = y2
-				clear(sess[i].slots[0].delta1[:])
-				clear(sess[i].slots[0].delta2[:])
+				for a := range sess[i].slots[0].delta1 {
+					clear(sess[i].slots[0].delta1[a][:])
+				}
+				for b := range sess[i].slots[0].delta2 {
+					clear(sess[i].slots[0].delta2[b][:])
+				}
 				sess[i].slots[0].w = computePublicT(matA, y1, y2)
 				sess[i].peerW[0][i] = sess[i].slots[0].w
-				packedW := fips204.PackModQ(sess[i].slots[0].w)
+				packedW := sc.PackModQ(sess[i].slots[0].w)
 				com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
 				sess[i].comW[0][i] = com
 				copy(m.Payload[4:4+64], com[:])
@@ -437,13 +485,13 @@ func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
 					zeroizeAll()
 					t.Fatalf("sess=%d batch=%d party signature mismatch", sessNum, batch)
 				}
-				if !mldsa65.Verify(sess[0].circlPK, msg, nil, sigs[0]) {
+				if !mldsa65.Verify(sess[0].circlPK65, msg, nil, sigs[0]) {
 					zeroizeAll()
 					t.Fatalf("signature failed circl Verify")
 				}
 				zeroizeAll()
-				if slot0HW > ring.Omega {
-					t.Logf("verified slot 0 hint rejection (weight=%d > %d) and combiner fallback at session=%d batch=%d", slot0HW, ring.Omega, sessNum, batch)
+				if slot0HW > sc.Omega {
+					t.Logf("verified slot 0 hint rejection (weight=%d > %d) and combiner fallback at session=%d batch=%d", slot0HW, sc.Omega, sessNum, batch)
 					return
 				}
 				break
@@ -451,12 +499,13 @@ func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
 		}
 		zeroizeAll()
 	}
-	t.Fatalf("did not observe slot 0 hint > %d fallback within %d sessions", ring.Omega, maxSessions)
+	t.Fatalf("did not observe slot 0 hint > %d fallback within %d sessions", sc.Omega, maxSessions)
 }
 
 func countSlotHints(s0, s1, s2 *signSession, slot int) int {
+	sc := s0.params.scheme
 	var z1Max int64
-	for a := 0; a < ring.L; a++ {
+	for a := 0; a < sc.L; a++ {
 		for u := 0; u < ring.N; u++ {
 			sum := int64(s0.myZ1[slot][a][u]) + int64(s1.myZ1[slot][a][u]) + int64(s2.myZ1[slot][a][u])
 			if sum < 0 {
@@ -467,41 +516,46 @@ func countSlotHints(s0, s1, s2 *signSession, slot int) int {
 			}
 		}
 	}
-	if z1Max >= ring.Gamma1-ring.Beta {
+	if z1Max >= int64(sc.Gamma1-sc.Beta) {
 		return -1
 	}
 	hw := 0
-	for b := 0; b < ring.K; b++ {
+	for b := 0; b < sc.K; b++ {
 		ct0 := ring.NegacyclicMulInt(s0.cBall[slot], s0.share.T0[b])
 		for u := 0; u < ring.N; u++ {
 			z2Sum := int64(s0.myZ2[slot][b][u]) + int64(s1.myZ2[slot][b][u]) + int64(s2.myZ2[slot][b][u])
 			f := z2Sum - int64(ct0[u])
-			if f > ring.Gamma2 || f < -ring.Gamma2 {
+			if f > int64(sc.Gamma2) || f < -int64(sc.Gamma2) {
 				return -1
 			}
 			z0 := ring.ModQ64(int64(s0.w0[slot][b][u]) - f)
-			hw += int(fips204.MakeHintFromLowBits(z0, s0.w1[slot][b][u]))
+			hw += int(sc.MakeHintFromLowBits(z0, s0.w1[slot][b][u]))
 		}
 	}
 	return hw
 }
 
-// buildCustomR3Payload replaces Round 1..3 payloads for a malicious party with valid algebraic
+// runSingleBatchWithCustomPartyMasks replaces Round 1..3 payloads for a malicious party with valid algebraic
 // commitments to custom (y1, y2) and computed z = y + c*s, exercising per-party & telemetry paths.
 func runSingleBatchWithCustomPartyMasks(
 	t *testing.T,
 	shares [3]*KeyShare,
 	msg []byte,
 	customMask map[int]struct {
-		y1 ring.IntVecL
-		y2 ring.IntVecK
+		y1 ring.IntVec
+		y2 ring.IntVec
 	},
-) (sig []byte, retry bool, err error, p1Sess SignSession) {
+) (sig []byte, retry bool, err error, p1Sess SignSession, peerZ2ForTelemetry [2]ring.IntVec) {
 	t.Helper()
 	var sid [32]byte
 	_, _ = rand.Read(sid[:])
 	guards := makeThreeGuards()
-	matA := fips204.ExpandA(shares[0].Rho)
+	params, err := GetParams(shares[0].Profile)
+	if err != nil {
+		t.Fatalf("GetParams: %v", err)
+	}
+	sc := params.scheme
+	matA := sc.ExpandA(shares[0].Rho)
 
 	var sess [3]*signSession
 	for i := 0; i < 3; i++ {
@@ -516,14 +570,25 @@ func runSingleBatchWithCustomPartyMasks(
 	for i := 0; i < 3; i++ {
 		r1[i], _ = sess[i].StartBatch()
 		if cm, ok := customMask[i]; ok {
-			// Replace slot 0 (and mark all remaining slots 1..K-1 rejected in R3 so Finalize hits slot 0!)
-			sess[i].slots[0].y1 = cm.y1
-			sess[i].slots[0].y2 = cm.y2
-			clear(sess[i].slots[0].delta1[:])
-			clear(sess[i].slots[0].delta2[:])
-			sess[i].slots[0].w = computePublicT(matA, cm.y1, cm.y2)
+			y1 := cm.y1
+			if len(y1) == 0 {
+				y1 = ring.NewIntVec(sc.L)
+			}
+			y2 := cm.y2
+			if len(y2) == 0 {
+				y2 = ring.NewIntVec(sc.K)
+			}
+			sess[i].slots[0].y1 = ring.CloneIntVec(y1)
+			sess[i].slots[0].y2 = ring.CloneIntVec(y2)
+			for a := range sess[i].slots[0].delta1 {
+				clear(sess[i].slots[0].delta1[a][:])
+			}
+			for b := range sess[i].slots[0].delta2 {
+				clear(sess[i].slots[0].delta2[b][:])
+			}
+			sess[i].slots[0].w = computePublicT(matA, y1, y2)
 			sess[i].peerW[0][i] = sess[i].slots[0].w
-			packedW := fips204.PackModQ(sess[i].slots[0].w)
+			packedW := sc.PackModQ(sess[i].slots[0].w)
 			com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
 			sess[i].comW[0][i] = com
 			copy(r1[i].Payload[4:4+64], com[:])
@@ -546,42 +611,49 @@ func runSingleBatchWithCustomPartyMasks(
 			t.Fatalf("AdvanceRound3(p=%d): %v", i+1, e)
 		}
 		if cm, ok := customMask[i]; ok {
-			// Forge Round 3 frame honoring exact z = y + c*s for slot 0 and forced Accepted=true,
-			// with slots 1..K-1 forced Accepted=false so Finalize reaches slot 0 deterministically.
 			c0 := sess[i].cBall[0]
-			var z1 ring.IntVecL
-			var z2 ring.IntVecK
-			for a := 0; a < ring.L; a++ {
+			z1 := ring.NewIntVec(sc.L)
+			z2 := ring.NewIntVec(sc.K)
+			for a := 0; a < sc.L; a++ {
+				var base int32
+				_ = base
 				cs1 := ring.NegacyclicMulInt(c0, shares[i].s1Share[a])
 				for u := 0; u < ring.N; u++ {
-					z1[a][u] = cm.y1[a][u] + cs1[u]
+					var yVal int32
+					if len(cm.y1) == sc.L {
+						yVal = cm.y1[a][u]
+					}
+					z1[a][u] = yVal + cs1[u]
 				}
 			}
-			for b := 0; b < ring.K; b++ {
+			for b := 0; b < sc.K; b++ {
 				cs2 := ring.NegacyclicMulInt(c0, shares[i].s2Share[b])
 				for u := 0; u < ring.N; u++ {
-					z2[b][u] = cm.y2[b][u] + cs2[u]
+					var yVal int32
+					if len(cm.y2) == sc.K {
+						yVal = cm.y2[b][u]
+					}
+					z2[b][u] = yVal + cs2[u]
 				}
+			}
+			if i == 1 || i == 2 {
+				peerZ2ForTelemetry[i-1] = ring.CloneIntVec(z2)
 			}
 			var buf []byte
 			buf = appendUint32BE(buf, sess[i].batch)
 			buf = append(buf, 1)
-			buf = appendIntVecLLE(buf, z1)
-			buf = appendIntVecKLE(buf, z2)
+			buf = appendIntVecLE(buf, z1)
+			buf = appendIntVecLE(buf, z2)
 			for slotIdx := 1; slotIdx < int(sess[i].params.ParallelSlots); slotIdx++ {
 				buf = append(buf, 0)
 			}
 			m.Payload = buf
-		} else if i == 0 {
-			// Also force Party 1 honest slot 0 mask to small y=0 if needed? No, honest R2 was already revealed!
-			// To ensure Party 1 accepts slot 0, zero out Party 1's slot 0 y before R1? We didn't need to—honest party accepts ~31.9% of batches;
-			// caller loops until honest party(s) accept slot 0!
 		}
 		r3[i] = m
 	}
 
 	sig, retry, err = sess[0].Finalize([2]RoundMessage{r3[1], r3[2]})
-	return sig, retry, err, sess[0]
+	return sig, retry, err, sess[0], peerZ2ForTelemetry
 }
 
 func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) {
@@ -654,15 +726,16 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 		{name: "tampered_z1_algebraic", z1Delta: 1, withValid: false},
 		{name: "exceeds_650000_cap", z1Delta: 650001, withValid: true},
 	} {
-		var spikeY1 ring.IntVecL
+		sc65 := fips204.MLDSA65
+		spikeY1 := ring.NewIntVec(sc65.L)
 		if tc.withValid {
 			spikeY1[0][0] = 650100 // valid commitment w, exceeds Z1InfCap=650000 -> IdentifiableAbort(Party2)
 		}
 		var err error
 		if tc.withValid {
-			_, _, err, _ = runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
-				y1 ring.IntVecL
-				y2 ring.IntVecK
+			_, _, err, _, _ = runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+				y1 ring.IntVec
+				y2 ring.IntVec
 			}{
 				0: {},
 				1: {y1: spikeY1},
@@ -673,20 +746,24 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 			var sid [32]byte
 			sid[0] = 0x95
 			guards := makeThreeGuards()
-			matA := fips204.ExpandA(shares[0].Rho)
+			matA := sc65.ExpandA(shares[0].Rho)
 			var ts [3]*signSession
 			var r1, r2, r3 [3]RoundMessage
 			for i := 0; i < 3; i++ {
 				s, _ := NewPureSignSession(shares[i], sid, msg, nil, guards[i])
 				ts[i] = s.(*signSession)
 				r1[i], _ = ts[i].StartBatch()
-				clear(ts[i].slots[0].y1[:])
-				clear(ts[i].slots[0].y2[:])
-				clear(ts[i].slots[0].delta1[:])
-				clear(ts[i].slots[0].delta2[:])
+				ring.ZeroizeIntVec(ts[i].slots[0].y1)
+				ring.ZeroizeIntVec(ts[i].slots[0].y2)
+				for a := range ts[i].slots[0].delta1 {
+					clear(ts[i].slots[0].delta1[a][:])
+				}
+				for b := range ts[i].slots[0].delta2 {
+					clear(ts[i].slots[0].delta2[b][:])
+				}
 				ts[i].slots[0].w = computePublicT(matA, ts[i].slots[0].y1, ts[i].slots[0].y2)
 				ts[i].peerW[0][i] = ts[i].slots[0].w
-				pw := fips204.PackModQ(ts[i].slots[0].w)
+				pw := sc65.PackModQ(ts[i].slots[0].w)
 				c := ts[i].comWForSlot(0, 0, ts[i].share.PartyID, ts[i].slots[0].salt[:], pw)
 				ts[i].comW[0][i] = c
 				copy(r1[i].Payload[4:4+64], c[:])
@@ -710,8 +787,9 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 	// 3. Full-budget flat-z2 (||z2||_2 ~ 478k > 400,000, |z2_j| ~ 12,200 << 110,000, valid algebraic commitment):
 	//    MUST trigger IdentifiableAbortError(Party2)!
 	{
-		var flatY2 ring.IntVecK
-		for b := 0; b < ring.K; b++ {
+		sc65 := fips204.MLDSA65
+		flatY2 := ring.NewIntVec(sc65.K)
+		for b := 0; b < sc65.K; b++ {
 			for u := 0; u < ring.N; u++ {
 				if (b*ring.N+u)%2 == 0 {
 					flatY2[b][u] = 12200
@@ -722,9 +800,9 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 		}
 		var abortErr *IdentifiableAbortError
 		for try := 0; try < 20; try++ {
-			_, _, err, _ := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
-				y1 ring.IntVecL
-				y2 ring.IntVecK
+			_, _, err, _, _ := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+				y1 ring.IntVec
+				y2 ring.IntVec
 			}{
 				0: {}, // force Party 1 slot 0 accepted with y=0 so slot 0 reaches Finalize per-party check!
 				1: {y2: flatY2},
@@ -742,11 +820,11 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 	// 4. Compliant z1 spike (y1[0][0] = 600,000 -> |z1| <= 650,000, ||z1||_{nu,2} <= 100,000 << R, valid algebraic commitment):
 	//    Passes per-party checks, causes global z1_inf rejection, emits SuspectEvidence{Reason: "z1_inf", Coord: 0}!
 	{
-		var spikeY1 ring.IntVecL
+		spikeY1 := ring.NewIntVec(fips204.MLDSA65.L)
 		spikeY1[0][0] = 600000
-		_, retry, err, p1Sess := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
-			y1 ring.IntVecL
-			y2 ring.IntVecK
+		_, retry, err, p1Sess, _ := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+			y1 ring.IntVec
+			y2 ring.IntVec
 		}{
 			0: {},
 			1: {y1: spikeY1},
@@ -771,8 +849,9 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 	// 5. Colluding aligned-sign z2 within 400,000 cap (||z2||_2 ~ 352k <= 400k, identical signs from Party 2 & Party 3):
 	//    Passes per-party checks, emits SuspectEvidence{Reason: "z2_corr", Z2Corr > 0.3} in Party 1!
 	{
-		var alignedY2 ring.IntVecK
-		for b := 0; b < ring.K; b++ {
+		sc65 := fips204.MLDSA65
+		alignedY2 := ring.NewIntVec(sc65.K)
+		for b := 0; b < sc65.K; b++ {
 			for u := 0; u < ring.N; u++ {
 				if (b+u)%2 == 0 {
 					alignedY2[b][u] = 9000
@@ -781,9 +860,9 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 				}
 			}
 		}
-		_, _, err, p1Sess := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
-			y1 ring.IntVecL
-			y2 ring.IntVecK
+		_, _, err, p1Sess, _ := runSingleBatchWithCustomPartyMasks(t, shares, msg, map[int]struct {
+			y1 ring.IntVec
+			y2 ring.IntVec
 		}{
 			0: {},
 			1: {y2: alignedY2},
@@ -866,7 +945,7 @@ func TestSignPerKeySequentialLease(t *testing.T) {
 	// 5. After A.Zeroize(), new session B succeeds end-to-end and frees lease upon Finalize completion (before B.Zeroize()).
 	sessA.Zeroize()
 	sigB := runFullSignPure(t, shares, [3]SessionGuard{sharedGuard, NewInMemoryGuard(), NewInMemoryGuard()}, sidB, msg, nil)
-	if len(sigB) != fips204.SignatureSize {
+	if len(sigB) != fips204.MLDSA65.SignatureSize {
 		t.Fatalf("invalid sigB length %d", len(sigB))
 	}
 
@@ -958,29 +1037,10 @@ func TestSignPerKeySequentialLease(t *testing.T) {
 func assertClosedLoopAllThreeChecks(t *testing.T, label string, shares [3]*KeyShare) {
 	t.Helper()
 
-	// Check 1: Combine -> 4032B standard FIPS 204 SK -> circl UnmarshalBinary -> Public() == shares[0].PK bit-for-bit.
 	skStd, err := CombineExportStandardPrivateKey(shares)
 	if err != nil {
 		t.Fatalf("%s CombineExportStandardPrivateKey: %v", label, err)
 	}
-	var skCircl mldsa65.PrivateKey
-	if err := skCircl.UnmarshalBinary(skStd[:]); err != nil {
-		t.Fatalf("%s circl PrivateKey.UnmarshalBinary: %v", label, err)
-	}
-	exportedPK := skCircl.Public().(*mldsa65.PublicKey)
-	exportedPKBytes, err := exportedPK.MarshalBinary()
-	if err != nil {
-		t.Fatalf("%s exportedPK.MarshalBinary: %v", label, err)
-	}
-	if !bytes.Equal(exportedPKBytes, shares[0].PK[:]) {
-		t.Fatalf("%s Check 1 failed: exported SK public key != MPC PK", label)
-	}
-
-	var mpcPK mldsa65.PublicKey
-	if err := mpcPK.UnmarshalBinary(shares[0].PK[:]); err != nil {
-		t.Fatalf("%s mpcPK.UnmarshalBinary: %v", label, err)
-	}
-
 	msg := []byte("three-way closed-loop verification: " + label)
 	ctx := []byte("closed-loop-ctx")
 	mu, err := fips204.ComputeMu(shares[0].TR, msg, ctx)
@@ -988,27 +1048,81 @@ func assertClosedLoopAllThreeChecks(t *testing.T, label string, shares [3]*KeySh
 		t.Fatalf("%s ComputeMu: %v", label, err)
 	}
 
-	// Check 2 (Forward): unmodified circl SignTo with exported SK -> MPC PK Verify() & VerifyMu().
-	var circlSig [mldsa65.SignatureSize]byte
-	if err := mldsa65.SignTo(&skCircl, msg, ctx, false, circlSig[:]); err != nil {
-		t.Fatalf("%s Check 2 circl SignTo: %v", label, err)
-	}
-	if !mldsa65.Verify(&mpcPK, msg, ctx, circlSig[:]) {
-		t.Fatalf("%s Check 2 failed: circl signature rejected by MPC PK", label)
-	}
-	if !fips204.VerifyMu(shares[0].PK[:], mu, circlSig[:]) {
-		t.Fatalf("%s Check 2 failed: circl signature rejected by VerifyMu", label)
-	}
-
-	// Check 3 (Reverse): 3-of-3 MPC Sign -> exported sk.Public() Verify() & VerifyMu().
-	var signSID [32]byte
-	_, _ = rand.Read(signSID[:])
-	mpcSig := runFullSignPure(t, shares, makeThreeGuards(), signSID, msg, ctx)
-	if !mldsa65.Verify(exportedPK, msg, ctx, mpcSig) {
-		t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by exported sk.Public()", label)
-	}
-	if !fips204.VerifyMu(exportedPKBytes, mu, mpcSig) {
-		t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by VerifyMu", label)
+	switch shares[0].Profile {
+	case MLDSA44:
+		var skCircl mldsa44.PrivateKey
+		if err := skCircl.UnmarshalBinary(skStd); err != nil {
+			t.Fatalf("%s circl mldsa44 PrivateKey.UnmarshalBinary: %v", label, err)
+		}
+		exportedPK := skCircl.Public().(*mldsa44.PublicKey)
+		exportedPKBytes, err := exportedPK.MarshalBinary()
+		if err != nil {
+			t.Fatalf("%s exportedPK.MarshalBinary: %v", label, err)
+		}
+		if !bytes.Equal(exportedPKBytes, shares[0].PK) {
+			t.Fatalf("%s Check 1 failed: exported SK public key != MPC PK", label)
+		}
+		var mpcPK mldsa44.PublicKey
+		if err := mpcPK.UnmarshalBinary(shares[0].PK); err != nil {
+			t.Fatalf("%s mpcPK.UnmarshalBinary: %v", label, err)
+		}
+		var circlSig [mldsa44.SignatureSize]byte
+		if err := mldsa44.SignTo(&skCircl, msg, ctx, false, circlSig[:]); err != nil {
+			t.Fatalf("%s Check 2 circl SignTo: %v", label, err)
+		}
+		if !mldsa44.Verify(&mpcPK, msg, ctx, circlSig[:]) {
+			t.Fatalf("%s Check 2 failed: circl signature rejected by MPC PK", label)
+		}
+		if !fips204.MLDSA44.VerifyMu(shares[0].PK, mu, circlSig[:]) {
+			t.Fatalf("%s Check 2 failed: circl signature rejected by VerifyMu", label)
+		}
+		var signSID [32]byte
+		_, _ = rand.Read(signSID[:])
+		mpcSig := runFullSignPure(t, shares, makeThreeGuards(), signSID, msg, ctx)
+		if !mldsa44.Verify(exportedPK, msg, ctx, mpcSig) {
+			t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by exported sk.Public()", label)
+		}
+		if !fips204.MLDSA44.VerifyMu(exportedPKBytes, mu, mpcSig) {
+			t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by VerifyMu", label)
+		}
+	case MLDSA65Default, MLDSA65ExportCompat:
+		var skCircl mldsa65.PrivateKey
+		if err := skCircl.UnmarshalBinary(skStd); err != nil {
+			t.Fatalf("%s circl mldsa65 PrivateKey.UnmarshalBinary: %v", label, err)
+		}
+		exportedPK := skCircl.Public().(*mldsa65.PublicKey)
+		exportedPKBytes, err := exportedPK.MarshalBinary()
+		if err != nil {
+			t.Fatalf("%s exportedPK.MarshalBinary: %v", label, err)
+		}
+		if !bytes.Equal(exportedPKBytes, shares[0].PK) {
+			t.Fatalf("%s Check 1 failed: exported SK public key != MPC PK", label)
+		}
+		var mpcPK mldsa65.PublicKey
+		if err := mpcPK.UnmarshalBinary(shares[0].PK); err != nil {
+			t.Fatalf("%s mpcPK.UnmarshalBinary: %v", label, err)
+		}
+		var circlSig [mldsa65.SignatureSize]byte
+		if err := mldsa65.SignTo(&skCircl, msg, ctx, false, circlSig[:]); err != nil {
+			t.Fatalf("%s Check 2 circl SignTo: %v", label, err)
+		}
+		if !mldsa65.Verify(&mpcPK, msg, ctx, circlSig[:]) {
+			t.Fatalf("%s Check 2 failed: circl signature rejected by MPC PK", label)
+		}
+		if !fips204.MLDSA65.VerifyMu(shares[0].PK, mu, circlSig[:]) {
+			t.Fatalf("%s Check 2 failed: circl signature rejected by VerifyMu", label)
+		}
+		var signSID [32]byte
+		_, _ = rand.Read(signSID[:])
+		mpcSig := runFullSignPure(t, shares, makeThreeGuards(), signSID, msg, ctx)
+		if !mldsa65.Verify(exportedPK, msg, ctx, mpcSig) {
+			t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by exported sk.Public()", label)
+		}
+		if !fips204.MLDSA65.VerifyMu(exportedPKBytes, mu, mpcSig) {
+			t.Fatalf("%s Check 3 failed: 3-of-3 MPC signature rejected by VerifyMu", label)
+		}
+	default:
+		t.Fatalf("unsupported profile %d", shares[0].Profile)
 	}
 }
 
@@ -1030,7 +1144,7 @@ func TestThreeWayCirclClosedLoop_ExportCompatAndModeB(t *testing.T) {
 	expChild := runFullDerive(t, expRoot, []uint32{44, 60, 0}, sidChild)
 	assertClosedLoopAllThreeChecks(t, "ExportCompat-Child", expChild)
 
-	// 3. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 4032B round-trip parity.
+	// 3. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 4032B round-trip parity (MLDSA65Default).
 	var dealerSeed [32]byte
 	dealerSeed[0] = 0xB3
 	dealerSeed[31] = 0x7E
@@ -1039,40 +1153,192 @@ func TestThreeWayCirclClosedLoop_ExportCompatAndModeB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skOrigCircl.MarshalBinary: %v", err)
 	}
-	modeBShares, err := SplitFromSeed(dealerSeed, walletID)
+	modeBShares, err := SplitFromSeed(MLDSA65Default, dealerSeed, walletID)
 	if err != nil {
-		t.Fatalf("SplitFromSeed: %v", err)
+		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
 	}
 	skExported, err := CombineExportStandardPrivateKey(modeBShares)
 	if err != nil {
-		t.Fatalf("CombineExportStandardPrivateKey(ModeB): %v", err)
+		t.Fatalf("CombineExportStandardPrivateKey(ModeB65): %v", err)
 	}
-	if !bytes.Equal(skExported[:], skOrigBytes) {
-		t.Fatalf("ModeB round-trip SK != original 4032B SK")
+	if !bytes.Equal(skExported, skOrigBytes) {
+		t.Fatalf("ModeB65 round-trip SK != original 4032B SK")
 	}
-	assertClosedLoopAllThreeChecks(t, "ModeB-Import", modeBShares)
+	assertClosedLoopAllThreeChecks(t, "ModeB65-Import", modeBShares)
 
-	// 4. MLDSA65Default exceeds Eta=4 for standard 4032B export (ErrExceedsStandardEta),
-	//    while 3-of-3 MPC signatures on that exact key still verify via unmodified circl.
+	// 3b. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 2560B round-trip parity (MLDSA44).
+	_, skOrig44 := mldsa44.NewKeyFromSeed(&dealerSeed)
+	skOrig44Bytes, err := skOrig44.MarshalBinary()
+	if err != nil {
+		t.Fatalf("skOrig44.MarshalBinary: %v", err)
+	}
+	modeB44Shares, err := SplitFromSeed(MLDSA44, dealerSeed, walletID)
+	if err != nil {
+		t.Fatalf("SplitFromSeed(MLDSA44): %v", err)
+	}
+	sk44Exported, err := CombineExportStandardPrivateKey(modeB44Shares)
+	if err != nil {
+		t.Fatalf("CombineExportStandardPrivateKey(ModeB44): %v", err)
+	}
+	if !bytes.Equal(sk44Exported, skOrig44Bytes) {
+		t.Fatalf("ModeB44 round-trip SK != original 2560B SK")
+	}
+	assertClosedLoopAllThreeChecks(t, "ModeB44-Import", modeB44Shares)
+
+	// 4. MLDSA65Default & MLDSA44 DKG exceed standard Eta (ErrExceedsStandardEta),
+	//    while 3-of-3 MPC signatures on those exact keys still verify via unmodified circl.
 	var sidDef [32]byte
 	sidDef[0] = 0xB4
 	defShares := runFullDKG(t, MLDSA65Default, walletID, sidDef, [3][]byte{s1, s2, s3})
-	_, s1Agg, s2Agg, _, err := combineAndVerifyShares(defShares)
+	_, _, s1Agg, s2Agg, _, err := combineAndVerifyShares(defShares)
 	if err != nil {
 		t.Fatalf("combineAndVerifyShares(Default): %v", err)
 	}
-	if ring.InfNormIntVecL(s1Agg) <= ring.Eta && ring.InfNormIntVecK(s2Agg) <= ring.Eta {
+	if ring.InfNormIntVec(s1Agg) <= int64(fips204.MLDSA65.Eta) && ring.InfNormIntVec(s2Agg) <= int64(fips204.MLDSA65.Eta) {
 		t.Fatalf("expected MLDSA65Default aggregated secret to exceed Eta=4")
 	}
 	if _, err := CombineExportStandardPrivateKey(defShares); !errors.Is(err, ErrExceedsStandardEta) {
 		t.Fatalf("CombineExportStandardPrivateKey(Default) err = %v, want ErrExceedsStandardEta", err)
 	}
 	var pkDef mldsa65.PublicKey
-	_ = pkDef.UnmarshalBinary(defShares[0].PK[:])
+	_ = pkDef.UnmarshalBinary(defShares[0].PK)
 	var defSignSID [32]byte
 	defSignSID[0] = 0xB5
 	defSig := runFullSignPure(t, defShares, makeThreeGuards(), defSignSID, []byte("default-msg"), []byte("default-ctx"))
 	if !mldsa65.Verify(&pkDef, []byte("default-msg"), []byte("default-ctx"), defSig) {
 		t.Fatalf("Default 3-of-3 signature failed circl Verify")
+	}
+
+	sidDef[0] = 0xB6
+	m44Shares := runFullDKG(t, MLDSA44, walletID, sidDef, [3][]byte{s1, s2, s3})
+	_, _, s1Agg44, s2Agg44, _, err := combineAndVerifyShares(m44Shares)
+	if err != nil {
+		t.Fatalf("combineAndVerifyShares(MLDSA44): %v", err)
+	}
+	if ring.InfNormIntVec(s1Agg44) <= int64(fips204.MLDSA44.Eta) && ring.InfNormIntVec(s2Agg44) <= int64(fips204.MLDSA44.Eta) {
+		t.Fatalf("expected MLDSA44 DKG aggregated secret to exceed Eta=2")
+	}
+	if _, err := CombineExportStandardPrivateKey(m44Shares); !errors.Is(err, ErrExceedsStandardEta) {
+		t.Fatalf("CombineExportStandardPrivateKey(MLDSA44) err = %v, want ErrExceedsStandardEta", err)
+	}
+	var pk44 mldsa44.PublicKey
+	_ = pk44.UnmarshalBinary(m44Shares[0].PK)
+	defSignSID[0] = 0xB7
+	m44Sig := runFullSignPure(t, m44Shares, makeThreeGuards(), defSignSID, []byte("m44-msg"), []byte("m44-ctx"))
+	if !mldsa44.Verify(&pk44, []byte("m44-msg"), []byte("m44-ctx"), m44Sig) {
+		t.Fatalf("MLDSA44 DKG 3-of-3 signature failed circl mldsa44.Verify")
+	}
+}
+
+func centeredPearsonForTest(a, b ring.IntVec) float64 {
+	d2 := float64(len(a) * ring.N)
+	var sumA, sumB float64
+	for c := range a {
+		for u := 0; u < ring.N; u++ {
+			sumA += float64(a[c][u])
+			sumB += float64(b[c][u])
+		}
+	}
+	meanA := sumA / d2
+	meanB := sumB / d2
+	var cov, varA, varB float64
+	for c := range a {
+		for u := 0; u < ring.N; u++ {
+			da := float64(a[c][u]) - meanA
+			db := float64(b[c][u]) - meanB
+			cov += da * db
+			varA += da * da
+			varB += db * db
+		}
+	}
+	denom := math.Sqrt(varA) * math.Sqrt(varB)
+	if denom == 0 {
+		return 0
+	}
+	return cov / denom
+}
+
+func TestSign44P201_ConstantBiasTelemetryAndMaxCapCosineOverflow(t *testing.T) {
+	// 1. 44-P2-01 mandatory constant-bias regression fixture on ML-DSA-44:
+	//    Party 2 and Party 3 set y1 = 0, y2 = 8094 * 1 (||y2||_2 = 259,008, ||z2||_2 <= 259,588 < 260,000),
+	//    valid algebraic commitments. Per-party checks pass (no IdentifiableAbort), centered Pearson < 0.3,
+	//    and upgraded uncentered cosine "z2_corr" telemetry fires (> 0.99)!
+	walletID := []byte("44-p2-01-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0xE1
+	s1 := bytes.Repeat([]byte{0x71}, 32)
+	s2 := bytes.Repeat([]byte{0x72}, 32)
+	s3 := bytes.Repeat([]byte{0x73}, 32)
+	shares := runFullDKG(t, MLDSA44, walletID, dkgSID, [3][]byte{s1, s2, s3})
+
+	sc44 := fips204.MLDSA44
+	biasY2 := ring.NewIntVec(sc44.K)
+	for b := 0; b < sc44.K; b++ {
+		for u := 0; u < ring.N; u++ {
+			biasY2[b][u] = 8094
+		}
+	}
+
+	_, _, err, p1Sess, peerZ2 := runSingleBatchWithCustomPartyMasks(t, shares, []byte("44-p2-01-constant-bias"), map[int]struct {
+		y1 ring.IntVec
+		y2 ring.IntVec
+	}{
+		0: {},
+		1: {y2: biasY2},
+		2: {y2: biasY2},
+	})
+	if err != nil {
+		t.Fatalf("44-P2-01 constant-bias attack triggered unexpected error (expected compliant telemetry only): %v", err)
+	}
+	pearson := centeredPearsonForTest(peerZ2[0], peerZ2[1])
+	if pearson >= 0.3 {
+		t.Fatalf("expected centered Pearson < 0.3 on shared constant bias, got %v", pearson)
+	}
+	events := p1Sess.SuspectEvents()
+	foundZ2Corr := false
+	for _, ev := range events {
+		if ev.Batch == 0 && ev.Slot == 0 && ev.Reason == "z2_corr" && ev.Z2Corr > 0.99 {
+			foundZ2Corr = true
+			break
+		}
+	}
+	if !foundZ2Corr {
+		t.Fatalf("expected SuspectEvidence{Reason: z2_corr, Z2Corr > 0.99}, got %+v (centered Pearson was %.4f)", events, pearson)
+	}
+
+	// 2. OP7-P2-2 max-cap overflow test on uncenteredCosineZ2:
+	//    Saturate vectors near Z2InfCap / Z2L2Cap (normA2 * normB2 ~ 1e20..1e22 >> math.MaxInt64)
+	//    across both k=4 (ML-DSA-44) and k=6 (ML-DSA-65), plus zero and opposite-sign boundary cases.
+	for _, tc := range []struct {
+		name  string
+		k     int
+		coeff int32
+	}{
+		{"MLDSA44_InfCap82500", 4, 82500},      // sumSq = 1024 * 82500^2 ~ 6.97e12; normSq^2 ~ 4.86e25 >> 2^63-1
+		{"MLDSA65_InfCap110000", 6, 110000},    // sumSq = 1536 * 110000^2 ~ 1.86e13; normSq^2 ~ 3.45e26 >> 2^63-1
+		{"MLDSA44_L2CapConstant8125", 4, 8125}, // ||z2||_2 = 260,000 exact Z2L2Cap
+	} {
+		a := ring.NewIntVec(tc.k)
+		b := ring.NewIntVec(tc.k)
+		negB := ring.NewIntVec(tc.k)
+		for i := 0; i < tc.k; i++ {
+			for u := 0; u < ring.N; u++ {
+				a[i][u] = tc.coeff
+				b[i][u] = tc.coeff
+				negB[i][u] = -tc.coeff
+			}
+		}
+		same := uncenteredCosineZ2(a, b)
+		if math.IsNaN(same) || math.IsInf(same, 0) || math.Abs(same-1.0) > 1e-12 {
+			t.Fatalf("%s uncenteredCosineZ2(a, a) = %v, want 1.0 (finite)", tc.name, same)
+		}
+		opp := uncenteredCosineZ2(a, negB)
+		if math.IsNaN(opp) || math.IsInf(opp, 0) || math.Abs(opp+1.0) > 1e-12 {
+			t.Fatalf("%s uncenteredCosineZ2(a, -a) = %v, want -1.0 (finite)", tc.name, opp)
+		}
+		zeroVec := ring.NewIntVec(tc.k)
+		if z := uncenteredCosineZ2(a, zeroVec); z != 0 {
+			t.Fatalf("%s uncenteredCosineZ2(a, 0) = %v, want 0", tc.name, z)
+		}
 	}
 }

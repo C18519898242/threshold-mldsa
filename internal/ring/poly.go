@@ -1,31 +1,78 @@
 // Package ring implements exact Z_q, integer, NTT, frozen 512-point FFT spectral
-// screening, and SHAKE256-XOF share sampling primitives for Threshold ML-DSA-65.
+// screening, and SHAKE256-XOF share sampling primitives for Threshold ML-DSA.
 package ring
 
+import "fmt"
+
 const (
-	Q      = 8380417
-	N      = 256
-	K      = 6
-	L      = 5
-	D      = 13
-	Eta    = 4
-	Tau    = 49
-	Beta   = Tau * Eta // 196
-	Gamma1 = 1 << 19   // 524288
-	Gamma2 = (Q - 1) / 32
-	Alpha  = 2 * Gamma2 // 523776
-	Omega  = 55
+	Q = 8380417
+	N = 256
+	D = 13
 )
 
 type (
 	Poly    [N]uint32 // canonical coefficients in [0, Q)
 	IntPoly [N]int32  // exact signed integer coefficients
-	VecK    [K]Poly
-	VecL    [L]Poly
-	IntVecK [K]IntPoly
-	IntVecL [L]IntPoly
-	Mat     [K][L]Poly // A matrix in NTT domain
+	Vec     []Poly    // variable-length vector of canonical mod-Q polynomials
+	IntVec  []IntPoly // variable-length vector of exact integer polynomials
+	Mat     [][]Poly  // k x l matrix in NTT domain
 )
+
+// NewVec allocates a zeroed Vec of length n.
+func NewVec(n int) Vec {
+	return make(Vec, n)
+}
+
+// NewIntVec allocates a zeroed IntVec of length n.
+func NewIntVec(n int) IntVec {
+	return make(IntVec, n)
+}
+
+// CloneVec returns a deep copy of v.
+func CloneVec(v Vec) Vec {
+	if v == nil {
+		return nil
+	}
+	out := make(Vec, len(v))
+	copy(out, v)
+	return out
+}
+
+// CloneIntVec returns a deep copy of v.
+func CloneIntVec(v IntVec) IntVec {
+	if v == nil {
+		return nil
+	}
+	out := make(IntVec, len(v))
+	copy(out, v)
+	return out
+}
+
+// VecEqual reports whether two Vec values have equal length and identical coefficients.
+func VecEqual(a, b Vec) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// IntVecEqual reports whether two IntVec values have equal length and identical coefficients.
+func IntVecEqual(a, b IntVec) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // ModQ reduces a signed int32 canonically into [0, Q).
 func ModQ(x int32) uint32 {
@@ -78,9 +125,13 @@ func IntPolyToPoly(p IntPoly) (out Poly) {
 	return out
 }
 
-// VecKAddModQ computes element-wise (a + b) mod Q.
-func VecKAddModQ(a, b VecK) (out VecK) {
-	for i := 0; i < K; i++ {
+// VecAddModQ computes element-wise (a + b) mod Q.
+func VecAddModQ(a, b Vec) Vec {
+	if len(a) != len(b) {
+		panic(fmt.Sprintf("ring: VecAddModQ length mismatch %d vs %d", len(a), len(b)))
+	}
+	out := make(Vec, len(a))
+	for i := range a {
 		for j := 0; j < N; j++ {
 			out[i][j] = AddModQ(a[i][j], b[i][j])
 		}
@@ -88,9 +139,13 @@ func VecKAddModQ(a, b VecK) (out VecK) {
 	return out
 }
 
-// VecKSubModQ computes element-wise (a - b) mod Q.
-func VecKSubModQ(a, b VecK) (out VecK) {
-	for i := 0; i < K; i++ {
+// VecSubModQ computes element-wise (a - b) mod Q.
+func VecSubModQ(a, b Vec) Vec {
+	if len(a) != len(b) {
+		panic(fmt.Sprintf("ring: VecSubModQ length mismatch %d vs %d", len(a), len(b)))
+	}
+	out := make(Vec, len(a))
+	for i := range a {
 		for j := 0; j < N; j++ {
 			out[i][j] = SubModQ(a[i][j], b[i][j])
 		}
@@ -98,10 +153,10 @@ func VecKSubModQ(a, b VecK) (out VecK) {
 	return out
 }
 
-// InfNormIntVecL returns max |v[i][j]| over int64 without int32 MinInt ambiguity.
-func InfNormIntVecL(v IntVecL) int64 {
+// InfNormIntVec returns max |v[i][j]| over int64 without int32 MinInt ambiguity.
+func InfNormIntVec(v IntVec) int64 {
 	var mx int64
-	for i := 0; i < L; i++ {
+	for i := range v {
 		for j := 0; j < N; j++ {
 			c := int64(v[i][j])
 			if c < 0 {
@@ -115,35 +170,9 @@ func InfNormIntVecL(v IntVecL) int64 {
 	return mx
 }
 
-// InfNormIntVecK returns max |v[i][j]| over int64 without int32 MinInt ambiguity.
-func InfNormIntVecK(v IntVecK) int64 {
-	var mx int64
-	for i := 0; i < K; i++ {
-		for j := 0; j < N; j++ {
-			c := int64(v[i][j])
-			if c < 0 {
-				c = -c
-			}
-			if c > mx {
-				mx = c
-			}
-		}
+// ZeroizeIntVec clears sensitive integer coefficients in place.
+func ZeroizeIntVec(v IntVec) {
+	for i := range v {
+		clear(v[i][:])
 	}
-	return mx
-}
-
-// ZeroizeIntVecL clears sensitive integer coefficients in place.
-func ZeroizeIntVecL(v *IntVecL) {
-	if v == nil {
-		return
-	}
-	clear(v[:])
-}
-
-// ZeroizeIntVecK clears sensitive integer coefficients in place.
-func ZeroizeIntVecK(v *IntVecK) {
-	if v == nil {
-		return
-	}
-	clear(v[:])
 }

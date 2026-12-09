@@ -3,16 +3,18 @@ package mldsa
 import (
 	"crypto/sha3"
 	"encoding/binary"
+
+	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 )
 
 // Profile selects an experimental 3-of-3 Threshold ML-DSA parameter profile.
 type Profile uint8
 
 const (
-	MLDSA65Default      Profile = iota + 1 // eta_share=2, B_max=690, r=480000, r'=480195, K=16, MaxBatches=32
-	MLDSA65ExportCompat                    // eta_share=1, B_max=405, r=470000, r'=470115, K=10, MaxBatches=16 (opt-in)
-	MLDSA44                                // Returns ErrUnsupportedParameterSet
-	MLDSA87                                // Returns ErrUnsupportedParameterSet
+	MLDSA65Default      Profile = iota + 1 // profileID=1: eta_share=2, B_max=690, nu=6, r=480000, r'=480195, K=16, MaxBatches=32
+	MLDSA65ExportCompat                    // profileID=2: eta_share=1, B_max=405, nu=6, r=470000, r'=470115, K=10, MaxBatches=16 (opt-in)
+	MLDSA44                                // profileID=3: eta_share=2, B_max=580, nu=2, r=305000, r'=305192, K=32, MaxBatches=32
+	MLDSA87                                // Returns ErrUnsupportedParameterSet in v0.5
 )
 
 const (
@@ -43,6 +45,7 @@ type ProfileParams struct {
 	Z2CorrThreshold float64
 	ParameterHash   [32]byte
 	SuiteID         [59]byte
+	scheme          fips204.Scheme
 }
 
 func computeParameterAndSuiteID(p ProfileParams) ProfileParams {
@@ -101,6 +104,7 @@ var (
 		Z1L2Cap:         2280000,
 		Z2L2Cap:         400000,
 		Z2CorrThreshold: 0.3,
+		scheme:          fips204.MLDSA65,
 	})
 
 	paramsExportCompat = computeParameterAndSuiteID(ProfileParams{
@@ -123,6 +127,30 @@ var (
 		Z1L2Cap:         2280000,
 		Z2L2Cap:         400000,
 		Z2CorrThreshold: 0.3,
+		scheme:          fips204.MLDSA65,
+	})
+
+	paramsMLDSA44 = computeParameterAndSuiteID(ProfileParams{
+		Profile:         MLDSA44,
+		ProfileID:       3,
+		K:               4,
+		L:               4,
+		EtaShare:        2,
+		BMax:            580,
+		Nu:              2,
+		R:               305000,
+		RPrime:          305192,
+		ParallelSlots:   32,
+		MaxBatches:      32,
+		Log2QSign:       30,
+		MaxQSign:        1 << 30,
+		ReceiverR:       305020,
+		Z1InfCap:        165000,
+		Z2InfCap:        82500,
+		Z1L2Cap:         520000,
+		Z2L2Cap:         260000,
+		Z2CorrThreshold: 0.3,
+		scheme:          fips204.MLDSA44,
 	})
 )
 
@@ -133,6 +161,8 @@ func GetParams(p Profile) (ProfileParams, error) {
 		return paramsDefault, nil
 	case MLDSA65ExportCompat:
 		return paramsExportCompat, nil
+	case MLDSA44:
+		return paramsMLDSA44, nil
 	default:
 		return ProfileParams{}, ErrUnsupportedParameterSet
 	}

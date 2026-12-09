@@ -21,9 +21,9 @@ type SuspectEvidence struct {
 	Batch         uint32
 	Slot          uint32
 	Reason        string   // "z1_inf" or "z2_corr"
-	Coord         uint16   // offending z1 coordinate index in [0, 1280) when Reason == "z1_inf"
+	Coord         uint16   // offending z1 coordinate index in [0, l*256) when Reason == "z1_inf" (1024 for ML-DSA-44, 1280 for ML-DSA-65)
 	PartyContribs [3]int32 // exact per-party z1^(j)[Coord] values when Reason == "z1_inf"
-	Z2Corr        float64  // remote peers' z2 Pearson correlation when Reason == "z2_corr" (triggered at > 0.3)
+	Z2Corr        float64  // remote peers' z2 uncentered cosine similarity when Reason == "z2_corr" (triggered at > 0.3; non-aborting)
 }
 
 var (

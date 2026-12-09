@@ -97,14 +97,20 @@ func PolyMulModQ(a, b Poly) Poly {
 }
 
 // MatVecMulNTT computes A * v mod (X^256 + 1, Q), assuming A is already in NTT domain.
-func MatVecMulNTT(a Mat, v VecL) (out VecK) {
-	var vh VecL
-	for j := 0; j < L; j++ {
+func MatVecMulNTT(a Mat, v Vec) Vec {
+	k := len(a)
+	l := len(v)
+	vh := make(Vec, l)
+	for j := 0; j < l; j++ {
 		vh[j] = NTT(v[j])
 	}
-	for i := 0; i < K; i++ {
+	out := make(Vec, k)
+	for i := 0; i < k; i++ {
+		if len(a[i]) != l {
+			panic(fmt.Sprintf("ring: MatVecMulNTT row %d length %d != %d", i, len(a[i]), l))
+		}
 		var acc Poly
-		for j := 0; j < L; j++ {
+		for j := 0; j < l; j++ {
 			prod := PointwiseMul(a[i][j], vh[j])
 			for u := 0; u < N; u++ {
 				acc[u] = AddModQ(acc[u], prod[u])
@@ -116,7 +122,7 @@ func MatVecMulNTT(a Mat, v VecL) (out VecK) {
 }
 
 // NegacyclicMulInt computes exact integer product c * s in Z[X]/(X^256 + 1)
-// using int64 accumulators. Scoped strictly to protocol operands (weight-49 {-1,0,1}
+// using int64 accumulators. Scoped strictly to protocol operands (weight-39/49 {-1,0,1}
 // challenge c multiplied by bounded secret shares <= 2 or t0 <= 4096, so |acc| <= 200,704);
 // NOT a general-purpose checked multiplier for arbitrary full-width int32 pairs.
 func NegacyclicMulInt(c, s IntPoly) (out IntPoly) {
