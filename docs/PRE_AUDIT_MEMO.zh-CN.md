@@ -1,0 +1,143 @@
+# `threshold-mldsa` 送审前完善备忘录（v9，最终定稿工作底稿）
+
+日期：2026-12-09  
+目标仓库：`threshold-mldsa`（以下文档与源码路径均相对仓库根目录，如 `sign.go`、`docs/PROTOCOL_SPEC.md`）  
+当前基线：**`dev` @ `27d0057`**（`v0.5-proto-ready`，含 `ML-DSA-44` + `ML-DSA-65`、`OP8-P2-1..6` 加固修复与中英文 README 同步；3 个包 32 个顶层测试 + WSL `-race` 通过；`sign.go` 当前仍使用 `drop2-f64-v1`）。注：操作前请先以 `git log -n 3 --oneline --decorate main dev` 确认 `main` 与 `dev` 关系（若远端 `main` 曾超前仅文档提交如 `b58b6b2`，请先核对对齐）。
+
+> **总定位**：`mpc-node-api` 与 `go-mpc-sdk` 的 Phase 3 宿主集成暂缓，**本备忘录只聚焦 `threshold-mldsa` 纯密码库自身的 3 项送审前完善工作**。推荐节奏：**威胁模型与缺口定界 → 格攻击建模与 `V-01` 采样器/归约设计评审（提前让审计方介入 Phase A 评审）→ 编码实现与 Fuzz/回归测试 → 冻结送审**。
+
+---
+
+## 一、硬约束（修改全程必须遵守）
+
+1. **禁止触碰审查归档目录**：不修改、不暂存、不提交未跟踪目录 `docs/opus-review/`（及仓库外本地审查记录 `reviews/`）。
+2. **标准 FIPS 204 对拍**：未修改的 `github.com/cloudflare/circl v1.6.5`（`mldsa44` / `mldsa65`）双向闭环与 `VerifyMu` 必须持续 100% 通过。
+3. **关键耦合约束——`SuiteID` / `ParameterHash` 与 `samplerTag` 解耦（保证旧分片与 `Q_sign` 配额兼容）**：
+   - 在当前实现中（`params.go`），`ParameterHash` 同时哈希了**密钥参数**（`profileID, k, l, eta_share, B_max`）和**签名参数**（`nu, R, RPrime, ParallelSlots, MaxBatches, Log2QSign`）；`SuiteID` 编码拼接了协议版本、`profileID`、`samplerTag` 和 `ParameterHash`。`KeyShare` 加载时严格校验 `k.SuiteID == params.SuiteID` 与 `k.ParameterHash == params.ParameterHash`，且旧 `keyContext` 直接哈希了包含 `samplerTag` 与签名参数在内的旧 59 字节 `SuiteID`。因此，**简单地把 `samplerTag` 从新 `SuiteID` 中删掉并不能自动保持旧 `keyContext` 不变**——输入变了，旧 `keyContext` 必然变化，导致旧 `KeyShare` 失效或配额重置。
+   - **可选方案二选一（设计阶段必须明确拍板）**：
+     - **方案 A（推荐：冻结 Legacy 密钥套件 + 拆分新套件参数）**：
+       1. **对已有 `MLDSAKS1` v1 旧分片（需明确格式版本识别与 `KeyContext` 重算绑定）**：由于现行 **`MLDSAKS1` v1 序列化格式（`keyshare.go` `MarshalBinary`）并未在字节流中存储 `SuiteID` 与 `ParameterHash` 字段**，而是由 `UnmarshalKeyShare` 读取 `(version=1, profile)` 后查表填入，同时 v1 与 **`MLDSAXK1`** 字节流中**直接保存了 `KeyContext`** 且加载时会用 `SuiteID` 重算 `wantKC` 比对，因此必须在解析与序列化格式上明确区分：**旧版 `MLDSAKS1` v1 按 `(formatVersion=1, profile)` 映射到冻结下来的 legacy `SuiteID`/`ParameterHash` 字面常量（不与当前活跃签名 `params` 比对），并用该冻结 legacy `SuiteID` 重算 `wantKC` 校验旧分片的套件绑定；`MLDSAXK1` 中的 `KeyContext` 同理按 legacy 套件标识校验**。从而确保未来调整 `K`、`MaxBatches` 等签名参数也不会使旧分片失效；同时**新密钥套件必须使用明确的新格式版本号（如 `MLDSAKS1` v2 / 对应扩展格式版本）或显式套件判别字段**，避免同一份编码字节流被解释成两套不同的派生规则。旧钥延续原 `(keyContext, pathBytes)` 配额连续性，新的 `SignSuiteID`/`samplerTag` 与签名参数仅绑定进入签名上下文 `signCtx`（`sign.go` 中 `newBaseSignSession`）与签名线协议消息头；
+          - **Legacy 命名与混跑运维约束**：（a）在文档中明确冻结 legacy `SuiteID` 字面值里的 `"drop2-f64-v1"` 字段在升级后仅作为历史密钥套件标识符，**不再代表当前实际运行的新采样器**；（b）因新 `SignSuiteID` 进入 `signCtx`，新旧版本节点混跑会算出不同 `signCtx`，必须要求三方同步升级或在签名帧头中显式携带签名套件版本号以便不匹配时尽早、明确报错拒绝；
+       2. **对新生成密钥**：把 `ParameterHash` 拆分为**允许重叠的两组参数**：`KeyParameterHash`/`KeySuiteID` 绑定**全部决定分片生成与筛选的参数**（`profileID, k, l, eta_share, B_max, nu` 并固定谱筛选算法版本与阈值规则 $1/\nu^2$ 权重）；`SignParameterHash`/`SignSuiteID` 同样绑定签名使用的 **`nu`**（以及 `R, RPrime, ParallelSlots, MaxBatches, Log2QSign, samplerTag`），且启动签名时必须校验签名套件的 `nu` 等公共参数与密钥套件兼容。
+       3. **验收与遗留声明**：必须新增使用 **冻结的 `v0.5` `MLDSAKS1`（及 `MLDSAXK1`）黄金二进制样本** 的加载回归测试，专门验证 `wantKC` 用冻结 legacy `SuiteID` 重算通过、根密钥与子密钥恢复一致以及 `SessionGuard` `Q_sign` 计数连续性；同时必须显式声明**保留旧 `keyContext` 配额计数仅保证计数不断档，并不自动证明旧钥历史上用 `drop2-f64-v1` 已产生签名的有限精度损失**（若审计要求严格零浮点历史，仍须执行旧钥切库重 DKG 策略）。
+     - **方案 B（破坏性升级）**：若随 `V-01` 顺带升级协议主版本并更换全部 `SuiteID`/`keyContext`，则必须在升级说明与操作规范中强制规定 **严禁把任何旧分片迁移或在新 `keyContext` 下用同一私钥重签（必须重新 DKG 建钥）**，绝不允许同一底层密钥横跨两个 `keyContext` 消费配额。
+4. **中英文文档同步**：所有安全边界、参数与算法修改须同步更新 `docs/PROTOCOL_SPEC.md` 与 `docs/PROTOCOL_SPEC.zh-CN.md`（正文按章节号 `§` 与符号名引用，避免行号漂移）。
+
+---
+
+## 二、待完成的 3 项核心任务
+
+### 任务 1（V-01）：定点 / 常量时间采样器设计、Rényi 误差归约与实现
+
+#### 当前状态与涉及符号
+- `sign.go`：`randUniformOpenZeroOne`、`sampleDrop2Mask` 目前使用 `float64` Box-Muller 变换（`math.Log`、`math.Sqrt`、`math.Cos`、`math.Sin` + 53-bit 截断 `u1 >= 2^-53`）；`AdvanceRound3` 中使用 `delta1`/`delta2`（`float64`）与平方范数进行超球面局部拒绝判定。
+- `internal/ring/`：`NegacyclicMulInt`（`ntt.go`）、`IntPolyToPoly`（`poly.go`）及 Round 3 秘密响应拼接路径。
+
+#### 路线定型（二选一明确推荐路线 2）
+- **明确采用路线 2（优先推荐，证明风险最小）**：使用**高精度纯整数 / 定点数实现逼近现有的“连续超球面 Drop-2 + 取整”目标分布**，沿用并规约回规范现有的局部 Rényi 拒绝采样界（约 $2^{-135}\sim 2^{-138}$），而不推倒重做一套全新离散目标分布的拒绝采样证明。（仅当 Phase A 审计方明确倾向于全新原生离散分布时，再切换至路线 1 重写完整拒绝证明。）
+- **比较对象与绝对连续条件**：
+  - 比较的分布 $P_{\text{impl}}$（实际定点数实现）与 $Q_{\text{ideal}}$（模拟器/规范连续理想模型），应当建立在**对外可观测的公开联合输出 `(z, accept/reject, 被拒槽的 w)`** 上，而不是内部的 $\tilde{y}$ 或浮点 `delta`——以此绕开“连续实数 $\tilde{y}$ 与定点内部态支撑集不同”的困难。
+  - 必须显式验证并证明支撑包含 / 绝对连续条件 **$P_{\text{impl}} \ll Q_{\text{ideal}}$**（对任意公开输出 $x$，只要 $Q_{\text{ideal}}(x) = 0$，则 $P_{\text{impl}}(x) = 0$；否则有限 Rényi 散度退化为 $\infty$）。
+  - 优先采用 **Prest (2017) 相对误差引理**（[ePrint 2017/480](https://eprint.iacr.org/2017/480)，阶段 2 需核对并标注所引用的精确版本与引理编号）：当逐点满足 $|P(x)/Q(x) - 1| \le \delta$ 且满足支撑约束时，直接导出单步 $R_\alpha$ 上界，并将定点数位宽、缩放与取整误差代入计算。
+
+#### 数学验收口径：自适应组合、单位统一与提前中止边界
+1. **自适应条件组合与统一 Rényi 单位（严禁直接套用 $P^{\otimes L}$ 独立同分布记号）**：
+   - 敌手可根据此前 transcript 历史自适应选择消息、决定重试或提前中止，因此 **不得** 假设多次执行之间独立同分布而直接使用 $P^{\otimes L}$；
+   - 必须对**任意可达历史（reachable transcript history）$h$** 下的单次条件分布 $P(\cdot \mid h)$ 与 $Q(\cdot \mid h)$，证明一致成立的单步散度上界 $\sup_{h} R_\alpha(P(\cdot \mid h) \| Q(\cdot \mid h)) \le R_{\alpha,\max}$，再以 **Bai–Langlois–Lepoint–Stehlé–Steinfeld（*Journal of Cryptology*, 2018）针对自适应查询的乘性组合引理**为主引用（辅以 **Mironov (2017), Proposition 1**，[arXiv:1702.07476](https://arxiv.org/pdf/1702.07476)）逐层对本文条件分布执行自适应组合得到总计次数 $L$ 下的界；
+   - **统一 Rényi 散度单位**（杜绝自然对数与 $\log_2$ 混淆）：整份文档统一以乘法形式 $R_\alpha$ 或明确标注下标区分 $D_\alpha^{\text{bits}} = \log_2 R_\alpha$ 与 $D_\alpha^{\text{nats}} = (\ln 2)\, D_\alpha^{\text{bits}}$；在写出由全局 $R_\alpha$（或 $D_\alpha^{\text{nats}}$）转换到伪造者 EUF-CMA 优势损失的概率保持不等式时（如 $\Pr[E]_{\text{impl}} \le (\Pr[E]_{\text{ideal}})^{1 - 1/\alpha} \cdot \left(R_{\alpha,\text{total}}\right)^{(\alpha-1)/\alpha}$ 或等效 $\exp\!\big(\frac{\alpha-1}{\alpha} D_{\alpha,\text{total}}^{\text{nats}}\big)$），公式两边单位必须完全严格一致。
+2. **Round 2 提前公开 `w` 的配额收口（直接采用选择 2：前移 `ReserveSession` 与 `ConsumeBatch`）**：
+   - 原实现在 `AdvanceRound2` 公开 `w`，却到 `AdvanceRound3` 才调用 `ReserveSession` 与 `ConsumeBatch`——若先公开 `w` 后在 Round 2 提前中止，次数不受 `MaxQSign` 限制，而模拟器为继续 Round 3 的会话构造 `w`（反推路线）又带误差，会导致归约中误差次数无界。
+   - **直接采用选择 2（改动极小，彻底闭合 $L$ 的覆盖范围）**：将 `AdvanceRound3` 中的 `ReserveSession` 与 `ConsumeBatch` 提前到 `AdvanceRound2` 公开 `w` 之前执行（同步更新 `PROTOCOL_SPEC` §2.2 中的配额预留与消费时机描述）：
+     - 依然严格满足“先占配额、再消费批次、最后读取秘密”；
+     - 每个批次的 `w` 对外公开前都会占用唯一的 `(sessionID, batch)`，从而保证**所有已公开 `w` 的次数严格被 $L = \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$ 覆盖**，无需在证明中额外处理无界 Round 2 中止的条件散度；
+     - 不引入新的 DoS 放大（恶意方原本就能在 Round 3 故意中止消耗配额）。
+   - **归约中必须明写两条硬性不变量**：
+     1. 区分本地输入校验与依赖秘密的签名计算：构造函数阶段对分片结构/范数界的本地合法性校验（`validateKeyShareForUse`）不对外发出任何协议输出；**在调用 `ReserveSession` 与 `ConsumeBatch` 之前，任何协议轮次绝不将基于秘密分片 $(s_1^{(i)}, s_2^{(i)})$ 算出的签名响应或秘密相关信息发送给对端**；
+     2. **`(y1, y2)` 永远不得由 `(sessionID, key)` 等确定性方式派生**（必须保持每次批次从真实熵源 `crypto/rand` 重新采样），否则用同一 `sessionID` 重启会复用 nonce。
+3. **精准界定常量时间改造范围**：
+   - 每个槽位最终的接受/拒绝布尔结果以及被拒槽位的 `w` **本来就是协议公开输出**，按该公开结果分支不构成秘密泄露；
+   - 必须严格常量时间化（使用 `crypto/subtle` 等无分支/恒定访存原语）的是**得出该公开结论之前的秘密计算路径**：掩码采集与定点缩放、秘密相关范数累加、`NegacyclicMulInt`、`IntPolyToPoly`、局部响应 `z1`/`z2` 组装与拒绝阈值比较。
+4. **辅助测试的准确角色**：
+   - 分布统计回归测试（卡方 / KS）与 dudect 风格计时测试（Welch $t$-test）纳入单测，并**严格标注为排错回归检查，不充当有限精度误差界证明或绝对常量时间证明**。
+
+---
+
+### 任务 2：格攻击建模（`lattice-estimator`）与分层 Transcript 归约证明
+
+#### 2A. 固定版本 `lattice-estimator` 评估（区分威胁视角 + 密钥恢复 MLWE + 伪造 MSIS + 条件化论证）
+- **当前规格已核对基线**（`docs/PROTOCOL_SPEC.md` §3.3）：
+  - 简化 primal-uSVP/GSA 模型参考值：`MLDSA44`（2 方共谋 $\beta_{\text{BKZ}} \approx 424$；0 方共谋 $\approx 466$，*需 $T^{(i)}$ 严格保密，按当前架构不可达*）；`MLDSA65Default`（2 方共谋 $\approx 566$，标准单方参考 $\approx 624$）；`MLDSA65ExportCompat`（2 方共谋 $\approx 519$；0 方共谋 $\approx 566$，*需 $T^{(i)}$ 严格保密，按当前架构不可达*）。*（`387` 仅为已弃用 ML-DSA-44 三元分片对比参考值。）*
+- **完整执行要求**：
+  1. 锁定 `malb/lattice-estimator` 的具体 Git commit SHA，并在 `scripts/audit/` 提交可一键复现脚本与环境说明；
+  2. **MLWE（密钥恢复方向）i.i.d. 基线估算——覆盖 2/1/0 方共谋全视角，并以单分片单目标估算作为参考基线**：
+     - 因为 `KeyShare` 中默认持久化并序列化了全部三方的 `PartyPublicT [3]ring.Vec`（见 `keyshare.go` `KeyShare` 与 `MarshalBinary`），**$T^{(i)} = A s_1^{(i)} + s_2^{(i)} \pmod q$ 按设计属于公开值**。因此，**`0 方共谋`下通过隐藏 $T^{(i)}$ 得到的聚合秘密较高估值在当前代码架构下实际拿不到，现实的单目标攻击估算参考基线应锚定单分片实例**（`MLDSA44 ≈ 424`、`MLDSA65Default ≈ 566`、`MLDSA65ExportCompat ≈ 519`；注：该数字仅为特定单目标攻击路线的估算基线，不构成“安全强度下限”证明，也不能排斥更低成本的多目标、联合或 transcript 攻击）。
+     - 参照 [estimator.lwe_parameters 文档](https://lattice-estimator.readthedocs.io/en/latest/_apidoc/estimator.lwe_parameters.html)（`LWEParameters` 的 `Xs`/`Xe` 模型）对 3 个档位运行完整 **primal / dual / hybrid** 攻击模型，严格区分以下 **4 种视角**：
+       - **2 方共谋视角**：敌手掌握 2 方分片及被攻击方公开的 $T^{(i)}$，恢复剩余 **1 个**单方分片；
+       - **1 方被攻破视角（现实中最常见）**：敌手仅偷取到 **1 个节点**的分片文件，即可直接读出另外两方的 `PartyPublicT`（$T^{(j)}, T^{(k)}$），从而**逐个独立求解剩余 2 个单方分片后再相加**——每份难度与“2 方共谋”相同，若仅按**顺序复用单目标攻击算法**换算，总工作量约为 **2 倍**单分片成本（约高 **1 bit**，不宣称为经证明的安全增益，仍须评估联合/多目标攻击）；
+       - **0 方共谋——仅持有最终 FIPS 204 公钥 `PK`**：攻击聚合秘密 $s = \sum s^{(i)}$（仅在假设所有分片文件、备份与 DKG 网络流量中的 $T^{(i)}$ 均保密时才成立）；
+       - **0 方共谋——持有公开 DKG/派生 Transcript 或任一份分片公开段（含三份独立 $T^{(i)}$）**：若按**顺序复用单目标攻击算法**逐个求解 3 个单方分片再相加，总工作量约为 **3 倍**单分片实例（在单分片估算上约加 **1.6 bit**，同样不视作无条件安全增益保证）。
+     - **同步修正规格书表格措辞（`docs/PROTOCOL_SPEC.md` & `.zh-CN.md` §3.3）**：目前表内两处说法（`MLDSA44` 的“+12.3 bit / 466”以及 `MLDSA65Default` 的“0 方共谋接近标准 $\eta=4$”）依赖“$T^{(i)}$ 全程机密”的前提；阶段 1/2 必须同步修订中英文规格书，**改为以单分片单目标估算基线为主指标，或在同一单元格中显式加注“仅当三方 $T^{(i)}$ 对敌手严格机密时才成立；按当前代码架构 $T^{(i)}$ 为公开值”**。
+  3. **谱筛选联合条件分布到 i.i.d. 模型的严谨论证（区分单方事件与三方联合事件，写为符号公式）**：
+     - 谱筛选按 `ctr` 独立重采样直至事件 $S_i$（第 $i$ 方的 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$）通过为止，实际分片分布正是 i.i.d. 分片分布以筛选事件为条件的条件分布（由于施加在多项式 FFT 模上界上，分片坐标间具有相关性）；
+     - 设单方筛选通过率的下界为 $p_{\min}$：
+       - **2 方共谋视角（仅剩 1 个未知诚实方事件 $S_h$）**：条件是“$S_h$ 与两个已知共谋方分片相互独立且 $S_h$ 仅依赖诚实方本方分片与公开参数”，对任意攻击事件 $E$ 有 $\Pr[E \mid S_h] \le \Pr[E] / p_{\min}$；在实测通过率约 $0.98$ 下约为 $0.98^{-1} \approx 1.02\times$（~0.029 bit 损失）；
+       - **1 方被攻破视角（剩余 2 个未知诚实方均独立通过筛选，联合事件 $S_j \cap S_k$）**：条件是两方独立抽样，对任意攻击事件 $E$ 有 $\Pr[E \mid S_j \cap S_k] \le \Pr[E] / p_{\min}^2$；在通过率约 $0.98$ 下约为 $0.98^{-2} \approx 1.041\times$（约 **0.058 bit** 损失）；
+       - **0 方共谋视角（3 个未知分片均各自独立通过筛选，联合事件 $S_1 \cap S_2 \cap S_3$）**：条件是三方独立抽样，对任意攻击事件 $E$ 有 $\Pr[E \mid S_1 \cap S_2 \cap S_3] \le \Pr[E] / p_{\min}^3$；在通过率约 $0.98$ 下约为 $0.98^{-3} \approx 1.062\times$（约 **0.087 bit** 损失，**不能用单方的 `< 0.03 bit` 覆盖零共谋或 1 方被攻破场景**）；
+     - **形式化结论与经验估计严格区分**：正式证明与规格表格结论写成依赖 $p_{\min}$ 的符号公式；10k–20k MC 实测通过率（~98.03%–98.72%）及 99% Clopper–Pearson 下界明确标注为 **经验/统计估计（empirical estimate）**，不冒充无条件解析下界。
+  4. **伪造方向（`SelfTargetMSIS` / `MSIS`）的严谨表述**：在评估章节明确写出：**3-of-3 门限签名复用与标准 FIPS 204（见 [NIST FIPS 204](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf) §3.2）完全相同的验证关系以及相同的 `(z1, hint)` 验证边界（$\gamma_1 - \beta$、$\omega$）；完整的 EUF-CMA 安全归约必须显式说明底层 `MLWE` 与 `SelfTargetMSIS` / `MSIS` 假设、门限密钥分布差异以及额外公开 transcript 和签名查询的模拟影响**。
+
+#### 2B. 分层安全的 Transcript 归约证明（严格对齐 `PROTOCOL_SPEC` §2.1 安全矩阵）
+- 文档（新增中英文 `docs/SECURITY_PROOF.md` / `.zh-CN.md`）必须将建钥与签名拆开论述：
+  1. **DKG 与派生境界（`Mode A` — 半诚实 / 可信范数合规）**：
+     - 显式写明：`v0.5` DKG **没有**针对 $\|s^{(i)}\|_\infty \le \eta_{\text{share}}$ 与谱界 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$ 的零知识范围证明，仅通过 Commit-Reveal + `EchoSeedComHash` + `EchoTComHash` 防御 rogue-key 与 equivocation；
+     - 签名不可伪造性归约明确**以“已建立合法 `KeyShare`（各分片满足范数与谱界）”为前置假设**；是否补充恶意安全 DKG ZK 证明单列为后续协议演进决策项。
+  2. **签名阶段（`Sign` — 静态不诚实多数 $t_{\text{corrupt}} \le 2$ 主动敌手，以有效 `KeyShare` 建立为前提）**：
+     - 在 ROM/QROM 假设边界下给出 EUF-CMA 模拟归约，完整覆盖：`ReserveSession`/`ConsumeBatch` 前移至 `AdvanceRound2` 公开 `w` 之前（所有公开 `w` 严格被 $L$ 覆盖，见任务 1.2）、多批次重试（`MaxBatches`）中被拒槽位公开的 $w^{(j)}$（含 `R2-02` 拒绝路径）、Round 3 无回显非对称状态、`R3-02` 确定性选槽、单槽可追责中止（`IdentifiableAbortError`）、per-key 串行租约与 $Q_{\text{sign}}$ 不可回滚配额，并绑定任务 1 定点采样器的自适应 Rényi-EUF-CMA 优势界。
+
+---
+
+### 任务 3：送审前代码隔离、完整性边界、Fuzz 与威胁模型定型
+
+#### 3A. 高风险 / 测试专用导出接口隔离决策与评估
+- **`Mode B`（`SplitFromSeed`、`SplitStandardPrivateKey`）**：存在单方互信息泄露（`dkg.go`），建议迁入 `//go:build mldsa_testing` 编译标签文件或独立测试辅助包，使默认生产构建彻底不导出单方泄露私钥的拆片接口。
+- **私钥重构导出接口（`CombineExportStandardPrivateKey`、`CombineExportExtendedKey`，`keyshare.go`）**：这两个公开 API 会在单机内存合体还原完整私钥（风险不低于 Mode B），**必须与 Mode B 一并评审决策**：是同样收进 `//go:build mldsa_testing`，还是保留为显式 opt-in 恢复能力并强化高危标注；同时**必须评估并记录将接口移入编译标签后对公开 Go API 及下游 `go-mpc-sdk` 的破坏性影响**。
+- **`MLDSA65ExportCompat`**：持续明确其为“刻意降低格强度以换取 4032B 导出兼容的 opt-in profile”。
+
+#### 3B. `KeyShare` 与 `ExtendedRecoveryKey` 落盘完整性与防回滚边界定型
+- **不采用“文件内自附明文摘要”替代认证**：若无外部独立密钥/认证锚点，攻击者可同步伪造字段与摘要。
+- **定型方案**：
+  - **`MLDSAKS1` v1 与 `ExtendedRecoveryKey`（`MLDSAXK1`，`keyshare.go`）必须均纳入宿主强制 AEAD 保护清单**：后者保存完整重构私钥 $(s_1, s_2, K)$，泄露风险高于单个 `KeyShare`；
+  - **显式划清 AEAD 能力边界**：AEAD（如 AES-256-GCM / ChaCha20-Poly1305）只提供**机密性与密文真实性/防篡改完整性**，**不能防止存储回滚、虚拟机快照重放或磁盘旧版本覆盖（anti-rollback 严格依赖宿主的持久化不可回滚存储 / ACID 事务屏障）**。
+
+#### 3C. 原生 Fuzz 目标建设 + 威胁模型（`THREAT_MODEL`）+ 送审交付包
+1. **补建仓库缺失的原生 `Fuzz*` 用例与 CI 冒烟**：
+   - 当前仓库尚无 Go 原生 `Fuzz*` 测试函数，CI 也无 fuzz 步骤。必须在阶段 1 或阶段 3 补建原生 `Fuzz*`（`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、Round 1/2/3 与 DKG/Derive 消息解析及状态机驱动，覆盖 ML-DSA-44 与 ML-DSA-65）并在 `.github/workflows/ci.yml` 增加定时冒烟 step。
+2. **编写中英文威胁模型 `docs/THREAT_MODEL.md` / `.zh-CN.md`**（严格对齐 `PROTOCOL_SPEC` §2.1）：
+   - 精确区分 **DKG（半诚实/可信范数合规）** vs **Signing（静态 $t \le 2$ 主动敌手，不保活跃性）**，并**显式声明 `PartyPublicT`（$T^{(i)}$）按设计属于公开值，绝不作为抗密钥恢复的安全依赖**；
+   - **明确收窄“可追责”承诺**：规范范围内的 `z1` 尖峰、符号对齐 / `8094` 常量偏置 `z2` 攻击、正交支撑集 hint 膨胀均可通过逐方校验并制造 DoS，**不会触发 `IdentifiableAbort`**；
+   - **遥测定位**：`SuspectEvents()`（`"z1_inf"`、`"z2_corr"`）仅作非中止遥测与宿主告警依据，**绝不能当作加密可验证恶意证据**或自动触发惩罚；第三方仲裁 `(w^(j), z^(j))` 争议需依赖宿主签名全部 Round 1/2/3 帧；
+   - **内存边界**：Go `clear()` 仅作尽力擦除，不承诺防冷启动/内核转储/Spectre；
+   - **对宿主的 4 项强制契约**：
+     1. 节点间 **mTLS + `From` 身份校验**；
+     2. **`MLDSAKS1` 与 `MLDSAXK1` 均由宿主以 AEAD 加密落盘**（且 AEAD 不防回滚）；
+     3. **持久化不可回滚 ACID `SessionGuard`（解决 `TTL` 僵尸持有人，需接口方案二选一拍板）**：
+        - 当前 `SessionGuard.ConsumeBatch(keyContext, pathBytes, sessionID, batch)` 接口参数里**没有携带租约代次 / fencing token 的字段**，且 `ReserveSession` 对同一 `sessionID` 幂等——因此仅靠 TTL 到期释放，暂停后恢复的旧持有者仍能通过 `ConsumeBatch`。
+        - 阶段 1 必须从下面两条路径中明确选定一条并记录其对公开 Go API 的破坏性影响（与 3A 的 API 评估联动）：
+          - **接口方案 A（推荐，API Breaking）**：升级 `SessionGuard` 接口——让 `AcquireKeyLease` 返回单调递增 `leaseToken`（如 `uint64`），并将其作为参数传入 **`ReserveSession`、`ConsumeBatch` 与 `ReleaseKeyLease`**，在 ACID 事务内部原子校验 `active_lease.token == leaseToken && active_lease.session_id == sessionID`（确保失效的僵尸持有者连 `ReserveSession` 也无法通过，避免白白消耗 `Q_sign` 配额）；
+          - **接口方案 B（兼容签名）**：保持现有方法签名不变，但在接口契约中强约束宿主构造的 `SessionGuard` 实例必须按单次租约生命周期绑定；**且各个每租约句柄底层必须共享同一套持久化 `Q_sign` 配额与批次数去重数据库记录，句柄失效校验与配额/消费写入必须在同一个数据库原子事务内执行**（绝不能只靠进程内存中的失效标记）。
+     4. 连续 `ErrMaxBatchesExhausted` 与遥测告警熔断。
+3. **编写 `docs/AUDIT_SCOPE.md`**：列明审计范围、前置假设、开放缺口清单（Gap List）与全部自动化检查/Fuzz/格估计复现命令。
+
+---
+
+## 三、推荐推进顺序（设计评审先行）
+
+1. **阶段 1：威胁模型 + 缺口定界 + 低风险隔离 + Fuzz 起步**
+   - 落地 **任务 3A**（Mode B 及导出私钥 API 评估/隔离）、**任务 3B**（`MLDSAKS1` + `MLDSAXK1` AEAD 与防回滚边界定型）、**任务 3C**（`THREAT_MODEL` 明确 `PartyPublicT` 为公开值、`SessionGuard` fencing token 接口选型、收窄可追责边界、`AUDIT_SCOPE`、补建 `Fuzz*` 原生函数、同步修订中英文 `PROTOCOL_SPEC` §3.3 表格措辞及 `KeySuiteID`/`SignSuiteID` 解耦选型）。
+2. **阶段 2：格攻击建模 + `V-01` 采样器设计与归约框架（→ 提交审计方做 Phase A 设计评审）**
+   - 完成 **任务 2A**（`lattice-estimator` primal/dual/hybrid 脚本覆盖 **2 方 / 1 方 / 0 方**全视角并以单分片单目标估算作参考基线 + 条件概率 $1/p_{\min}$、$1/p_{\min}^2$ 与 $1/p_{\min}^3$ 论证 + 经验置信区间 + `SelfTargetMSIS`/`MSIS` 声明）、**任务 1 设计稿**（路线 2 + $P_{\text{impl}} \ll Q_{\text{ideal}}$ + Prest 2017 引理 + 统一比特/纳特单位 + Bai et al. 2018 主引用的自适应历史条件组合 + 选择 2 在 Round 2 公开 `w` 前预留/消费配额以全量纳入 $L$）、**任务 2B**（分层 `SECURITY_PROOF` 框架）。
+   - **强烈建议在此节点请密码学审计方先审设计和证明框架**，定型后再写代码。
+3. **阶段 3：`V-01` 实现与回归验证**
+   - 实现常量时间/定点数采样器、公开结论前秘密路径与 `ReserveSession`/`ConsumeBatch` 前移至 `AdvanceRound2`（含确定定型的 `SessionGuard` fencing token），更新 `SignSuiteID`/`samplerTag` 与黄金向量、补入 `v0.5` `MLDSAKS1`/`MLDSAXK1` 黄金样本 `wantKC` 回归测试、更新规范文档 §2.2 与 `SECURITY_PROOF` 终稿，补全统计分布与 dudect 冒烟回归测试及 Fuzz 覆盖。
+4. **阶段 4：全量验收与冻结送审（Phase B 终审）**
+   - 在 Linux CI 环境跑通 `gofmt -l .`、`go vet ./...`、`go test -race -count=1 ./...`、全部 `Fuzz*` 冒烟与 `scripts/audit/` 格估计复现脚本，冻结最终 commit / tag 交付审计方。
