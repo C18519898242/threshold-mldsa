@@ -10,6 +10,9 @@ import (
 
 // PackPublicKey packs (rho, t1) into the standard FIPS 204 public key (1312B ML-DSA-44 / 1952B ML-DSA-65).
 func (s Scheme) PackPublicKey(rho [32]byte, t1 ring.Vec) ([]byte, error) {
+	if !s.valid() {
+		return nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(t1) != s.K {
 		return nil, fmt.Errorf("fips204: invalid t1 length %d (want %d)", len(t1), s.K)
 	}
@@ -25,6 +28,9 @@ func (s Scheme) PackPublicKey(rho [32]byte, t1 ring.Vec) ([]byte, error) {
 
 // UnpackPublicKey unpacks a standard FIPS 204 public key into (rho, t1).
 func (s Scheme) UnpackPublicKey(pkBytes []byte) (rho [32]byte, t1 ring.Vec, err error) {
+	if !s.valid() {
+		return rho, nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(pkBytes) != s.PublicKeySize {
 		return rho, nil, fmt.Errorf("fips204: invalid %s public key length %d", s.Name, len(pkBytes))
 	}
@@ -69,6 +75,9 @@ func (s Scheme) unpackT1(p *ring.Poly, buf []byte) {
 // PackPrivateKey packs a standard FIPS 204 private key (2560B ML-DSA-44 / 4032B ML-DSA-65).
 // Returns an error if any coefficient of (s1, s2) exceeds s.Eta.
 func (s Scheme) PackPrivateKey(rho, key [32]byte, tr [64]byte, s1, s2, t0 ring.IntVec) ([]byte, error) {
+	if !s.valid() {
+		return nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(s1) != s.L || len(s2) != s.K || len(t0) != s.K {
 		return nil, fmt.Errorf("fips204: invalid secret/t0 vector lengths (%d,%d,%d)", len(s1), len(s2), len(t0))
 	}
@@ -104,6 +113,9 @@ func (s Scheme) PackPrivateKey(rho, key [32]byte, tr [64]byte, s1, s2, t0 ring.I
 
 // UnpackPrivateKey unpacks a standard FIPS 204 private key for Scheme s.
 func (s Scheme) UnpackPrivateKey(skBytes []byte) ([32]byte, [32]byte, [64]byte, ring.IntVec, ring.IntVec, ring.IntVec, error) {
+	if !s.valid() {
+		return [32]byte{}, [32]byte{}, [64]byte{}, nil, nil, nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(skBytes) != s.PrivateKeySize {
 		return [32]byte{}, [32]byte{}, [64]byte{}, nil, nil, nil, fmt.Errorf("fips204: invalid %s private key length %d", s.Name, len(skBytes))
 	}
@@ -118,6 +130,9 @@ func (s Scheme) UnpackPrivateKey(skBytes []byte) ([32]byte, [32]byte, [64]byte, 
 }
 
 func (s Scheme) unpackPrivateKeyInto(skBytes []byte, s1, s2, t0 ring.IntVec) ([32]byte, [32]byte, [64]byte, error) {
+	if !s.valid() {
+		return [32]byte{}, [32]byte{}, [64]byte{}, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(skBytes) != s.PrivateKeySize {
 		return [32]byte{}, [32]byte{}, [64]byte{}, fmt.Errorf("fips204: invalid %s private key length %d", s.Name, len(skBytes))
 	}
@@ -294,20 +309,20 @@ func (s Scheme) unpackT0(p *ring.IntPoly, buf []byte) {
 
 // PackW1 packs w1 into s.W1PackedSize bytes (768 B: 6-bit coeffs for ML-DSA-44, 4-bit for ML-DSA-65).
 func (s Scheme) PackW1(w1 ring.Vec) []byte {
-	if len(w1) != s.K {
-		panic(fmt.Sprintf("fips204: PackW1 length %d != %d", len(w1), s.K))
+	if !s.valid() || len(w1) != s.K {
+		panic(fmt.Sprintf("fips204: PackW1 invalid scheme or length %d != %d", len(w1), s.K))
 	}
 	out := make([]byte, s.W1PackedSize)
 	for i := 0; i < s.K; i++ {
 		dst := out[i*s.PolyW1Size : (i+1)*s.PolyW1Size]
-		switch s.Gamma1Bits {
-		case 19:
+		switch s.W1Bits {
+		case 4:
 			j := 0
 			for u := 0; u < s.PolyW1Size; u++ {
 				dst[u] = byte(w1[i][j]&0x0f) | byte((w1[i][j+1]&0x0f)<<4)
 				j += 2
 			}
-		case 17:
+		case 6:
 			j := 0
 			for u := 0; u < s.PolyW1Size; u += 3 {
 				dst[u] = byte(w1[i][j]) | byte(w1[i][j+1]<<6)
@@ -316,7 +331,7 @@ func (s Scheme) PackW1(w1 ring.Vec) []byte {
 				j += 4
 			}
 		default:
-			panic(fmt.Sprintf("fips204: unsupported Gamma1Bits=%d", s.Gamma1Bits))
+			panic(fmt.Sprintf("fips204: unsupported W1Bits=%d", s.W1Bits))
 		}
 	}
 	return out
@@ -324,6 +339,9 @@ func (s Scheme) PackW1(w1 ring.Vec) []byte {
 
 // PackSig packs (cTilde, z1, h) into the canonical FIPS 204 signature (2420B ML-DSA-44 / 3309B ML-DSA-65).
 func (s Scheme) PackSig(cTilde []byte, z1 ring.IntVec, h ring.Vec) ([]byte, error) {
+	if !s.valid() {
+		return nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(cTilde) != s.CTildeSize || len(z1) != s.L || len(h) != s.K {
 		return nil, fmt.Errorf("fips204: invalid PackSig input dimensions")
 	}
@@ -345,7 +363,7 @@ func (s Scheme) PackSig(cTilde []byte, z1 ring.IntVec, h ring.Vec) ([]byte, erro
 // UnpackSig strictly unpacks and validates signature size, ||z1||_inf < s.Gamma1 - s.Beta (FIPS 204 Algorithm 8),
 // and canonical hint encoding per FIPS 204 strong unforgeability.
 func (s Scheme) UnpackSig(sigBytes []byte) (cTilde []byte, z1 ring.IntVec, h ring.Vec, ok bool) {
-	if len(sigBytes) != s.SignatureSize {
+	if !s.valid() || len(sigBytes) != s.SignatureSize {
 		return nil, nil, nil, false
 	}
 	cTilde = append([]byte(nil), sigBytes[:s.CTildeSize]...)
@@ -498,8 +516,8 @@ func (s Scheme) unpackHint(h ring.Vec, buf []byte) bool {
 
 // PackModQ encodes a Vec of length s.K of canonical mod-Q residues into s.PackedModQSize big-endian bytes (§2.4).
 func (s Scheme) PackModQ(v ring.Vec) []byte {
-	if len(v) != s.K {
-		panic(fmt.Sprintf("fips204: PackModQ length %d != %d", len(v), s.K))
+	if !s.valid() || len(v) != s.K {
+		panic(fmt.Sprintf("fips204: PackModQ invalid scheme or length %d != %d", len(v), s.K))
 	}
 	out := make([]byte, s.PackedModQSize)
 	off := 0
@@ -514,6 +532,9 @@ func (s Scheme) PackModQ(v ring.Vec) []byte {
 
 // UnpackModQ decodes s.PackedModQSize canonical big-endian mod-Q bytes into a Vec of length s.K, rejecting values >= Q.
 func (s Scheme) UnpackModQ(b []byte) (ring.Vec, error) {
+	if !s.valid() {
+		return nil, fmt.Errorf("fips204: invalid scheme %q", s.Name)
+	}
 	if len(b) != s.PackedModQSize {
 		return nil, fmt.Errorf("fips204: invalid %s PackModQ length %d", s.Name, len(b))
 	}

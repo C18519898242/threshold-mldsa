@@ -2,46 +2,53 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An experimental, pure I/O-free Go cryptography library for post-quantum **3-of-3 Threshold ML-DSA-65 (NIST FIPS 204)** signatures (`github.com/C18519898242/threshold-mldsa`, specification [`v0.4.4-proto-ready`](docs/PROTOCOL_SPEC.md)).
+An experimental, pure I/O-free Go cryptography library for post-quantum **3-of-3 Threshold ML-DSA-44 & ML-DSA-65 (NIST FIPS 204)** signatures (`github.com/C18519898242/threshold-mldsa`, specification [`v0.5-proto-ready`](docs/PROTOCOL_SPEC.md)).
 
-Designed as a **pure state-machine library** with no network, database, or filesystem coupling, it targets integration with [`mpc-node-api`](https://github.com/C18519898242/mpc-node-api) and [`go-mpc-sdk`](https://github.com/C18519898242/go-mpc-sdk) while producing **100% standard FIPS 204 signatures** verifiable by unmodified [`github.com/cloudflare/circl`](https://github.com/cloudflare/circl) (`v1.6.5`).
+Designed as a **pure state-machine library** with no network, database, or filesystem coupling, it targets integration with [`mpc-node-api`](https://github.com/C18519898242/mpc-node-api) and [`go-mpc-sdk`](https://github.com/C18519898242/go-mpc-sdk) while producing **100% standard FIPS 204 signatures** verifiable by unmodified [`github.com/cloudflare/circl`](https://github.com/cloudflare/circl) (`v1.6.5` `mldsa44` / `mldsa65`).
 
 ---
 
 > [!WARNING]
 > **Experimental Notice — Not Approved for Production**
 >
-> This repository implements the **Phase 2 prototype (`v0.4.4-proto-ready`)**. It has **not undergone an independent third-party cryptographic security audit** and **must not be used in production**.
-> Open pre-production obligations tracked in [PROTOCOL_SPEC.md §9](docs/PROTOCOL_SPEC.md#9-v043-phase-2-prototype-scope--open-pre-production-obligations) include: finite-precision / constant-time sampling upgrade (`V-01`), full-transcript simulation covering rejected commitments, full `lattice-estimator` hybrid/dual evaluations on spectrally conditioned shares, and durable host ACID `SessionGuard` + Round 1/2/3 frame authentication.
+> This repository implements the **Phase 2 prototype (`v0.5-proto-ready`)**. It has **not undergone an independent third-party cryptographic security audit** and **must not be used in production**.
+> Open pre-production obligations tracked in [PROTOCOL_SPEC.md §9](docs/PROTOCOL_SPEC.md#9-v05-prototype-scope--open-pre-production-obligations) include: finite-precision / constant-time sampling upgrade (`V-01`), full-transcript simulation covering rejected commitments, fixed-version `lattice-estimator` hybrid/dual evaluations on spectrally conditioned shares, and durable host ACID `SessionGuard` + Round 1/2/3 frame authentication.
 
 ---
 
-## Core Design & Current Scope (`v0.4.4-proto-ready`)
+## Core Design & Current Scope (`v0.5-proto-ready`)
 
-- **Pure 3-of-3 Additive Secret Sharing**: All 3 parties ($P_1, P_2, P_3$) participate in signing, avoiding Lagrange / RSS coefficient blow-up and using Mithril-style unbalanced hyperball local rejection sampling ($\nu = 6$, Drop-2 scaling).
-- **100% Standard FIPS 204 Verifier Parity**: Outputs standard 3,309-byte ML-DSA-65 signatures (Pure ML-DSA and External-$\mu$ modes) verified via unmodified `circl` `mldsa65.Verify` and internal `VerifyMu`.
-- **Two ML-DSA-65 Experimental Profiles**:
-  - **`MLDSA65Default` (Primary)**: $\eta_{\text{share}} = 2$, $B_{\max} = 690$, $K = 16$, `MaxBatches = 32`. Exports via lossless extended recovery format (`MLDSAXK1`).
-  - **`MLDSA65ExportCompat` (Opt-in)**: Ternary shares ($\eta_{\text{share}} = 1$), $B_{\max} = 405$, $K = 10$, `MaxBatches = 16`. Enables native 4,032-byte FIPS 204 private key export & two-way `circl` closed-loop verification, at reduced heuristic security (~165.3 bit zero-collusion / ~151.5 bit 2-party collusion).
-  - **`MLDSA44` & `MLDSA87`**: Explicitly **`UNSUPPORTED` in `v0.4`** (return `ErrUnsupportedParameterSet`).
-- **Mode B (`SplitFromSeed` / `SplitStandardPrivateKey`) Boundary**: Strictly scoped to **functional testing and `circl` cross-verification only**. Splitting $[-4,4]$ secrets into uniform $[-2,2]^3$ shares leaks conditional information even to a single party ($I(s; s^{(1)}) = 0.352\text{ bit/coeff}$, ~992 bits total); **Mode B MUST NOT be used to migrate real production asset keys**.
-- **Hardened `chainPath` Derivation & Versioned Persistence**:
+- **Pure 3-of-3 Additive Secret Sharing**: All 3 parties ($P_1, P_2, P_3$) participate in signing, avoiding Lagrange / RSS coefficient blow-up and using Mithril-style unbalanced hyperball local rejection sampling (Drop-2 scaling: $\nu = 2$ on `MLDSA44`, $\nu = 6$ on `MLDSA65*`).
+- **100% Standard FIPS 204 Verifier Parity**: Outputs standard **2,420-byte (ML-DSA-44)** and **3,309-byte (ML-DSA-65)** signatures (Pure ML-DSA and External-$\mu$ modes) verified via unmodified `circl` (`mldsa44.Verify` / `mldsa65.Verify`) and internal `VerifyMu`.
+- **Three Supported Profiles (`MLDSA87` Disabled)**:
+  - **`MLDSA44` (Solana `PQ Key Registry` / Tron `TIP-899`)**: $\eta_{\text{share}} = 2$, $B_{\max} = 580$, $\nu = 2$, $K = 32$, `MaxBatches = 32`. Matches standard ML-DSA-44 under the unconditioned simplified primal-uSVP/GSA 2-party collusion estimate ($\beta_{\text{BKZ}} \approx 424$; no unconditional overall security claim while §9 remains open); exports via `MLDSAXK1` (1,312B PK).
+  - **`MLDSA65Default` (Primary ML-DSA-65)**: $\eta_{\text{share}} = 2$, $B_{\max} = 690$, $\nu = 6$, $K = 16$, `MaxBatches = 32`. Exports via lossless extended recovery format (`MLDSAXK1`).
+  - **`MLDSA65ExportCompat` (Opt-in ML-DSA-65)**: Ternary shares ($\eta_{\text{share}} = 1$), $B_{\max} = 405$, $\nu = 6$, $K = 10$, `MaxBatches = 16`. Enables native 4,032-byte FIPS 204 private key export & two-way `circl` closed-loop verification, at reduced heuristic security (~165.3 bit zero-collusion / ~151.5 bit 2-party collusion).
+  - **`MLDSA87`**: Explicitly **`UNSUPPORTED` in `v0.5`** (returns `ErrUnsupportedParameterSet`).
+- **Mode B (`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`) Boundary**: Supported on `MLDSA44` (`2560 B`) and `MLDSA65Default` (`4032 B`), strictly scoped to **functional testing and `circl` cross-verification only**. Splitting standard secrets into uniform $[-2,2]^3$ shares leaks conditional information even to a single party ($I(s; s^{(1)}) > 0$, e.g., ~992 bits total on ML-DSA-65); **Mode B MUST NOT be used to migrate real production asset keys**.
+- **Hardened `chainPath` Derivation, Versioned AEAD Persistence & Memory Safety**:
   - `DeriveSession` deterministically derives hardened child keys from `rootSeed` with `RecoverRootShare` / `RecoverDerivedShare` counter recovery;
-  - `(*KeyShare).MarshalBinary` / `UnmarshalKeyShare` (`MLDSAKS1` v1) strictly verifies profile bounds, canonical paths, read-only `Origin()`, root `KeyContext` / child `Rho`, `rootSeed` regeneration consistency, $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$, `PK`, and `TR`.
-- **Strict Per-Key Sequential Signing & Quota Barrier (`SessionGuard`)**:
-  - Signing constructors require a non-nil shared `SessionGuard` (`ErrMissingGuard` if `nil`);
+  - Hosts **MUST** persist `(*KeyShare).MarshalBinary()` (`MLDSAKS1` v1) under **authenticated encryption (AEAD, e.g., AES-256-GCM / ChaCha20-Poly1305)**: `UnmarshalKeyShare` strictly verifies profile bounds, canonical paths, read-only `Origin()`, Mode B `ShareCtr == 0`, root `KeyContext` / child `Rho`, `rootSeed` regeneration consistency, $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$, `PK`, and `TR`, while host AEAD covers peer `PartyPublicT` low 13 bits, derived-child `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr`, and `prfKeyShare` without `rootSeed`;
+  - Because `KeyShare` holds slice-backed vectors in `v0.5`, do not shallow-copy by value (`*share`); use `MarshalBinary` / `UnmarshalKeyShare` for independent copies.
+- **`v0.5` Go API Breaking Changes vs. `v0.4.4`** *(while `ML-DSA-65` wire frames & `MLDSAKS1` v1 persistence remain 100% backward compatible)*:
+  - `KeyShare.PK` changed from `[1952]byte` to `[]byte`, and `(*KeyShare).PublicKeyBytes()` returns `[]byte`;
+  - `CombineExportStandardPrivateKey(shares)` returns `([]byte, error)` instead of `([4032]byte, error)`;
+  - `SplitFromSeed(profile, seed, walletInstanceID)` and `SplitStandardPrivateKey(profile, skBytes, walletInstanceID)` take an explicit `profile Profile` first argument.
+- **Strict Per-Key Sequential Signing, Non-Aborting Telemetry & Quota Barrier (`SessionGuard`)**:
+  - Signing constructors validate full `KeyShare` metadata/bounds and require a non-nil shared `SessionGuard` (`ErrMissingGuard` if `nil`);
   - Enforces exclusive per-key active lease (`ErrConcurrentSessionActive`), idempotent per-session `Q_sign` reservation (`ReserveSession`), and atomic per-batch `ConsumeBatch` prior to reading secrets;
+  - `SuspectEvents()` emits non-aborting `"z1_inf"` and **uncentered cosine similarity** `"z2_corr"` (`> 0.3`, overflow-safe `int64 -> float64`) telemetry;
   - Includes `NewInMemoryGuard()` for unit tests/single-process demos (production hosts MUST inject a durable ACID DB implementation with bounded lease TTL and `(keyContext, pathBytes, sessionID, batch)` uniqueness).
 
 ---
 
 ## Supported Parameter Sets
 
-| Parameter Set | Matrix $(k, \ell)$ | Public Key | Expanded Private Key | Signature | `v0.4.4-proto-ready` Status |
+| Parameter Set | Matrix $(k, \ell)$ | Public Key | Expanded Private Key | Signature | `v0.5-proto-ready` Status |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **ML-DSA-44** | $4 \times 4$ | 1,312 B | 2,560 B | 2,420 B | **UNSUPPORTED in `v0.4`** (`ErrUnsupportedParameterSet`) |
+| **ML-DSA-44** | $4 \times 4$ | 1,312 B | 2,560 B | 2,420 B | **Supported** (`MLDSA44`, $\eta_{\text{share}}=2$, $\nu=2$, $K=32$) |
 | **ML-DSA-65** | $6 \times 5$ | 1,952 B | 4,032 B | 3,309 B | **Supported** (`MLDSA65Default` primary; `MLDSA65ExportCompat` opt-in for 4032B export) |
-| **ML-DSA-87** | $8 \times 7$ | 2,592 B | 4,896 B | 4,627 B | **UNSUPPORTED in `v0.4`** (`ErrUnsupportedParameterSet`) |
+| **ML-DSA-87** | $8 \times 7$ | 2,592 B | 4,896 B | 4,627 B | **UNSUPPORTED in `v0.5`** (`ErrUnsupportedParameterSet`) |
 
 ---
 
@@ -49,21 +56,21 @@ Designed as a **pure state-machine library** with no network, database, or files
 
 ```text
 threshold-mldsa/
-├── params.go                   # Parameter profiles, SuiteID / ParameterHash golden derivations
+├── params.go                   # Parameter profiles (MLDSA44 / MLDSA65*), SuiteID / ParameterHash golden derivations
 ├── errors.go                   # PartyID and sentinel / IdentifiableAbortError definitions
 ├── guard.go                    # SessionGuard interface contract & NewInMemoryGuard()
 ├── wire.go                     # RoundMessage, SuspectEvidence, EncodePathBytes, common helpers
-├── keyshare.go                 # KeyShare, Origin(), MarshalBinary/UnmarshalKeyShare, key export
+├── keyshare.go                 # KeyShare, Origin(), AEAD-at-rest MarshalBinary/UnmarshalKeyShare, key export
 ├── dkg.go                      # Mode A 4-phase DKG, RecoverRootShare, Mode B split/import
 ├── derive.go                   # 2-phase hardened chainPath derivation & RecoverDerivedShare
-├── sign.go                     # 3-round signing state machine, Drop-2 sampler, R3-02 combiner
-├── bench_test.go               # In-memory 3-party latency & wire-byte benchmarks
-├── *_test.go                   # Protocol, adversarial, serialization, and circl closed-loop tests
+├── sign.go                     # 3-round signing state machine, Drop-2 sampler, uncentered cosine telemetry, R3-02 combiner
+├── bench_test.go               # In-memory 3-party latency & wire-byte benchmarks (ML-DSA-44 & ML-DSA-65)
+├── *_test.go                   # Protocol, adversarial, serialization, zeroization, and circl closed-loop tests
 ├── internal/
-│   ├── ring/                   # Poly, NTT, frozen 512-pt Cooley-Tukey FFT screening, XOF sampler
-│   └── fips204/                # Power2Round, Decompose, MakeHint, ExpandA, VerifyMu, packing
+│   ├── ring/                   # Slice-backed Poly/Vec/Mat, NTT, frozen 512-pt Cooley-Tukey FFT screening, XOF sampler
+│   └── fips204/                # scheme.go (MLDSA44()/MLDSA65()), Power2Round, Decompose, MakeHint, ExpandA, VerifyMu, packing
 ├── docs/
-│   ├── PROTOCOL_SPEC.md        # English protocol specification (v0.4.4-proto-ready)
+│   ├── PROTOCOL_SPEC.md        # English protocol specification (v0.5-proto-ready)
 │   └── PROTOCOL_SPEC.zh-CN.md  # Chinese protocol specification mirror
 └── .github/workflows/ci.yml    # gofmt, go vet, CGO -race tests, benchmark smoke check
 ```
@@ -182,32 +189,36 @@ func main() {
 
 ## Benchmarks (In-Memory 3-Party Total Cost)
 
-Measured locally via `go test -run=NONE -bench=. -benchmem -benchtime=2s .` on `go1.25.0 windows/amd64` (`Intel(R) Core(TM) i5-14600KF`).
+Measured locally via `go test '-run=NONE' '-bench=.' '-benchmem' '-benchtime=1s' .` on `go1.25.0 windows/amd64` (`Intel(R) Core(TM) i5-14600KF`).
 Each benchmark executes **all 3 parties sequentially in one goroutine**, and `wire_bytes/op` reports the **combined `RoundMessage.Payload` bytes emitted by all 3 parties** across all phases/batches:
 
 | Benchmark | Latency / op | Batches / op | Emitted Wire Bytes (All 3 Parties) | Allocations / op |
 | :--- | :---: | :---: | :---: | :---: |
-| `BenchmarkDKG_Default` | `0.80 ms` | — | `19,584 B` (~19.1 KiB) | `226,371 B` / 45 allocs |
-| `BenchmarkDKG_ExportCompat` | `0.75 ms` | — | `19,584 B` (~19.1 KiB) | `226,358 B` / 45 allocs |
-| `BenchmarkDerive_Default` | `0.78 ms` | — | `18,912 B` (~18.5 KiB) | `223,774 B` / 36 allocs |
-| `BenchmarkSignPure_Default` | `139.1 ms` | `3.86` | `1,824,150 B` (~1.74 MiB) | `14.53 MB` / 196 allocs |
-| `BenchmarkSignPure_ExportCompat` | `39.4 ms` | `1.62` | `577,463 B` (~564 KiB) | `5.56 MB` / 120 allocs |
-| `BenchmarkKeyShareMarshalUnmarshal` | `0.16 ms` | — | — | `74,096 B` / 8 allocs |
+| `BenchmarkDKG_Default` | `0.79 ms` | — | `19,584 B` (~19.1 KiB) | `516,102 B` / 135 allocs |
+| `BenchmarkDKG_ExportCompat` | `0.76 ms` | — | `19,584 B` (~19.1 KiB) | `515,884 B` / 135 allocs |
+| `BenchmarkDKG_MLDSA44` | `0.54 ms` | — | `13,440 B` (~13.1 KiB) | `339,224 B` / 129 allocs |
+| `BenchmarkDerive_Default` | `0.79 ms` | — | `18,912 B` (~18.5 KiB) | `514,284 B` / 126 allocs |
+| `BenchmarkDerive_MLDSA44` | `0.54 ms` | — | `12,768 B` (~12.5 KiB) | `337,497 B` / 120 allocs |
+| `BenchmarkSignPure_Default` | `180.6 ms` | `5.00` | `2,361,427 B` (~2.25 MiB) | `44.65 MB` / 6,032 allocs |
+| `BenchmarkSignPure_ExportCompat` | `49.7 ms` | `2.08` | `721,525 B` (~705 KiB) | `12.45 MB` / 1,802 allocs |
+| `BenchmarkSignPure_MLDSA44` | `145.8 ms` | `2.80` | `1,740,478 B` (~1.66 MiB) | `34.88 MB` / 6,603 allocs |
+| `BenchmarkKeyShareMarshalUnmarshal` | `0.18 ms` | — | — | `181,953 B` / 37 allocs |
+| `BenchmarkKeyShareMarshalUnmarshal_MLDSA44` | `0.11 ms` | — | — | `118,673 B` / 35 allocs |
 
 ---
 
 ## Roadmap
 
 - [x] **Phase 1 — Protocol Specification & Security Review**
-  - Authored [PROTOCOL_SPEC.md](docs/PROTOCOL_SPEC.md) / [PROTOCOL_SPEC.zh-CN.md](docs/PROTOCOL_SPEC.zh-CN.md) (`v0.4` -> `v0.4.4-proto-ready`).
-  - Completed adversarial specification & cryptographic cross-reviews covering commitments, Parseval spectral bounds, `R2-02` direct integer release, `R3-01` context binding, `R3-02` combiner fallback, `z1_inf`/`z2_corr` telemetry, and `SessionGuard` barriers.
-- [x] **Phase 2 — Core Crypto Library & Cross-Verification**
-  - Implemented `internal/ring`, `internal/fips204`, DKG, hardened path derivation, `KeyShare` binary persistence, key export/import, and the 3-round signing state machine.
-  - Verified bit-exact compatibility with unmodified `github.com/cloudflare/circl v1.6.5`, 26 unit/adversarial tests, ~28k mutated wire-input fuzz trials, `go test -race`, and 3-party benchmarks.
+  - Authored [PROTOCOL_SPEC.md](docs/PROTOCOL_SPEC.md) / [PROTOCOL_SPEC.zh-CN.md](docs/PROTOCOL_SPEC.zh-CN.md) (`v0.4` -> `v0.5-proto-ready`).
+  - Completed adversarial specification & cryptographic cross-reviews covering commitments, Parseval spectral bounds, `R2-02` direct integer release, `R3-01` context binding, `R3-02` combiner fallback, `z1_inf`/uncentered-cosine `z2_corr` telemetry, `SessionGuard` barriers, and `ML-DSA-44` parameter/Monte-Carlo derivations.
+- [x] **Phase 2 — Core Crypto Library & Cross-Verification (`ML-DSA-44` + `ML-DSA-65`)**
+  - Implemented multi-profile `internal/ring`, `internal/fips204`, DKG, hardened path derivation, `KeyShare` binary persistence (AEAD contract), key export/import, and the 3-round signing state machine for `MLDSA44`, `MLDSA65Default`, and `MLDSA65ExportCompat`.
+  - Verified bit-exact compatibility with unmodified `github.com/cloudflare/circl v1.6.5` (`mldsa44` & `mldsa65`), `v0.4.4 -> v0.5` backward wire/persistence interoperability, 30 top-level tests across all 3 packages, `go test -race` on Linux/WSL, and 3-party benchmarks.
 - [ ] **Phase 3 — Node & SDK Integration**
-  - Integrate with `mpc-node-api` (SQLite ACID `SessionGuard` with lease TTL & unique `(keyContext, pathBytes, sessionID, batch)` enforcement, encrypted `KeyStore` using `MarshalBinary`/`UnmarshalKeyShare`, mTLS peer transport, DoS alerting) and `go-mpc-sdk`.
+  - Integrate with `mpc-node-api` (SQLite ACID `SessionGuard` with lease TTL & unique `(keyContext, pathBytes, sessionID, batch)` enforcement, AEAD-encrypted `KeyStore` using `MarshalBinary`/`UnmarshalKeyShare`, mTLS peer transport, DoS alerting) and `go-mpc-sdk` (adapting to `v0.5` slice-based PK/SK API signatures).
 - [ ] **Phase 4 — Pre-Production Proof Hardening & Standardization**
-  - Close §9 pre-production obligations (`V-01` constant-time/fixed-point sampling proof, full-transcript proof, fixed-version `lattice-estimator` hybrid/dual runs), evaluate `ML-DSA-44` / `ML-DSA-87` and general $t$-of-$n$ thresholds, and track NIST IR 8214C (MPTS).
+  - Close §9 pre-production obligations (`V-01` constant-time/fixed-point sampling proof, full-transcript proof, fixed-version `lattice-estimator` hybrid/dual runs on ML-DSA-44/65), evaluate `ML-DSA-87` and general $t$-of-$n$ thresholds, and track NIST IR 8214C (MPTS).
 
 ---
 

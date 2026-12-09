@@ -13,45 +13,45 @@ import (
 
 func TestMandatoryMakeHintVectors(t *testing.T) {
 	// ML-DSA-65 §7.2 vector 1: w=523776, (w1,w0)=(1,0), f=261888 => h=1
-	w1A, w0A := MLDSA65.DecomposeFIPS(523776)
+	w1A, w0A := MLDSA65().DecomposeFIPS(523776)
 	if w1A != 1 || w0A != 0 {
 		t.Fatalf("MLDSA65 Decompose(523776) = (%d, %d), want (1, 0)", w1A, w0A)
 	}
-	if h := MLDSA65.MakeHintFromLowBits(ring.ModQ(w0A-261888), w1A); h != 1 {
+	if h := MLDSA65().MakeHintFromLowBits(ring.ModQ(w0A-261888), w1A); h != 1 {
 		t.Fatalf("MLDSA65 vector 1 MakeHintFromLowBits = %d, want 1", h)
 	}
 
 	// ML-DSA-65 §7.2 vector 2: w=8118529 = Q - Gamma2, (w1,w0)=(0,-261888), f=0 => h=0
-	w1B, w0B := MLDSA65.DecomposeFIPS(uint32(ring.Q - MLDSA65.Gamma2))
-	if w1B != 0 || w0B != -MLDSA65.Gamma2 {
-		t.Fatalf("MLDSA65 Decompose(Q-Gamma2) = (%d, %d), want (0, %d)", w1B, w0B, -MLDSA65.Gamma2)
+	w1B, w0B := MLDSA65().DecomposeFIPS(uint32(ring.Q - MLDSA65().Gamma2))
+	if w1B != 0 || w0B != -MLDSA65().Gamma2 {
+		t.Fatalf("MLDSA65 Decompose(Q-Gamma2) = (%d, %d), want (0, %d)", w1B, w0B, -MLDSA65().Gamma2)
 	}
-	if h := MLDSA65.MakeHintFromLowBits(ring.ModQ(w0B), w1B); h != 0 {
+	if h := MLDSA65().MakeHintFromLowBits(ring.ModQ(w0B), w1B); h != 0 {
 		t.Fatalf("MLDSA65 vector 2 MakeHintFromLowBits = %d, want 0", h)
 	}
 
 	// ML-DSA-44 §7.2 vector 1: w=190464, (w1,w0)=(1,0), f=95232 => h=1
-	w1C, w0C := MLDSA44.DecomposeFIPS(190464)
+	w1C, w0C := MLDSA44().DecomposeFIPS(190464)
 	if w1C != 1 || w0C != 0 {
 		t.Fatalf("MLDSA44 Decompose(190464) = (%d, %d), want (1, 0)", w1C, w0C)
 	}
-	if h := MLDSA44.MakeHintFromLowBits(ring.ModQ(w0C-95232), w1C); h != 1 {
+	if h := MLDSA44().MakeHintFromLowBits(ring.ModQ(w0C-95232), w1C); h != 1 {
 		t.Fatalf("MLDSA44 vector 1 MakeHintFromLowBits = %d, want 1", h)
 	}
 
 	// ML-DSA-44 §7.2 vector 2: w=8285185 = Q - Gamma2, (w1,w0)=(0,-95232), f=0 => h=0
-	w1D, w0D := MLDSA44.DecomposeFIPS(uint32(ring.Q - MLDSA44.Gamma2))
-	if w1D != 0 || w0D != -MLDSA44.Gamma2 {
-		t.Fatalf("MLDSA44 Decompose(Q-Gamma2) = (%d, %d), want (0, %d)", w1D, w0D, -MLDSA44.Gamma2)
+	w1D, w0D := MLDSA44().DecomposeFIPS(uint32(ring.Q - MLDSA44().Gamma2))
+	if w1D != 0 || w0D != -MLDSA44().Gamma2 {
+		t.Fatalf("MLDSA44 Decompose(Q-Gamma2) = (%d, %d), want (0, %d)", w1D, w0D, -MLDSA44().Gamma2)
 	}
-	if h := MLDSA44.MakeHintFromLowBits(ring.ModQ(w0D), w1D); h != 0 {
+	if h := MLDSA44().MakeHintFromLowBits(ring.ModQ(w0D), w1D); h != 0 {
 		t.Fatalf("MLDSA44 vector 2 MakeHintFromLowBits = %d, want 0", h)
 	}
 }
 
 func TestExhaustiveAllQAlgebraicInvariantsAndMakeHint(t *testing.T) {
 	// Independent algebraic invariants across all q = 8,380,417 residues for BOTH MLDSA44 and MLDSA65.
-	for _, sc := range []Scheme{MLDSA44, MLDSA65} {
+	for _, sc := range []Scheme{MLDSA44(), MLDSA65()} {
 		t.Run(sc.Name, func(t *testing.T) {
 			validFs := []int32{0, 1, -1, sc.Gamma2, -sc.Gamma2, sc.Gamma2 - 1, -(sc.Gamma2 - 1)}
 
@@ -59,7 +59,7 @@ func TestExhaustiveAllQAlgebraicInvariantsAndMakeHint(t *testing.T) {
 			w0Tab := make([]int32, ring.Q)
 			const halfD = 1 << (ring.D - 1) // 4096
 			for w := uint32(0); w < ring.Q; w++ {
-				if sc.Name == MLDSA44.Name {
+				if sc.Name == MLDSA44().Name {
 					p1, p0 := Power2Round(w)
 					if p0 <= -halfD || p0 > halfD {
 						t.Fatalf("Power2Round(%d) r0=%d out of (-4096, 4096]", w, p0)
@@ -127,7 +127,7 @@ type circlOracle interface {
 
 type oracle44 struct{}
 
-func (oracle44) scheme() Scheme { return MLDSA44 }
+func (oracle44) scheme() Scheme { return MLDSA44() }
 func (oracle44) newKeyFromSeed(seed *[32]byte) ([]byte, []byte, func([]byte, []byte, bool) ([]byte, error), func([]byte, []byte, []byte) bool) {
 	pk, sk := mldsa44.NewKeyFromSeed(seed)
 	pkB, _ := pk.MarshalBinary()
@@ -145,7 +145,7 @@ func (oracle44) newKeyFromSeed(seed *[32]byte) ([]byte, []byte, func([]byte, []b
 
 type oracle65 struct{}
 
-func (oracle65) scheme() Scheme { return MLDSA65 }
+func (oracle65) scheme() Scheme { return MLDSA65() }
 func (oracle65) newKeyFromSeed(seed *[32]byte) ([]byte, []byte, func([]byte, []byte, bool) ([]byte, error), func([]byte, []byte, []byte) bool) {
 	pk, sk := mldsa65.NewKeyFromSeed(seed)
 	pkB, _ := pk.MarshalBinary()
@@ -268,7 +268,7 @@ func TestCirclBitExactKeyAndVerifyMuCrossCheck(t *testing.T) {
 }
 
 func TestMaliciousEncodingMatrixAndStrictZ1Bounds(t *testing.T) {
-	for _, sc := range []Scheme{MLDSA44, MLDSA65} {
+	for _, sc := range []Scheme{MLDSA44(), MLDSA65()} {
 		t.Run(sc.Name, func(t *testing.T) {
 			hintOff := sc.CTildeSize + sc.L*sc.PolyLeGamma1Size
 
@@ -413,7 +413,7 @@ func TestMaliciousEncodingMatrixAndStrictZ1Bounds(t *testing.T) {
 }
 
 func TestUnpackPrivateKeyZeroizesOnErrorAndPreservesOnSuccess(t *testing.T) {
-	for _, sc := range []Scheme{MLDSA44, MLDSA65} {
+	for _, sc := range []Scheme{MLDSA44(), MLDSA65()} {
 		t.Run(sc.Name, func(t *testing.T) {
 			var rho, key [32]byte
 			var tr [64]byte
@@ -493,5 +493,50 @@ func TestUnpackPrivateKeyZeroizesOnErrorAndPreservesOnSuccess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestZeroSchemeFailsClosedAndImmutableAccessors(t *testing.T) {
+	var zero Scheme
+	var rho, key [32]byte
+	var tr, mu [64]byte
+
+	if _, err := zero.PackPublicKey(rho, nil); err == nil {
+		t.Fatalf("zero.PackPublicKey succeeded")
+	}
+	if _, _, err := zero.UnpackPublicKey([]byte{}); err == nil {
+		t.Fatalf("zero.UnpackPublicKey succeeded")
+	}
+	if _, err := zero.PackPrivateKey(rho, key, tr, nil, nil, nil); err == nil {
+		t.Fatalf("zero.PackPrivateKey succeeded")
+	}
+	if _, _, _, _, _, _, err := zero.UnpackPrivateKey([]byte{}); err == nil {
+		t.Fatalf("zero.UnpackPrivateKey succeeded")
+	}
+	if _, err := zero.PackSig(nil, nil, nil); err == nil {
+		t.Fatalf("zero.PackSig succeeded")
+	}
+	if _, _, _, ok := zero.UnpackSig([]byte{}); ok {
+		t.Fatalf("zero.UnpackSig succeeded")
+	}
+	if _, err := zero.UnpackModQ([]byte{}); err == nil {
+		t.Fatalf("zero.UnpackModQ succeeded")
+	}
+	if zero.VerifyMu([]byte{}, mu, []byte{}) {
+		t.Fatalf("zero.VerifyMu returned true")
+	}
+
+	// Mutating returned Scheme copies must not affect canonical definitions.
+	copy44 := MLDSA44()
+	copy44.K = 99
+	copy44.W1Bits = 0
+	if MLDSA44().K != 4 || MLDSA44().W1Bits != 6 {
+		t.Fatalf("MLDSA44() mutated globally: K=%d, W1Bits=%d", MLDSA44().K, MLDSA44().W1Bits)
+	}
+	copy65 := MLDSA65()
+	copy65.L = 99
+	copy65.W1Bits = 0
+	if MLDSA65().L != 5 || MLDSA65().W1Bits != 4 {
+		t.Fatalf("MLDSA65() mutated globally: L=%d, W1Bits=%d", MLDSA65().L, MLDSA65().W1Bits)
 	}
 }

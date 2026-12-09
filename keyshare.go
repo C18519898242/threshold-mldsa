@@ -179,44 +179,59 @@ func validateKeyShareDimensions(k *KeyShare, sc fips204.Scheme) error {
 	return nil
 }
 
-// MarshalBinary encodes KeyShare into a versioned canonical binary format for host encrypted-at-rest storage (§4.3).
-func (k *KeyShare) MarshalBinary() ([]byte, error) {
+func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (ProfileParams, []byte, bool, error) {
 	if k == nil {
-		return nil, fmt.Errorf("%w: nil KeyShare", ErrInvalidMessage)
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: nil KeyShare", ErrInvalidMessage)
 	}
 	params, err := GetParams(k.Profile)
+	if err != nil {
+		return ProfileParams{}, nil, false, err
+	}
+	sc := params.scheme
+	if !k.origin.Valid() || !k.PartyID.Valid() {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
+	}
+	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
+	}
+	if err := validateKeyShareDimensions(k, sc); err != nil {
+		return ProfileParams{}, nil, false, err
+	}
+	pathBytes := k.PathBytes
+	if !requireExplicitPathBytes && len(pathBytes) == 0 && len(k.Path) == 0 {
+		pathBytes = rootPathBytes
+	}
+	pathFromBytes, isRoot, err := validateCanonicalPathBytes(pathBytes)
+	if err != nil {
+		return ProfileParams{}, nil, false, err
+	}
+	if !slices.Equal(k.Path, pathFromBytes) {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare Path and PathBytes mismatch", ErrInvalidMessage)
+	}
+	if (k.origin == KeyOriginModeADerive) == isRoot {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare Origin %d inconsistent with PathBytes", ErrInvalidMessage, k.origin)
+	}
+	if k.origin == KeyOriginModeBImport && (!allowsModeB(k.Profile) || !isRoot || k.hasRootSeed || k.ShareCtr != 0) {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: invalid Mode B KeyShare metadata", ErrInvalidMessage)
+	}
+	if k.hasRootSeed && k.origin != KeyOriginModeADKG {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: rootSeed only permitted on Mode A root KeyShare", ErrInvalidMessage)
+	}
+	if ring.InfNormIntVec(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVec(k.s2Share) > int64(params.EtaShare) {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare secret exceeds profile eta_share", ErrInvalidMessage)
+	}
+	return params, pathBytes, isRoot, nil
+}
+
+// MarshalBinary encodes KeyShare into a versioned canonical binary format (§4.3).
+// Hosts MUST store the returned bytes under authenticated encryption (AEAD, e.g., AES-256-GCM or ChaCha20-Poly1305),
+// because unmarshaling checks individual share algebra/PK/TR rather than peer T low 13 bits or derived-child metadata bindings.
+func (k *KeyShare) MarshalBinary() ([]byte, error) {
+	params, _, _, err := validateKeyShareForUse(k, true)
 	if err != nil {
 		return nil, err
 	}
 	sc := params.scheme
-	if !k.origin.Valid() || !k.PartyID.Valid() {
-		return nil, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
-	}
-	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
-		return nil, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
-	}
-	if err := validateKeyShareDimensions(k, sc); err != nil {
-		return nil, err
-	}
-	pathFromBytes, isRoot, err := validateCanonicalPathBytes(k.PathBytes)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Equal(k.Path, pathFromBytes) {
-		return nil, fmt.Errorf("%w: KeyShare Path and PathBytes mismatch", ErrInvalidMessage)
-	}
-	if (k.origin == KeyOriginModeADerive) == isRoot {
-		return nil, fmt.Errorf("%w: KeyShare Origin %d inconsistent with PathBytes", ErrInvalidMessage, k.origin)
-	}
-	if k.origin == KeyOriginModeBImport && (!allowsModeB(k.Profile) || !isRoot || k.hasRootSeed) {
-		return nil, fmt.Errorf("%w: invalid Mode B KeyShare metadata", ErrInvalidMessage)
-	}
-	if k.hasRootSeed && k.origin != KeyOriginModeADKG {
-		return nil, fmt.Errorf("%w: rootSeed only permitted on Mode A root KeyShare", ErrInvalidMessage)
-	}
-	if ring.InfNormIntVec(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVec(k.s2Share) > int64(params.EtaShare) {
-		return nil, fmt.Errorf("%w: KeyShare secret exceeds profile eta_share", ErrInvalidMessage)
-	}
 
 	walletPrefixed, err := encodeLenPrefixedBytes(k.WalletInstanceID)
 	if err != nil {
@@ -273,6 +288,7 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 
 // UnmarshalKeyShare decodes a versioned KeyShare serialized by MarshalBinary and strictly verifies
 // profile bounds, path/context derivation, A*s1 + s2 == T^(i) mod q, PK, and TR before returning (§4.3).
+// Production hosts MUST authenticate and decrypt persisted blobs via AEAD prior to calling UnmarshalKeyShare.
 func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	// Header: magic(8) + version(1) + profile(1) + origin(1) + partyID(1) + flags(1) + shareCtr(4) + walletLen(4)
 	const minHdr = len(keyShareMagic) + 1 + 1 + 1 + 1 + 1 + 4 + 4
@@ -340,7 +356,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	if (origin == KeyOriginModeADerive) == isRoot {
 		return nil, fmt.Errorf("%w: KeyShare origin %d inconsistent with PathBytes", ErrInvalidMessage, origin)
 	}
-	if origin == KeyOriginModeBImport && (!allowsModeB(prof) || !isRoot || hasRootSeed) {
+	if origin == KeyOriginModeBImport && (!allowsModeB(prof) || !isRoot || hasRootSeed || shareCtr != 0) {
 		return nil, fmt.Errorf("%w: invalid Mode B KeyShare fields", ErrInvalidMessage)
 	}
 	if hasRootSeed && origin != KeyOriginModeADKG {
@@ -738,7 +754,7 @@ func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, r
 	if !slices.Equal(ref.Path, pathFromBytes) || (ref.origin == KeyOriginModeADerive) == isRoot {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: share path metadata mismatch", ErrInvalidMessage)
 	}
-	if ref.origin == KeyOriginModeBImport && (!allowsModeB(ref.Profile) || !isRoot) {
+	if ref.origin == KeyOriginModeBImport && (!allowsModeB(ref.Profile) || !isRoot || ref.hasRootSeed || ref.ShareCtr != 0) {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid Mode B share metadata", ErrInvalidMessage)
 	}
 
@@ -832,6 +848,7 @@ func combineAndVerifySharesInto(ordered [3]*KeyShare, params ProfileParams, path
 			for u := 0; u < ring.N; u++ {
 				tRecomp := ring.AddModQ(as1[b][u], ring.ModQ(sh.s2Share[b][u]))
 				if tRecomp != ref.PartyPublicT[idx][b][u] {
+					clear(as1)
 					return [32]byte{}, &IdentifiableAbortError{
 						Party:  sh.PartyID,
 						Reason: "share does not satisfy A*s1 + s2 == T^(i) mod q",
@@ -840,6 +857,7 @@ func combineAndVerifySharesInto(ordered [3]*KeyShare, params ProfileParams, path
 				tAgg[b][u] = ring.AddModQ(tAgg[b][u], tRecomp)
 			}
 		}
+		clear(as1)
 		for a := 0; a < sc.L; a++ {
 			for u := 0; u < ring.N; u++ {
 				s1[a][u] += sh.s1Share[a][u]
@@ -926,7 +944,7 @@ func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)
 	if len(pathBytes) == 0 {
 		pathBytes = append([]byte(nil), rootPathBytes...)
 	}
-	return &ExtendedRecoveryKey{
+	out := &ExtendedRecoveryKey{
 		Profile:    ref.Profile,
 		KeyContext: ref.KeyContext,
 		PathBytes:  pathBytes,
@@ -936,5 +954,7 @@ func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)
 		S1:         s1,
 		S2:         s2,
 		T0:         ring.CloneIntVec(ref.T0),
-	}, nil
+	}
+	clear(prfK[:])
+	return out, nil
 }

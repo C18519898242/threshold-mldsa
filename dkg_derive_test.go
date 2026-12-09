@@ -147,8 +147,8 @@ func assertCirclStandardExportRoundTrip(t *testing.T, shares [3]*KeyShare) {
 		if !mldsa44.Verify(&pkCircl, msg, ctx, sig[:]) {
 			t.Fatalf("circl mldsa44 Verify failed on signature from exported key")
 		}
-		if !fips204.MLDSA44.VerifyMu(shares[0].PK, mu, sig[:]) {
-			t.Fatalf("fips204.MLDSA44.VerifyMu failed on signature from exported key")
+		if !fips204.MLDSA44().VerifyMu(shares[0].PK, mu, sig[:]) {
+			t.Fatalf("fips204.MLDSA44().VerifyMu failed on signature from exported key")
 		}
 	case MLDSA65Default, MLDSA65ExportCompat:
 		var skCircl mldsa65.PrivateKey
@@ -173,8 +173,8 @@ func assertCirclStandardExportRoundTrip(t *testing.T, shares [3]*KeyShare) {
 		if !mldsa65.Verify(&pkCircl, msg, ctx, sig[:]) {
 			t.Fatalf("circl mldsa65 Verify failed on signature from exported key")
 		}
-		if !fips204.MLDSA65.VerifyMu(shares[0].PK, mu, sig[:]) {
-			t.Fatalf("fips204.MLDSA65.VerifyMu failed on signature from exported key")
+		if !fips204.MLDSA65().VerifyMu(shares[0].PK, mu, sig[:]) {
+			t.Fatalf("fips204.MLDSA65().VerifyMu failed on signature from exported key")
 		}
 	default:
 		t.Fatalf("unsupported profile %d", shares[0].Profile)
@@ -195,8 +195,8 @@ func TestDKGModeA_DefaultAndExportCompat(t *testing.T) {
 		profile Profile
 		wantPK  int
 	}{
-		{"MLDSA65Default", MLDSA65Default, fips204.MLDSA65.PublicKeySize},
-		{"MLDSA44", MLDSA44, fips204.MLDSA44.PublicKeySize},
+		{"MLDSA65Default", MLDSA65Default, fips204.MLDSA65().PublicKeySize},
+		{"MLDSA44", MLDSA44, fips204.MLDSA44().PublicKeySize},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defShares := runFullDKG(t, tc.profile, walletID, sid, [3][]byte{s1, s2, s3})
@@ -451,7 +451,7 @@ func TestModeB_SplitStandardKeyAndCirclLoop(t *testing.T) {
 	pk44Orig, sk44Orig := mldsa44.NewKeyFromSeed(&seed)
 	pk44Bytes, _ := pk44Orig.MarshalBinary()
 	sk44Bytes, _ := sk44Orig.MarshalBinary()
-	if len(sk44Bytes) != fips204.MLDSA44.PrivateKeySize {
+	if len(sk44Bytes) != fips204.MLDSA44().PrivateKeySize {
 		t.Fatalf("unexpected circl mldsa44 SK len %d", len(sk44Bytes))
 	}
 	if _, err := SplitStandardPrivateKey(MLDSA65Default, sk44Bytes, []byte("cross-profile-44to65")); !errors.Is(err, ErrInvalidMessage) {
@@ -676,9 +676,9 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	// Offsets after PathBytes: rho(32), chainCode(32), keyContext(32), PK(1952), TR(64), PartyPublicT(3*6144), s1(1280)
 	offKeyCtx := offAfterPath + 64
 	offPK := offAfterPath + 96
-	offTR := offPK + fips204.MLDSA65.PublicKeySize
+	offTR := offPK + fips204.MLDSA65().PublicKeySize
 	offT := offTR + 64
-	offS1 := offT + 3*fips204.MLDSA65.PackedModQSize
+	offS1 := offT + 3*fips204.MLDSA65().PackedModQSize
 
 	corruptAndExpectErr := func(label string, mutate func([]byte) []byte) {
 		b := mutate(append([]byte(nil), baseRaw...))
@@ -775,7 +775,7 @@ func TestExportAndExtendedRecoveryKey_StrictValidation(t *testing.T) {
 	offRho := pLenOff + 4 + pLen
 	offTR := offRho + 64
 	offS1 := offTR + 64
-	offT0 := offS1 + fips204.MLDSA65.L*ring.N + fips204.MLDSA65.K*ring.N
+	offT0 := offS1 + fips204.MLDSA65().L*ring.N + fips204.MLDSA65().K*ring.N
 
 	expectBadExt := func(label string, b []byte) {
 		if _, err := UnmarshalExtendedRecoveryKey(b); err == nil {
@@ -937,5 +937,97 @@ func TestCombineAndVerifySharesZeroizesOnErrorAndPreservesOnSuccess(t *testing.T
 			assertAllZeroIntVec(t, "s1(late-err)", s1Late)
 			assertAllZeroIntVec(t, "s2(late-err)", s2Late)
 		})
+	}
+}
+
+func TestHardeningP2_ModeBShareCtrAndConstructorValidation(t *testing.T) {
+	// 1. Mode B ShareCtr MUST be 0 on MarshalBinary and UnmarshalKeyShare.
+	var seed [32]byte
+	seed[0] = 0x7E
+	modeBShares, err := SplitFromSeed(MLDSA44, seed, []byte("modeb-ctr-test"))
+	if err != nil {
+		t.Fatalf("SplitFromSeed(MLDSA44): %v", err)
+	}
+	defer func() {
+		for i := range modeBShares {
+			modeBShares[i].Zeroize()
+		}
+	}()
+
+	rawModeB, err := modeBShares[0].MarshalBinary()
+	if err != nil {
+		t.Fatalf("Mode B MarshalBinary: %v", err)
+	}
+	defer clear(rawModeB)
+
+	badCtrShare := *modeBShares[0]
+	badCtrShare.ShareCtr = 1
+	if _, err := badCtrShare.MarshalBinary(); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("Mode B MarshalBinary(ShareCtr=1) err = %v, want ErrInvalidMessage", err)
+	}
+
+	// Header: magic(8) + ver(1) + profile(1) + origin(1) + partyID(1) + flags(1) + shareCtr(4)
+	badCtrBlob := append([]byte(nil), rawModeB...)
+	binary.BigEndian.PutUint32(badCtrBlob[13:17], 1)
+	if _, err := UnmarshalKeyShare(badCtrBlob); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("Mode B UnmarshalKeyShare(shareCtr=1) err = %v, want ErrInvalidMessage", err)
+	}
+
+	// 2. Constructor validation must reject in-memory mutated Profile / SuiteID / non-root origin.
+	walletID := []byte("constructor-validation-wallet")
+	var dkgSID [32]byte
+	dkgSID[0] = 0xC2
+	rs := [3][]byte{
+		bytes.Repeat([]byte{0x41}, 32),
+		bytes.Repeat([]byte{0x42}, 32),
+		bytes.Repeat([]byte{0x43}, 32),
+	}
+	root44 := runFullDKG(t, MLDSA44, walletID, dkgSID, rs)
+	defer func() {
+		for i := range root44 {
+			root44[i].Zeroize()
+		}
+	}()
+
+	var deriveSID, signSID [32]byte
+	deriveSID[0], signSID[0] = 0xC3, 0xC4
+
+	badProf44 := *root44[0]
+	badProf44.Profile = MLDSA65Default
+	if _, err := NewDeriveSession(&badProf44, []uint32{1}, deriveSID); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewDeriveSession(mutated Profile) err = %v, want ErrInvalidMessage", err)
+	}
+	if _, err := NewPureSignSession(&badProf44, signSID, []byte("m"), nil, NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewPureSignSession(mutated Profile) err = %v, want ErrInvalidMessage", err)
+	}
+	if _, err := NewExternalMuSignSession(&badProf44, signSID, make([]byte, 64), NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewExternalMuSignSession(mutated Profile) err = %v, want ErrInvalidMessage", err)
+	}
+
+	child44 := runFullDerive(t, root44, []uint32{44, 501, 0}, deriveSID)
+	defer func() {
+		for i := range child44 {
+			child44[i].Zeroize()
+		}
+	}()
+	badChildDerive := *child44[0]
+	badChildDerive.hasRootSeed = true // simulate accidental rootSeed retention on child
+	if _, err := NewDeriveSession(&badChildDerive, []uint32{1}, deriveSID); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewDeriveSession(child share) err = %v, want ErrInvalidMessage", err)
+	}
+
+	root65 := runFullDKG(t, MLDSA65Default, walletID, dkgSID, rs)
+	defer func() {
+		for i := range root65 {
+			root65[i].Zeroize()
+		}
+	}()
+	badProf65 := *root65[0]
+	badProf65.Profile = MLDSA65ExportCompat // same K,L dimensions as Default, wrong SuiteID/ParameterHash
+	if _, err := NewPureSignSession(&badProf65, signSID, []byte("m"), nil, NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewPureSignSession(Default->ExportCompat spoof) err = %v, want ErrInvalidMessage", err)
+	}
+	if _, err := NewExternalMuSignSession(&badProf65, signSID, make([]byte, 64), NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("NewExternalMuSignSession(Default->ExportCompat spoof) err = %v, want ErrInvalidMessage", err)
 	}
 }

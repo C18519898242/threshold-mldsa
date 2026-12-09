@@ -55,9 +55,19 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 	if !root.hasRootSeed {
 		return nil, ErrMissingRootSeed
 	}
-	params, err := GetParams(root.Profile)
+	params, _, isRoot, err := validateKeyShareForUse(root, false)
 	if err != nil {
 		return nil, err
+	}
+	if !isRoot || root.origin != KeyOriginModeADKG {
+		return nil, fmt.Errorf("%w: derivation requires a Mode A DKG root KeyShare", ErrInvalidMessage)
+	}
+	wantKC, err := computeKeyContext(params.SuiteID, root.WalletInstanceID, root.Rho, root.ChainCode)
+	if err != nil {
+		return nil, err
+	}
+	if wantKC != root.KeyContext {
+		return nil, fmt.Errorf("%w: root KeyShare keyContext mismatch", ErrInvalidMessage)
 	}
 	pathBytes, err := EncodePathBytes(path)
 	if err != nil {

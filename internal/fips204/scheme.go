@@ -18,6 +18,7 @@ type Scheme struct {
 	Gamma2           int32
 	Alpha            int32
 	HighBitsMod      uint32
+	W1Bits           int
 	Omega            int
 	CTildeSize       int
 	PolyT1Size       int
@@ -32,9 +33,35 @@ type Scheme struct {
 	PackedModQSize   int
 }
 
-// Predefined FIPS 204 baseline parameter sets supported in v0.5.
+func (s Scheme) valid() bool {
+	if s.K <= 0 || s.L <= 0 || s.Eta <= 0 || s.Tau <= 0 || s.Tau > ring.N ||
+		s.Beta <= 0 || s.Gamma1 <= s.Beta || s.Gamma2 <= 0 || s.Alpha != 2*s.Gamma2 ||
+		s.HighBitsMod == 0 || s.Omega <= 0 || s.Omega > 255 || s.CTildeSize <= 0 {
+		return false
+	}
+	if s.DoubleEtaBits != 3 && s.DoubleEtaBits != 4 {
+		return false
+	}
+	if s.Gamma1Bits != 17 && s.Gamma1Bits != 19 {
+		return false
+	}
+	if s.W1Bits != 4 && s.W1Bits != 6 {
+		return false
+	}
+	return s.PolyT1Size == 320 &&
+		s.PolyT0Size == 416 &&
+		s.PolyLeqEtaSize == ring.N*s.DoubleEtaBits/8 &&
+		s.PolyLeGamma1Size == ring.N*(s.Gamma1Bits+1)/8 &&
+		s.PolyW1Size == ring.N*s.W1Bits/8 &&
+		s.W1PackedSize == s.K*s.PolyW1Size &&
+		s.PublicKeySize == 32+s.K*s.PolyT1Size &&
+		s.PrivateKeySize == 128+(s.L+s.K)*s.PolyLeqEtaSize+s.K*s.PolyT0Size &&
+		s.SignatureSize == s.CTildeSize+s.L*s.PolyLeGamma1Size+s.Omega+s.K &&
+		s.PackedModQSize == s.K*ring.N*4
+}
+
 var (
-	MLDSA44 = Scheme{
+	schemeMLDSA44 = Scheme{
 		Name:             "ML-DSA-44",
 		K:                4,
 		L:                4,
@@ -47,6 +74,7 @@ var (
 		Gamma2:           (ring.Q - 1) / 88, // 95232
 		Alpha:            2 * ((ring.Q - 1) / 88),
 		HighBitsMod:      44,
+		W1Bits:           6,
 		Omega:            80,
 		CTildeSize:       32,
 		PolyT1Size:       320,
@@ -61,7 +89,7 @@ var (
 		PackedModQSize:   4 * ring.N * 4, // 4096
 	}
 
-	MLDSA65 = Scheme{
+	schemeMLDSA65 = Scheme{
 		Name:             "ML-DSA-65",
 		K:                6,
 		L:                5,
@@ -74,6 +102,7 @@ var (
 		Gamma2:           (ring.Q - 1) / 32, // 261888
 		Alpha:            2 * ((ring.Q - 1) / 32),
 		HighBitsMod:      16,
+		W1Bits:           4,
 		Omega:            55,
 		CTildeSize:       48,
 		PolyT1Size:       320,
@@ -88,3 +117,13 @@ var (
 		PackedModQSize:   6 * ring.N * 4, // 6144
 	}
 )
+
+// MLDSA44 returns a copy of the FIPS 204 ML-DSA-44 baseline parameters.
+func MLDSA44() Scheme {
+	return schemeMLDSA44
+}
+
+// MLDSA65 returns a copy of the FIPS 204 ML-DSA-65 baseline parameters.
+func MLDSA65() Scheme {
+	return schemeMLDSA65
+}

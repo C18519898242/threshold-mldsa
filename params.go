@@ -104,7 +104,7 @@ var (
 		Z1L2Cap:         2280000,
 		Z2L2Cap:         400000,
 		Z2CorrThreshold: 0.3,
-		scheme:          fips204.MLDSA65,
+		scheme:          fips204.MLDSA65(),
 	})
 
 	paramsExportCompat = computeParameterAndSuiteID(ProfileParams{
@@ -127,7 +127,7 @@ var (
 		Z1L2Cap:         2280000,
 		Z2L2Cap:         400000,
 		Z2CorrThreshold: 0.3,
-		scheme:          fips204.MLDSA65,
+		scheme:          fips204.MLDSA65(),
 	})
 
 	paramsMLDSA44 = computeParameterAndSuiteID(ProfileParams{
@@ -150,7 +150,7 @@ var (
 		Z1L2Cap:         520000,
 		Z2L2Cap:         260000,
 		Z2CorrThreshold: 0.3,
-		scheme:          fips204.MLDSA44,
+		scheme:          fips204.MLDSA44(),
 	})
 )
 

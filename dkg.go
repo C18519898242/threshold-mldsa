@@ -472,12 +472,14 @@ func computePublicT(matA ring.Mat, s1, s2 ring.IntVec) ring.Vec {
 		s1ModQ[a] = ring.IntPolyToPoly(s1[a])
 	}
 	as1 := ring.MatVecMulNTT(matA, s1ModQ)
+	clear(s1ModQ)
 	t := make(ring.Vec, k)
 	for b := 0; b < k; b++ {
 		for u := 0; u < ring.N; u++ {
 			t[b][u] = ring.AddModQ(as1[b][u], ring.ModQ(s2[b][u]))
 		}
 	}
+	clear(as1)
 	return t
 }
 

@@ -160,18 +160,11 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 	if guard == nil {
 		return nil, ErrMissingGuard
 	}
-	params, err := GetParams(share.Profile)
+	params, pathBytes, _, err := validateKeyShareForUse(share, false)
 	if err != nil {
 		return nil, err
 	}
 	sc := params.scheme
-	if err := validateKeyShareDimensions(share, sc); err != nil {
-		return nil, err
-	}
-	pathBytes := share.PathBytes
-	if len(pathBytes) == 0 {
-		pathBytes = rootPathBytes
-	}
 
 	// signCtx = suiteID || keyContext || pathBytes || pkHash || orderedPartyIDs || uint8(msgMode) || mu || sessionID (§2.4)
 	signCtx := make([]byte, 0, len(params.SuiteID)+32+len(pathBytes)+64+3+1+64+32)

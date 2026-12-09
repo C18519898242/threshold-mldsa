@@ -10,6 +10,9 @@ import (
 // VerifyMu implements FIPS 204 ML-DSA.Verify_internal(pk, mu, sig) parameterized by s (§7.4 OP2-P2-4).
 // Required because github.com/cloudflare/circl does not export VerifyMu.
 func (s Scheme) VerifyMu(pkBytes []byte, mu [64]byte, sigBytes []byte) bool {
+	if !s.valid() {
+		return false
+	}
 	rho, t1, err := s.UnpackPublicKey(pkBytes)
 	if err != nil {
 		return false
