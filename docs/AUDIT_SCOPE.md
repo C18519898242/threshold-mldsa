@@ -4,9 +4,9 @@
 
 ## 1. Identity and status
 
-Recorded date: 2026-12-09. The code baseline is `27d0057`. The `audit-prep` branch started at `9210b84e063b7d379531adbd4bfcbfa141ef442b`, which added the versioned execution brief `docs/PRE_AUDIT_MEMO.zh-CN.md` (v9). This document records the initial preparation baseline. The final audit release will have a separate commit and tag (§7).
+Recorded date: 2026-12-09. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
 
-[audit/BASELINE.json](audit/BASELINE.json) records file hashes and source-inventory counts. Historical test statements in the memo/README are not fresh verification. No test, race, fuzz, benchmark or lattice-estimator run is claimed by this documentation batch. This is preparation and focused source inspection, not an exhaustive vulnerability audit.
+[audit/BASELINE.json](audit/BASELINE.json) records SHA-256 hashes of Git blob bytes and source-inventory counts. Use `code_baseline` for `files` and `memo.commit` for the historical input memo. From a byte-preserving shell such as Bash, run `git cat-file blob "$revision:$path" | sha256sum` with the recorded revision and path. This uses the same bytes on all platforms regardless of checkout line endings. Historical test results refer to earlier runs.
 
 ## 2. Scope
 
@@ -23,7 +23,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | G-01 | `sign.go`: `sampleDrop2Mask`, floating-point residuals and rejection; `internal/ring` secret arithmetic | Reviewed target-output distribution and explicit support/absolute-continuity proof `P_impl << Q_ideal`; precision bounds with consistent Renyi bits/nats units; supported-platform constant-time analysis; implementation and diagnostic tests; versioned sign suite. |
 | G-02 | `PROTOCOL_SPEC` §7.3 and §9 leave full transcript open | Bilingual proof covering all public rounds, rejected slots, retries, slot selection, aborts, static corruption and exact ROM/QROM scope; explicit adaptive composition and event-probability conversion. |
 | G-03 | §3.3 uses simplified unconditioned primal-uSVP/GSA estimates | Pinned estimator/Sage versions; complete model inputs and raw outputs for primal/dual/hybrid and zero/one/two corruption; conditioned-distribution argument with empirical and formal bounds separated; SelfTargetMSIS/MSIS assumptions. |
-| G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output, preserve fail-closed transitions and nonrefundable consumption; test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion; synchronize both specifications. |
+| G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
 | G-05 | `guard.go`: no explicit lease token or persistent implementation | Select the guard API, test stale-holder reserve/consume/release and new-owner isolation; shared durable transaction contract; eventual host restore/rollback evidence. |
 | G-06 | `dkg.go`: Mode B split functions; `keyshare.go`: imported-origin use | Default-build isolation plus an explicit policy for loading/signing serialized Mode B shares; tagged CIRCL cross-checks and downstream/API impact record. |
 | G-07 | `params.go`: key/sign parameter coupling; `keyshare.go`: v1 profile lookup and saved `KeyContext` | Freeze legacy bytes and fixtures; explicit new suite format; root/child/recovery validation boundary; same-key quota continuity and cumulative cross-version loss policy; overlapping `nu`/screening binding and mixed-version policy/tests specified below. `MLDSAXK1` lacks wallet/chain code needed to recompute root context. |
@@ -63,14 +63,14 @@ Planned targets, **not yet present/runnable at baseline**: `FuzzUnmarshalKeyShar
 
 `scripts/audit/` estimator commands, sampler distribution tests and timing tests do not exist yet. Their exact reproducible commands must accompany their implementations. The required `mldsa_testing` build matrix is planned; it is not a supported baseline tag or a test result today.
 
-## 6. Environment validation
+## 6. Execution status
 
-The initial sandboxed WSL inventory failed with `Wsl/E_ACCESSDENIED`; a permitted read-only query subsequently found Ubuntu 24.04/22.04. In Ubuntu 24.04's checked non-login shell, `prlimit` and `timeout` were present; `bwrap`, `go` and `sage` were not found on PATH. Docker Desktop's Linux engine pipe was unavailable. These observations do not prove tools are absent everywhere, nor establish a working isolated runner. Execution validation remains open; no repository-controlled build/test was launched.
+The documentation review used source inspection and Git checks. Builds, Go checks, fuzzing, benchmarks and estimator runs remain pending.
 
 ## 7. Freeze checklist
 
 - Exact final code commit and tag, plus dirty-state declaration, source/dependency/fixture hashes and selected tracked-file manifest.
-- Include `docs/PRE_AUDIT_MEMO.zh-CN.md` in the manifest. Exclude `docs/superpowers/`, `docs/opus-review/` and external `reviews/`.
+- Include `docs/PRE_AUDIT_MEMO.zh-CN.md` in the manifest. Exclude `docs/superpowers/`, `docs/opus-review/`, `docs/opus-review.zip` and external `reviews/`.
 - Bilingual specifications, threat model, proof, scope/gap ledger and estimator report referring to that final revision.
 - Default and opted-in build tests, CIRCL bidirectional/VerifyMu checks, race, fuzz corpus/smoke results, benchmark and timing/distribution diagnostics, with actual outputs.
 - Sampler/sign-suite golden vectors and legacy root/child/recovery fixtures; quota/consumption/fencing regressions.

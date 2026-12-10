@@ -1,6 +1,7 @@
 # `threshold-mldsa` 送审前完善备忘录（v9，最终定稿工作底稿）
 
-日期：2026-12-09  
+日期：2026-12-09（2026-12-10 修订旧格式验收口径）
+
 目标仓库：`threshold-mldsa`（以下文档与源码路径均相对仓库根目录，如 `sign.go`、`docs/PROTOCOL_SPEC.md`）  
 当前基线：**`dev` @ `27d0057`**（`v0.5-proto-ready`，含 `ML-DSA-44` + `ML-DSA-65`、`OP8-P2-1..6` 加固修复与中英文 README 同步；3 个包 32 个顶层测试 + WSL `-race` 通过；`sign.go` 当前仍使用 `drop2-f64-v1`）。注：操作前请先以 `git log -n 3 --oneline --decorate main dev` 确认 `main` 与 `dev` 关系（若远端 `main` 曾超前仅文档提交如 `b58b6b2`，请先核对对齐）。
 
@@ -16,10 +17,10 @@
    - 在当前实现中（`params.go`），`ParameterHash` 同时哈希了**密钥参数**（`profileID, k, l, eta_share, B_max`）和**签名参数**（`nu, R, RPrime, ParallelSlots, MaxBatches, Log2QSign`）；`SuiteID` 编码拼接了协议版本、`profileID`、`samplerTag` 和 `ParameterHash`。`KeyShare` 加载时严格校验 `k.SuiteID == params.SuiteID` 与 `k.ParameterHash == params.ParameterHash`，且旧 `keyContext` 直接哈希了包含 `samplerTag` 与签名参数在内的旧 59 字节 `SuiteID`。因此，**简单地把 `samplerTag` 从新 `SuiteID` 中删掉并不能自动保持旧 `keyContext` 不变**——输入变了，旧 `keyContext` 必然变化，导致旧 `KeyShare` 失效或配额重置。
    - **可选方案二选一（设计阶段必须明确拍板）**：
      - **方案 A（推荐：冻结 Legacy 密钥套件 + 拆分新套件参数）**：
-       1. **对已有 `MLDSAKS1` v1 旧分片（需明确格式版本识别与 `KeyContext` 重算绑定）**：由于现行 **`MLDSAKS1` v1 序列化格式（`keyshare.go` `MarshalBinary`）并未在字节流中存储 `SuiteID` 与 `ParameterHash` 字段**，而是由 `UnmarshalKeyShare` 读取 `(version=1, profile)` 后查表填入，同时 v1 与 **`MLDSAXK1`** 字节流中**直接保存了 `KeyContext`** 且加载时会用 `SuiteID` 重算 `wantKC` 比对，因此必须在解析与序列化格式上明确区分：**旧版 `MLDSAKS1` v1 按 `(formatVersion=1, profile)` 映射到冻结下来的 legacy `SuiteID`/`ParameterHash` 字面常量（不与当前活跃签名 `params` 比对），并用该冻结 legacy `SuiteID` 重算 `wantKC` 校验旧分片的套件绑定；`MLDSAXK1` 中的 `KeyContext` 同理按 legacy 套件标识校验**。从而确保未来调整 `K`、`MaxBatches` 等签名参数也不会使旧分片失效；同时**新密钥套件必须使用明确的新格式版本号（如 `MLDSAKS1` v2 / 对应扩展格式版本）或显式套件判别字段**，避免同一份编码字节流被解释成两套不同的派生规则。旧钥延续原 `(keyContext, pathBytes)` 配额连续性，新的 `SignSuiteID`/`samplerTag` 与签名参数仅绑定进入签名上下文 `signCtx`（`sign.go` 中 `newBaseSignSession`）与签名线协议消息头；
+       1. **对已有 `MLDSAKS1` v1 旧分片**：v1 字节流没有存储 `SuiteID` 和 `ParameterHash`。`UnmarshalKeyShare` 应按 `(formatVersion=1, profile)` 查找冻结的 legacy 参数。根分片应使用冻结的 legacy `SuiteID` 和文件中的钱包标识、根 rho、chain code 重算 `wantKC`。派生子分片只保存子 rho，加载时用保存的 `KeyContext` 与路径校验子 rho。`MLDSAXK1` 缺少钱包标识和 chain code，不能独立重算根 `KeyContext`，应保留现有子 rho（如适用）和密钥代数校验。宿主通过 AEAD 绑定记录身份和元信息。新密钥套件必须使用明确的新格式版本或显式套件判别字段。旧钥延续原 `(keyContext, pathBytes)` 配额，新的 `SignSuiteID`、`samplerTag` 和签名参数绑定进 `signCtx` 与签名帧；
           - **Legacy 命名与混跑运维约束**：（a）在文档中明确冻结 legacy `SuiteID` 字面值里的 `"drop2-f64-v1"` 字段在升级后仅作为历史密钥套件标识符，**不再代表当前实际运行的新采样器**；（b）因新 `SignSuiteID` 进入 `signCtx`，新旧版本节点混跑会算出不同 `signCtx`，必须要求三方同步升级或在签名帧头中显式携带签名套件版本号以便不匹配时尽早、明确报错拒绝；
        2. **对新生成密钥**：把 `ParameterHash` 拆分为**允许重叠的两组参数**：`KeyParameterHash`/`KeySuiteID` 绑定**全部决定分片生成与筛选的参数**（`profileID, k, l, eta_share, B_max, nu` 并固定谱筛选算法版本与阈值规则 $1/\nu^2$ 权重）；`SignParameterHash`/`SignSuiteID` 同样绑定签名使用的 **`nu`**（以及 `R, RPrime, ParallelSlots, MaxBatches, Log2QSign, samplerTag`），且启动签名时必须校验签名套件的 `nu` 等公共参数与密钥套件兼容。
-       3. **验收与遗留声明**：必须新增使用 **冻结的 `v0.5` `MLDSAKS1`（及 `MLDSAXK1`）黄金二进制样本** 的加载回归测试，专门验证 `wantKC` 用冻结 legacy `SuiteID` 重算通过、根密钥与子密钥恢复一致以及 `SessionGuard` `Q_sign` 计数连续性；同时必须显式声明**保留旧 `keyContext` 配额计数仅保证计数不断档，并不自动证明旧钥历史上用 `drop2-f64-v1` 已产生签名的有限精度损失**（若审计要求严格零浮点历史，仍须执行旧钥切库重 DKG 策略）。
+       3. **验收与遗留声明**：使用冻结的 `v0.5` 二进制样本。`MLDSAKS1` 根分片验证冻结 legacy `SuiteID` 下的 `wantKC`。子分片与 `MLDSAXK1` 验证读取和序列化的逐字节兼容性、密钥代数自洽，以及适用时的子 rho 关系。另行验证根密钥与子密钥恢复一致及 `SessionGuard` 的 `Q_sign` 计数连续性。旧钥曾使用 `drop2-f64-v1` 的有限精度损失需要独立论证。若审计要求严格零浮点历史，须切换到重新 DKG 建立的密钥。
      - **方案 B（破坏性升级）**：若随 `V-01` 顺带升级协议主版本并更换全部 `SuiteID`/`keyContext`，则必须在升级说明与操作规范中强制规定 **严禁把任何旧分片迁移或在新 `keyContext` 下用同一私钥重签（必须重新 DKG 建钥）**，绝不允许同一底层密钥横跨两个 `keyContext` 消费配额。
 4. **中英文文档同步**：所有安全边界、参数与算法修改须同步更新 `docs/PROTOCOL_SPEC.md` 与 `docs/PROTOCOL_SPEC.zh-CN.md`（正文按章节号 `§` 与符号名引用，避免行号漂移）。
 
@@ -138,6 +139,6 @@
    - 完成 **任务 2A**（`lattice-estimator` primal/dual/hybrid 脚本覆盖 **2 方 / 1 方 / 0 方**全视角并以单分片单目标估算作参考基线 + 条件概率 $1/p_{\min}$、$1/p_{\min}^2$ 与 $1/p_{\min}^3$ 论证 + 经验置信区间 + `SelfTargetMSIS`/`MSIS` 声明）、**任务 1 设计稿**（路线 2 + $P_{\text{impl}} \ll Q_{\text{ideal}}$ + Prest 2017 引理 + 统一比特/纳特单位 + Bai et al. 2018 主引用的自适应历史条件组合 + 选择 2 在 Round 2 公开 `w` 前预留/消费配额以全量纳入 $L$）、**任务 2B**（分层 `SECURITY_PROOF` 框架）。
    - **强烈建议在此节点请密码学审计方先审设计和证明框架**，定型后再写代码。
 3. **阶段 3：`V-01` 实现与回归验证**
-   - 实现常量时间/定点数采样器、公开结论前秘密路径与 `ReserveSession`/`ConsumeBatch` 前移至 `AdvanceRound2`（含确定定型的 `SessionGuard` fencing token），更新 `SignSuiteID`/`samplerTag` 与黄金向量、补入 `v0.5` `MLDSAKS1`/`MLDSAXK1` 黄金样本 `wantKC` 回归测试、更新规范文档 §2.2 与 `SECURITY_PROOF` 终稿，补全统计分布与 dudect 冒烟回归测试及 Fuzz 覆盖。
+   - 实现常量时间／定点采样器和公开结论前的秘密计算路径，将 `ReserveSession`／`ConsumeBatch` 前移至 `AdvanceRound2`，并落实选定的 `SessionGuard` 租约方案。更新 `SignSuiteID`、`samplerTag` 与黄金向量，按 §一第 3 项方案 A 的验收条件覆盖根分片 `wantKC` 和旧格式逐字节／代数回归。更新规格 §2.2 与 `SECURITY_PROOF` 终稿，补全分布、dudect 与 fuzz 覆盖。
 4. **阶段 4：全量验收与冻结送审（Phase B 终审）**
    - 在 Linux CI 环境跑通 `gofmt -l .`、`go vet ./...`、`go test -race -count=1 ./...`、全部 `Fuzz*` 冒烟与 `scripts/audit/` 格估计复现脚本，冻结最终 commit / tag 交付审计方。

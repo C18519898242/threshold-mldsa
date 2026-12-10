@@ -6,9 +6,10 @@
   "memo": {
     "sha256": "e2a192dcdfa22dea72aa3ef1ad219bdd5e078e9632a7fa6f9431701518c7380c",
     "path": "docs/PRE_AUDIT_MEMO.zh-CN.md",
-    "version": 9
+    "version": 9,
+    "commit": "9210b84e063b7d379531adbd4bfcbfa141ef442b"
   },
-  "hash_scope": "Working-tree bytes of tracked Go/module/CI inputs; does not include or inspect review archives",
+  "hash_scope": "SHA-256 of raw Git blob bytes. Use code_baseline for files and memo.commit for the historical input memo. Checkout line-ending conversion is excluded.",
   "inventory": {
     "benchmark_functions": 10,
     "go_packages": 3,
@@ -27,107 +28,107 @@
   "files": [
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "15eb12e15fccecfce5d9cdd38c7620562718279f445796dfcf413c8bbf3f64c2"
+      "sha256": "5357d7e8e5828844e69cd443c4aea778cc8da1d018cf5f988fd7c028e91c0df4"
     },
     {
       "path": "bench_test.go",
-      "sha256": "80451ccab3d5c610c8c42b352d5584cedfcb682ace0adec25af455975052e5a6"
+      "sha256": "31b1d3ce10556221200308632950882815470d522fae56120723dcef916396ea"
     },
     {
       "path": "derive.go",
-      "sha256": "bd1db734b96adcd0e2bcdfdc216e4465f35342c76ebb950ac4540f07087f6e9e"
+      "sha256": "ac2c47df9773b1a4d72dd3575f4a5a1bdf9ce6bcd3fc7d38a3956b741b5180cf"
     },
     {
       "path": "dkg.go",
-      "sha256": "7d26b8cac0db34d2f83739879ff3ece59dc493d003ec65aa3127072a1d6e459c"
+      "sha256": "8e219026fd6b1da0415308ee12f239a385aa6bbbabc462cc0a367389bf1d163f"
     },
     {
       "path": "dkg_derive_test.go",
-      "sha256": "8c4cd7308135b77457765e6980e679732459aca0b3e38e0ff05bb6f7a4d4c0a2"
+      "sha256": "3f9c8006b949ebf6ff7467f494755e9c70aa2150510cebb80fa2b4905cda185f"
     },
     {
       "path": "errors.go",
-      "sha256": "e4dd59c545625f8d36c6d0ccb79f5e23475ac2adf235dc277b0e6ed8e16d8380"
+      "sha256": "8f573a695f6ef3ac508c057469f8a84b7c0c3c58522c1c1322b9520c7db73bc4"
     },
     {
       "path": "go.mod",
-      "sha256": "03b6eabf06da11df80e5566caaf8aa952021785b8420c15e6eebd5504d535853"
+      "sha256": "c2c0c6ecbe1bb578f9ff59d270dafa4765fb855ff9b3d995e9d8dd0d997a832d"
     },
     {
       "path": "go.sum",
-      "sha256": "1ac7f8f584eb4652e24493e2f07d5e022934be2de8739f4aec3f5c474f290f3e"
+      "sha256": "e9ab34142da606013dab85c4728bbc48a7232f10a99ed6c097231cfafd133980"
     },
     {
       "path": "guard.go",
-      "sha256": "604ee3a5572d06e11cf8e15c5301fbf9ca7462f8efe87b8f77134aed12369087"
+      "sha256": "b57346997f247683d1c3e53f2eaba9e697bc7a1b5ec9522a78e2db5671d90eac"
     },
     {
       "path": "internal/fips204/fips204_test.go",
-      "sha256": "2c97b3135b3f5ca820390bf3e1efc0f637424b066190aaee183bbbcedbdc896d"
+      "sha256": "19b520247b7e858de30e3c309855359a560f294ec5b05553d8d4069127a0ec90"
     },
     {
       "path": "internal/fips204/pack.go",
-      "sha256": "74797772750079148e2df143ef21d9c5afbf2e051276f81e51ff325f34449b13"
+      "sha256": "962c3ef6cd9ae8b2f63526708e50ce5bdeb649decd42326cd17ac11616b6575b"
     },
     {
       "path": "internal/fips204/rounding.go",
-      "sha256": "e8faa395e9d6e7921a060e99d0579b7cbc914037079d19bd6521bc71fd7f7dcd"
+      "sha256": "d98b4545393c0925b6e4a9ae5e7053dffbbe9c231ad71268e29bf9e507026f1b"
     },
     {
       "path": "internal/fips204/sample.go",
-      "sha256": "39f6578a8e862a8bdd74d90f1992d5f1d0fdb2fc4fdc1cb318df8d15df292c75"
+      "sha256": "08382d094d4859d84e6c41e09080df3cc761ec0184e3c210561c9bbbba634c4f"
     },
     {
       "path": "internal/fips204/scheme.go",
-      "sha256": "5abd3c5b17b9058b06e5ebbb4e0a7e9d9aaf64a08ed41c9b0a632d13437fe59d"
+      "sha256": "e4dd934210eaea3079493b4571878ecf1ebfd005770c091f89a38b1927942d88"
     },
     {
       "path": "internal/fips204/verify.go",
-      "sha256": "d24cfa6e9a6da55a2a19f7a76d21024444d0fcf23101491fd6df3fbba500fdc7"
+      "sha256": "b23e35735d7feb8e5a30983b81fb331bc1b78a9dd36e2ab5949ca3319034ed11"
     },
     {
       "path": "internal/ring/fft.go",
-      "sha256": "a5ffacfd2b3779dc1325d0535000e9d615ff9a7b6b1b3ed8954c354d09e3c975"
+      "sha256": "86243c584570b14cb46476b83a7a44d4cdcc0da435213efe1f74bc93a3a7813e"
     },
     {
       "path": "internal/ring/ntt.go",
-      "sha256": "d73c9d65b11c407a037d1979ed1006e75c68dcbc1635cc1908d0586d3a57b436"
+      "sha256": "2410409fc64c0454be033a931941d7c69ebe4200e9b557f55b91423548fe81c4"
     },
     {
       "path": "internal/ring/poly.go",
-      "sha256": "a6a8e4c4dcc0e8718c8c8661875fc4657b4ee2eddb1c1f8577d828a0d1364438"
+      "sha256": "2b5b90d316e6006cad07ece30c757dc39ddae8be69952a82fc6f18870bc20a39"
     },
     {
       "path": "internal/ring/ring_test.go",
-      "sha256": "d8e4d89175f9ce42b85e97577cd3bc9f8041008c4fa601125186dddcae4f5e69"
+      "sha256": "48bc24a143cb6d1ecc4af0a3d448236fec34b736d1d9848f4c42bdc0bfb9c51f"
     },
     {
       "path": "internal/ring/sample.go",
-      "sha256": "5429994f134cf54c823b36d4f98f6cecdb4041209cf3670e04c2b2f981c25f9c"
+      "sha256": "40ef3d5c013cdf2f614821b0c32a65d07cf5e27a01af137d53d418f2835e9cb5"
     },
     {
       "path": "keyshare.go",
-      "sha256": "b62a9c639a969bf5a1a4e44dda4e93534e0f7a5b6c6a2eaae172986cf20800da"
+      "sha256": "5361a61de2153fe75b53c34a171edc98ea37e4a9aa4be822164766505b55a011"
     },
     {
       "path": "params.go",
-      "sha256": "a626b8a7a9fdc7d7d732afcf688acdfe79542bbcb0e275200d53368407aad632"
+      "sha256": "a4d724865ee21ac0046f6222ae73b3a5f5eca7018afe085639974868536230d8"
     },
     {
       "path": "params_test.go",
-      "sha256": "d1e64ab9b59f0ce9f9c80c241566021d19abbaddf7742f785ccde200fb92e1b3"
+      "sha256": "88526fed49156eb76af3235296385aba509224519b0fe11b72b07fc8b45f4225"
     },
     {
       "path": "sign.go",
-      "sha256": "ffc27268a20a986c13dfe4416be0350658fb9fb253ee4f5b86d80f7a4937dd31"
+      "sha256": "91b70947be7af3b0da87077d8cded7ef2f13deb840aca4bfd77b04f6cca18ccf"
     },
     {
       "path": "sign_test.go",
-      "sha256": "3fe62726412f4639dad5f1b1396595ee7abc6bf3fdd8d123f62d46ab0b7f6ccf"
+      "sha256": "c9862df80e8bbed85649656f6eae1305549aae54b465dd493a2f18c73db860b6"
     },
     {
       "path": "wire.go",
-      "sha256": "0ed7a20d5511a4a08b50e681144c4551139e9bfc0ba1bc8f39038c5415f66d86"
+      "sha256": "4f3afd1184bab34930639fc97475c2fefcdae9f8ef3f060cfbace34f645a49f3"
     }
   ]
 }

@@ -43,7 +43,7 @@ In the current format, `SuiteID` and `ParameterHash` are reconstructed from the 
 
 ## 5. Quota, replay and leases
 
-All aliases and sessions for one party/key identity `(keyContext, pathBytes)` MUST share durable quota, reservation and batch-uniqueness records. Reservation is idempotent for one session; consumption is unique for `(keyContext, pathBytes, sessionID, batch)`. A reserved session must not acquire an unbounded number of fresh batch identities. Do not reset the budget through a new process, new guard, restored snapshot or suite migration.
+All aliases and sessions for one party/key identity `(keyContext, pathBytes)` MUST share durable quota, reservation and batch-uniqueness records. Reservation is idempotent for one session and consumption is unique for `(keyContext, pathBytes, sessionID, batch)`. The library's `SignSession` enforces `batch < MaxBatches` before starting each batch. `NewInMemoryGuard` checks reservation and uniqueness without checking that limit. A persistent guard that has the applicable profile limit should also reject out-of-range batches as defense in depth. Preserve the budget across process and guard replacement, snapshot restores and suite migrations.
 
 **Current behavior:** `ReserveSession` and `ConsumeBatch` execute in `AdvanceRound3`, after Round 2 has already revealed `w`. Consequently the current `MaxQSign` counter does not bound all Round 2-only attempts. **Planned behavior:** reserve and consume before `AdvanceRound2` releases `w`, fail closed on guard errors, and preserve consumption across later errors. This change is not implemented by this document.
 

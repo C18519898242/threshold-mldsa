@@ -43,7 +43,7 @@
 
 ## 5. 配额、重放与租约
 
-同一参与方／密钥身份 `(keyContext, pathBytes)` 的所有别名与会话必须共享持久化配额、预留和批次唯一性记录。同一 session 的预留幂等；消费键 `(keyContext, pathBytes, sessionID, batch)` 唯一。一个已预留 session 不得获得无限个新的批次身份。不得通过新进程、新 guard、恢复快照或迁移套件重置预算。
+同一参与方／密钥身份 `(keyContext, pathBytes)` 的所有别名与会话必须共享持久化配额、预留和批次唯一性记录。同一 session 的预留幂等，消费键 `(keyContext, pathBytes, sessionID, batch)` 唯一。库的 `SignSession` 在启动每批前检查 `batch < MaxBatches`。`NewInMemoryGuard` 检查预留和唯一性，但不检查批次上界。持有对应 profile 上界的持久化 guard 也应拒绝越界批次，作为纵深防御。替换进程或 guard、恢复快照及迁移套件时都必须保留配额记录。
 
 **当前行为：**`ReserveSession` 和 `ConsumeBatch` 在 `AdvanceRound3` 执行，此时 Round 2 已公开 `w`，所以现有 `MaxQSign` 不覆盖全部仅进行到 Round 2 的尝试。**计划行为：**在 `AdvanceRound2` 释放 `w` 前预留并消费，guard 错误时 fail closed，后续出错也不撤销消费。本文档不代表该改动已经实现。
 

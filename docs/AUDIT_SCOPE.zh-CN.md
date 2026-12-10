@@ -4,9 +4,9 @@
 
 ## 1. 身份与状态
 
-记录日期：2026-12-09。代码基线为 `27d0057`。`audit-prep` 分支从 `9210b84e063b7d379531adbd4bfcbfa141ef442b` 开始，该提交加入了受版本控制的执行简报 `docs/PRE_AUDIT_MEMO.zh-CN.md` v9。本文记录首批送审准备的基线，最终送审版本将另行确定提交和标签（§7）。
+记录日期：2026-12-09。`audit-prep` 分支以 `27d0057` 为基线，首个提交 `9210b84e063b7d379531adbd4bfcbfa141ef442b` 加入了 `docs/PRE_AUDIT_MEMO.zh-CN.md` v9。实施时以备忘录当前版本为准。最终送审版本将另行确定提交和标签（§7）。
 
-[audit/BASELINE.json](audit/BASELINE.json) 记录文件哈希和源码清点数量。备忘录／README 的历史测试记录不作为本次验证。本批次不宣称运行过测试、race、fuzz、benchmark 或 lattice-estimator。这是送审准备和有范围的源码核对，不是穷尽式漏洞审计。
+[audit/BASELINE.json](audit/BASELINE.json) 记录 Git blob 原始字节的 SHA-256 和源码清点数量。`files` 按 `code_baseline` 复核，历史备忘录按 `memo.commit` 复核。在 Bash 等保留原始字节的 shell 中，将记录的提交和路径代入 `git cat-file blob "$revision:$path" | sha256sum`。该命令在各平台使用相同字节，不受检出文件的换行格式影响。历史测试结果对应此前的运行记录。
 
 ## 2. 范围
 
@@ -23,7 +23,7 @@
 | G-01 | `sign.go` 的 `sampleDrop2Mask`、浮点残差及拒采；`internal/ring` 秘密运算 | 经评审的目标公开输出分布与显式支持集／绝对连续证明 `P_impl << Q_ideal`；精度界及一致的 Renyi 比特／纳特单位；支持平台常量时间分析；实现、诊断测试和版本化签名套件。 |
 | G-02 | `PROTOCOL_SPEC` §7.3、§9 明示完整 transcript 开放 | 双语证明覆盖全部公开轮次、拒绝槽、重试、选槽、中止、静态腐化和精确 ROM/QROM 边界；显式自适应组合与事件概率转换。 |
 | G-03 | §3.3 为未筛选简化 primal-uSVP/GSA 估值 | 锁定 estimator／Sage 版本；primal／dual／hybrid、零／一／两方腐化的完整输入与原始输出；条件分布分析区分经验与形式界；说明 SelfTargetMSIS／MSIS 假设。 |
-| G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费；测试 guard 失败、重复／重启会话、非法消息和配额耗尽；同步双语规格。 |
+| G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费。测试 guard 失败、重复／重启会话、非法消息和配额耗尽。验证重用同一 `sessionID` 重启时重新采样掩码，且去重机制仍拒绝已消费的批次。同步双语规格。 |
 | G-05 | `guard.go` 无显式租约 token 或持久化实现 | 选定接口；测试旧持有者预留／消费／释放和新持有者隔离；共享持久化事务契约；后续宿主恢复／防回滚证据。 |
 | G-06 | `dkg.go` 的 Mode B 拆片函数；`keyshare.go` 的导入来源使用路径 | 默认构建隔离，加上序列化 Mode B 分片加载／签名的明确策略；带标签 CIRCL 对拍以及下游／API 影响记录。 |
 | G-07 | `params.go` 密钥／签名参数耦合；`keyshare.go` v1 profile 查表与保存的 `KeyContext` | 冻结 legacy 字节与样本；明确新套件格式；根／子／恢复格式的校验边界；同钥配额连续与跨版本累计损失策略；下文规定的 `nu`／筛选重叠绑定与混跑策略／测试。`MLDSAXK1` 缺少重算根上下文所需钱包／chain code。 |
@@ -63,14 +63,14 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `scripts/audit/` 格估值、采样分布与计时测试尚不存在，其精确复现命令必须随实现交付。`mldsa_testing` 构建矩阵是计划要求，不是已支持的基线标签或本次测试结果。
 
-## 6. 执行环境验证
+## 6. 执行状态
 
-初次在沙箱内读取 WSL 清单得到 `Wsl/E_ACCESSDENIED`；获准的只读查询随后发现 Ubuntu 24.04／22.04。在已检查的 Ubuntu 24.04 非 login shell 中存在 `prlimit`、`timeout`，PATH 中未找到 `bwrap`、`go`、`sage`；Docker Desktop Linux engine 管道不可用。这不证明其他位置没有工具，也不代表已建立隔离 runner。执行验证仍开放；没有启动仓库控制的构建／测试。
+本轮文档审阅使用源码核对和 Git 检查。构建、Go 检查、fuzz、benchmark 与格估值仍待执行。
 
 ## 7. 冻结清单
 
 - 最终准确代码 commit／tag、脏工作区声明、源码／依赖／样本哈希及选定的受跟踪文件清单。
-- 将 `docs/PRE_AUDIT_MEMO.zh-CN.md` 纳入清单，排除 `docs/superpowers/`、`docs/opus-review/` 及外部 `reviews/`。
+- 将 `docs/PRE_AUDIT_MEMO.zh-CN.md` 纳入清单，排除 `docs/superpowers/`、`docs/opus-review/`、`docs/opus-review.zip` 及外部 `reviews/`。
 - 指向该最终版本的双语规格、威胁模型、证明、范围／缺口台账及格估值报告。
 - 默认及 opt-in 构建测试、CIRCL 双向／VerifyMu 对拍、race、fuzz corpus／冒烟、benchmark、计时／分布诊断的实际输出。
 - 采样／签名套件黄金向量和 legacy 根／子／恢复样本；配额／消费／fencing 回归。
