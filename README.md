@@ -23,7 +23,7 @@ Designed as a **pure state-machine library** with no network, database, or files
 - **Three Supported Profiles (`MLDSA87` Disabled)**:
   - **`MLDSA44` (Solana `PQ Key Registry` / Tron `TIP-899`)**: $\eta_{\text{share}} = 2$, $B_{\max} = 580$, $\nu = 2$, $K = 32$, `MaxBatches = 32`. Matches standard ML-DSA-44 under the unconditioned simplified primal-uSVP/GSA 2-party collusion estimate ($\beta_{\text{BKZ}} \approx 424$; no unconditional overall security claim while §9 remains open); exports via `MLDSAXK1` (1,312B PK).
   - **`MLDSA65Default` (Primary ML-DSA-65)**: $\eta_{\text{share}} = 2$, $B_{\max} = 690$, $\nu = 6$, $K = 16$, `MaxBatches = 32`. Exports via lossless extended recovery format (`MLDSAXK1`).
-  - **`MLDSA65ExportCompat` (Opt-in ML-DSA-65)**: Ternary shares ($\eta_{\text{share}} = 1$), $B_{\max} = 405$, $\nu = 6$, $K = 10$, `MaxBatches = 16`. Enables native 4,032-byte FIPS 204 private key export & two-way `circl` closed-loop verification, at reduced heuristic security (~165.3 bit zero-collusion / ~151.5 bit 2-party collusion).
+  - **`MLDSA65ExportCompat` (Opt-in ML-DSA-65)**: Ternary shares ($\eta_{\text{share}} = 1$), $B_{\max} = 405$, $\nu = 6$, $K = 10$, `MaxBatches = 16`. Enables native 4,032-byte FIPS 204 private key export & two-way `circl` closed-loop verification, at reduced heuristic strength (~151.5 bit unconditioned single-share attack reference; full attack evaluation remains open). The ~165.3 bit aggregate-only reference does not cover exposure of individual `PartyPublicT` values.
   - **`MLDSA87`**: Explicitly **`UNSUPPORTED` in `v0.5`** (returns `ErrUnsupportedParameterSet`).
 - **Mode B (`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`) Boundary**: Supported on `MLDSA44` (`2560 B`) and `MLDSA65Default` (`4032 B`), strictly scoped to **functional testing and `circl` cross-verification only**. Splitting standard secrets into uniform $[-2,2]^3$ shares leaks conditional information even to a single party ($I(s; s^{(1)}) > 0$, e.g., ~992 bits total on ML-DSA-65); **Mode B MUST NOT be used to migrate real production asset keys**.
 - **Hardened `chainPath` Derivation, Versioned AEAD Persistence & Memory Safety**:
@@ -214,13 +214,17 @@ Each benchmark executes **all 3 parties sequentially in one goroutine**, and `wi
   - Completed adversarial specification & cryptographic cross-reviews covering commitments, Parseval spectral bounds, `R2-02` direct integer release, `R3-01` context binding, `R3-02` combiner fallback, `z1_inf`/uncentered-cosine `z2_corr` telemetry, `SessionGuard` barriers, and `ML-DSA-44` parameter/Monte-Carlo derivations.
 - [x] **Phase 2 — Core Crypto Library & Cross-Verification (`ML-DSA-44` + `ML-DSA-65`)**
   - Implemented multi-profile `internal/ring`, `internal/fips204`, DKG, hardened path derivation, `KeyShare` binary persistence (AEAD contract), key export/import, and the 3-round signing state machine for `MLDSA44`, `MLDSA65Default`, and `MLDSA65ExportCompat`.
-  - Verified bit-exact compatibility with unmodified `github.com/cloudflare/circl v1.6.5` (`mldsa44` & `mldsa65`), `v0.4.4 -> v0.5` backward wire/persistence interoperability, 30 top-level tests across all 3 packages, `go test -race` on Linux/WSL, and 3-party benchmarks.
+  - Historical validation covered bit-exact compatibility with unmodified `github.com/cloudflare/circl v1.6.5` (`mldsa44` & `mldsa65`), `v0.4.4 -> v0.5` backward wire/persistence interoperability, Linux/WSL `go test -race`, and 3-party benchmarks. The `27d0057` source inventory contains **32 top-level tests across 3 packages**; this pre-audit documentation batch did not rerun them (see [audit scope](docs/AUDIT_SCOPE.md)).
 - [ ] **Phase 3 — Node & SDK Integration**
   - Integrate with `mpc-node-api` (SQLite ACID `SessionGuard` with lease TTL & unique `(keyContext, pathBytes, sessionID, batch)` enforcement, AEAD-encrypted `KeyStore` using `MarshalBinary`/`UnmarshalKeyShare`, mTLS peer transport, DoS alerting) and `go-mpc-sdk` (adapting to `v0.5` slice-based PK/SK API signatures).
 - [ ] **Phase 4 — Pre-Production Proof Hardening & Standardization**
   - Close §9 pre-production obligations (`V-01` constant-time/fixed-point sampling proof, full-transcript proof, fixed-version `lattice-estimator` hybrid/dual runs on ML-DSA-44/65), evaluate `ML-DSA-87` and general $t$-of-$n$ thresholds, and track NIST IR 8214C (MPTS).
 
 ---
+
+## Pre-Audit Preparation
+
+Current assumptions and open evidence requirements are tracked in the [threat model](docs/THREAT_MODEL.md) and [audit scope](docs/AUDIT_SCOPE.md). They distinguish existing behavior from planned hardening and do not certify production security.
 
 ## References
 

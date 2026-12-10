@@ -1,0 +1,133 @@
+{
+  "recorded_date": "2026-12-09",
+  "branch": "audit-prep",
+  "audit_prep_input_commit": "9210b84e063b7d379531adbd4bfcbfa141ef442b",
+  "code_baseline": "27d0057c597eab54f4fc7abf6b7e587a762fc6e3",
+  "memo": {
+    "sha256": "e2a192dcdfa22dea72aa3ef1ad219bdd5e078e9632a7fa6f9431701518c7380c",
+    "path": "docs/PRE_AUDIT_MEMO.zh-CN.md",
+    "version": 9
+  },
+  "hash_scope": "Working-tree bytes of tracked Go/module/CI inputs; does not include or inspect review archives",
+  "inventory": {
+    "benchmark_functions": 10,
+    "go_packages": 3,
+    "top_level_test_functions": 32,
+    "native_fuzz_functions": 0
+  },
+  "verification": {
+    "fresh_test_execution": false,
+    "code_equal_to_baseline": "git diff --quiet 27d0057 -- '*.go' go.mod go.sum .github/workflows/ci.yml returned 0 (baseline vs working tree, including uncommitted tracked changes)",
+    "fresh_race_execution": false,
+    "isolated_runner_verified": false,
+    "fresh_fuzz_execution": false,
+    "fresh_benchmark_execution": false,
+    "fresh_lattice_estimator_execution": false
+  },
+  "files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "sha256": "15eb12e15fccecfce5d9cdd38c7620562718279f445796dfcf413c8bbf3f64c2"
+    },
+    {
+      "path": "bench_test.go",
+      "sha256": "80451ccab3d5c610c8c42b352d5584cedfcb682ace0adec25af455975052e5a6"
+    },
+    {
+      "path": "derive.go",
+      "sha256": "bd1db734b96adcd0e2bcdfdc216e4465f35342c76ebb950ac4540f07087f6e9e"
+    },
+    {
+      "path": "dkg.go",
+      "sha256": "7d26b8cac0db34d2f83739879ff3ece59dc493d003ec65aa3127072a1d6e459c"
+    },
+    {
+      "path": "dkg_derive_test.go",
+      "sha256": "8c4cd7308135b77457765e6980e679732459aca0b3e38e0ff05bb6f7a4d4c0a2"
+    },
+    {
+      "path": "errors.go",
+      "sha256": "e4dd59c545625f8d36c6d0ccb79f5e23475ac2adf235dc277b0e6ed8e16d8380"
+    },
+    {
+      "path": "go.mod",
+      "sha256": "03b6eabf06da11df80e5566caaf8aa952021785b8420c15e6eebd5504d535853"
+    },
+    {
+      "path": "go.sum",
+      "sha256": "1ac7f8f584eb4652e24493e2f07d5e022934be2de8739f4aec3f5c474f290f3e"
+    },
+    {
+      "path": "guard.go",
+      "sha256": "604ee3a5572d06e11cf8e15c5301fbf9ca7462f8efe87b8f77134aed12369087"
+    },
+    {
+      "path": "internal/fips204/fips204_test.go",
+      "sha256": "2c97b3135b3f5ca820390bf3e1efc0f637424b066190aaee183bbbcedbdc896d"
+    },
+    {
+      "path": "internal/fips204/pack.go",
+      "sha256": "74797772750079148e2df143ef21d9c5afbf2e051276f81e51ff325f34449b13"
+    },
+    {
+      "path": "internal/fips204/rounding.go",
+      "sha256": "e8faa395e9d6e7921a060e99d0579b7cbc914037079d19bd6521bc71fd7f7dcd"
+    },
+    {
+      "path": "internal/fips204/sample.go",
+      "sha256": "39f6578a8e862a8bdd74d90f1992d5f1d0fdb2fc4fdc1cb318df8d15df292c75"
+    },
+    {
+      "path": "internal/fips204/scheme.go",
+      "sha256": "5abd3c5b17b9058b06e5ebbb4e0a7e9d9aaf64a08ed41c9b0a632d13437fe59d"
+    },
+    {
+      "path": "internal/fips204/verify.go",
+      "sha256": "d24cfa6e9a6da55a2a19f7a76d21024444d0fcf23101491fd6df3fbba500fdc7"
+    },
+    {
+      "path": "internal/ring/fft.go",
+      "sha256": "a5ffacfd2b3779dc1325d0535000e9d615ff9a7b6b1b3ed8954c354d09e3c975"
+    },
+    {
+      "path": "internal/ring/ntt.go",
+      "sha256": "d73c9d65b11c407a037d1979ed1006e75c68dcbc1635cc1908d0586d3a57b436"
+    },
+    {
+      "path": "internal/ring/poly.go",
+      "sha256": "a6a8e4c4dcc0e8718c8c8661875fc4657b4ee2eddb1c1f8577d828a0d1364438"
+    },
+    {
+      "path": "internal/ring/ring_test.go",
+      "sha256": "d8e4d89175f9ce42b85e97577cd3bc9f8041008c4fa601125186dddcae4f5e69"
+    },
+    {
+      "path": "internal/ring/sample.go",
+      "sha256": "5429994f134cf54c823b36d4f98f6cecdb4041209cf3670e04c2b2f981c25f9c"
+    },
+    {
+      "path": "keyshare.go",
+      "sha256": "b62a9c639a969bf5a1a4e44dda4e93534e0f7a5b6c6a2eaae172986cf20800da"
+    },
+    {
+      "path": "params.go",
+      "sha256": "a626b8a7a9fdc7d7d732afcf688acdfe79542bbcb0e275200d53368407aad632"
+    },
+    {
+      "path": "params_test.go",
+      "sha256": "d1e64ab9b59f0ce9f9c80c241566021d19abbaddf7742f785ccde200fb92e1b3"
+    },
+    {
+      "path": "sign.go",
+      "sha256": "ffc27268a20a986c13dfe4416be0350658fb9fb253ee4f5b86d80f7a4937dd31"
+    },
+    {
+      "path": "sign_test.go",
+      "sha256": "3fe62726412f4639dad5f1b1396595ee7abc6bf3fdd8d123f62d46ab0b7f6ccf"
+    },
+    {
+      "path": "wire.go",
+      "sha256": "0ed7a20d5511a4a08b50e681144c4551139e9bfc0ba1bc8f39038c5415f66d86"
+    }
+  ]
+}

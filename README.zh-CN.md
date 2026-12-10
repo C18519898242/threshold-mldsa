@@ -23,7 +23,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
 - **三套已支持实验档位（`MLDSA87` 禁用）**：
   - **`MLDSA44`（面向 Solana `PQ Key Registry` / Tron `TIP-899`）**：$\eta_{\text{share}} = 2$，$B_{\max} = 580$，$\nu = 2$，$K = 32$，`MaxBatches = 32`；在未筛选简化 primal-uSVP/GSA 估算下 2 方共谋与标准 ML-DSA-44 同为 $\beta_{\text{BKZ}} \approx 424$（§9 尚未闭合，不作无条件总体安全等价声明），采用扩展格式 `MLDSAXK1` 导出（1,312B 公钥）。
   - **`MLDSA65Default`（ML-DSA-65 主配置）**：$\eta_{\text{share}} = 2$，$B_{\max} = 690$，$\nu = 6$，$K = 16$，`MaxBatches = 32`；导出采用无损扩展恢复格式（`MLDSAXK1`）。
-  - **`MLDSA65ExportCompat`（ML-DSA-65 显式可选）**：三元分片（$\eta_{\text{share}} = 1$），$B_{\max} = 405$，$\nu = 6$，$K = 10$，`MaxBatches = 16`；支持直接导出标准 4,032B FIPS 204 私钥并与原生 `circl` 做双向 `SignTo`/`Verify` 闭环验证，但启发式攻击强度降低（零共谋 ~165.3 bit / 2 方共谋 ~151.5 bit）。
+  - **`MLDSA65ExportCompat`（ML-DSA-65 显式可选）**：三元分片（$\eta_{\text{share}} = 1$），$B_{\max} = 405$，$\nu = 6$，$K = 10$，`MaxBatches = 16`；支持直接导出标准 4,032B FIPS 204 私钥并与原生 `circl` 做双向 `SignTo`/`Verify` 闭环验证，但启发式强度降低（~151.5 bit 为未筛选单分片攻击参考，完整攻击评估仍开放）。~165.3 bit 的聚合秘密参考值不覆盖逐方 `PartyPublicT` 暴露。
   - **`MLDSA87`**：在 **`v0.5` 显式禁用**（返回 `ErrUnsupportedParameterSet`）。
 - **模式 B（`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`）安全边界**：支持 `MLDSA44`（`2560 B`）与 `MLDSA65Default`（`4032 B`），但仅限**功能测试与原生 `circl` 交叉验证**。将标准私钥均匀拆入 $[-2,2]^3$ 会使**单个参与方**获得显著条件秘密信息（如 ML-DSA-65 约 `992 bit`），**严禁用于导入或迁移真实生产资产私钥**。
 - **硬化路径派生、AEAD 带认证持久化与内存安全**：
@@ -213,13 +213,17 @@ func main() {
   - 完成多轮密码学与对抗审查，收敛承诺绑定、Parseval 谱界、`R2-02` 直接整数释放、`R3-01` 上下文校验、`R3-02` 全槽回退、`z1_inf`/未中心化余弦 `z2_corr` 遥测、`SessionGuard` 屏障以及 `ML-DSA-44` 参数/蒙特卡洛验算。
 - [x] **Phase 2 — 核心密码库与交叉验证（`ML-DSA-44` + `ML-DSA-65`）**
   - 实现多档位 `internal/ring`、`internal/fips204`、DKG、硬化路径派生、`KeyShare` 持久化（AEAD 契约）、私钥导入导出与三轮签名状态机，完整覆盖 `MLDSA44`、`MLDSA65Default` 与 `MLDSA65ExportCompat`。
-  - 通过原生 `github.com/cloudflare/circl v1.6.5`（`mldsa44` & `mldsa65`）双向闭环验证、`v0.4.4 -> v0.5` 向后兼容交叉验证、3 个包 30 个顶层测试、Linux/WSL `go test -race` 及三方 Benchmark。
+  - 历史验证覆盖原生 `github.com/cloudflare/circl v1.6.5`（`mldsa44` & `mldsa65`）逐字节双向闭环、`v0.4.4 -> v0.5` 线协议／持久化向后兼容、Linux/WSL `go test -race` 及三方 Benchmark。`27d0057` 源码清点为 **3 个包 32 个顶层测试**；本轮送审准备文档未重跑这些测试（见[审计范围](docs/AUDIT_SCOPE.zh-CN.md)）。
 - [ ] **Phase 3 — 节点与 SDK 集成**
   - 接入 `mpc-node-api`（SQLite ACID `SessionGuard` 含租约 TTL 与 `(keyContext, pathBytes, sessionID, batch)` 唯一约束、AEAD 认证加密 `MarshalBinary`/`UnmarshalKeyShare` KeyStore、mTLS peer 传输与 DoS 告警隔离）与 `go-mpc-sdk` 联调（同步适配 `v0.5` 切片签名）。
 - [ ] **Phase 4 — 上线前形式化加固与标准演进**
   - 闭合 §9 待办项（`V-01` 常量时间/定点数采样证明、完整 transcript 归约、ML-DSA-44/65 的 `lattice-estimator` hybrid/dual 估值），评估开放 `ML-DSA-87` 及通用 $t$-of-$n$ 门限，跟进 NIST IR 8214C（MPTS）。
 
 ---
+
+## 送审前准备
+
+当前前提与开放证据要求见[威胁模型](docs/THREAT_MODEL.zh-CN.md)和[审计范围](docs/AUDIT_SCOPE.zh-CN.md)。这些材料区分现有行为与计划加固，不构成生产安全认证。
 
 ## 参考资料
 
