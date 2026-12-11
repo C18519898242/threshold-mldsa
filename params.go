@@ -11,9 +11,9 @@ import (
 type Profile uint8
 
 const (
-	MLDSA65Default      Profile = iota + 1 // profileID=1: eta_share=2, B_max=690, nu=6, r=480000, r'=480195, K=16, MaxBatches=32
-	MLDSA65ExportCompat                    // profileID=2: eta_share=1, B_max=405, nu=6, r=470000, r'=470115, K=10, MaxBatches=16 (opt-in)
-	MLDSA44                                // profileID=3: eta_share=2, B_max=580, nu=2, r=305000, r'=305192, K=32, MaxBatches=32
+	MLDSA65Default      Profile = iota + 1 // profileID=1: primary ML-DSA-65 profile (eta_share=2, B_max=690, nu=6, r=480000, r'=480195, K=16, MaxBatches=32)
+	MLDSA65ExportCompat                    // profileID=2: explicit opt-in reduced-lattice-strength profile (eta_share=1, B_max=405, nu=6, r=470000, r'=470115, K=10, MaxBatches=16) trading security margin for standard 4032B FIPS 204 export compatibility
+	MLDSA44                                // profileID=3: primary ML-DSA-44 profile (eta_share=2, B_max=580, nu=2, r=305000, r'=305192, K=32, MaxBatches=32)
 	MLDSA87                                // Returns ErrUnsupportedParameterSet in v0.5
 )
 

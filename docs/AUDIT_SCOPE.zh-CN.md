@@ -25,12 +25,12 @@
 | G-03 | §3.3 为未筛选简化 primal-uSVP/GSA 估值 | 锁定 estimator／Sage 版本；primal／dual／hybrid、零／一／两方腐化的完整输入与原始输出；条件分布分析区分经验与形式界；说明 SelfTargetMSIS／MSIS 假设。 |
 | G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费。测试 guard 失败、重复／重启会话、非法消息和配额耗尽。验证重用同一 `sessionID` 重启时重新采样掩码，且去重机制仍拒绝已消费的批次。同步双语规格。 |
 | G-05 | `guard.go` 无显式租约 token 或持久化实现 | 选定接口；测试旧持有者预留／消费／释放和新持有者隔离；共享持久化事务契约；后续宿主恢复／防回滚证据。 |
-| G-06 | `dkg.go` 的 Mode B 拆片函数；`keyshare.go` 的导入来源使用路径 | 默认构建隔离，加上序列化 Mode B 分片加载／签名的明确策略；带标签 CIRCL 对拍以及下游／API 影响记录。 |
+| G-06 | `modeb_disabled.go`、`modeb_testing.go`、`keyshare.go` | 默认构建已将 Mode B 构造函数隔离在 `//go:build mldsa_testing` 后，并在加载／序列化／签名／派生／导出路径对 `KeyOriginModeBImport` fail closed（`TestModeB_RejectedInDefaultBuild`）；`-tags mldsa_testing` 保留 Mode B + CIRCL 交叉验证。已核查工作区下游 `go-mpc-sdk` 与 `mpc-node-api` 尚未导入 `threshold-mldsa`（API 影响已记录）。Linux `-race` CI 运行与最终审阅签收仍待完成。 |
 | G-07 | `params.go` 密钥／签名参数耦合；`keyshare.go` v1 profile 查表与保存的 `KeyContext` | 冻结 legacy 字节与样本；明确新套件格式；根／子／恢复格式的校验边界；同钥配额连续与跨版本累计损失策略；下文规定的 `nu`／筛选重叠绑定与混跑策略／测试。`MLDSAXK1` 缺少重算根上下文所需钱包／chain code。 |
 | G-08 | 纯库把认证传输、AEAD 和持久状态交给宿主 | [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md) 记录必要契约；后续验证身份绑定、需要时的全帧签名、防回滚及运行告警／隔离。 |
-| G-09 | 基线没有原生 `Fuzz*` 或 fuzz CI 步骤 | 两种持久化解析器、签名帧解析以及 DKG／derive／sign 状态转换的有界 fuzz；包含 ML-DSA-44/65 诚实 transcript 种子、不变量和 CI 冒烟。 |
+| G-09 | `fuzz_test.go`、`.github/workflows/ci.yml` | 已补建 5 个有界原生 fuzz 目标（`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`），含 ML-DSA-44/65 诚实种子、规范往返与中止／租约／清零不变量，及 CI 5s 冒烟步骤。Linux CI fuzz／`-race` 运行与最终签收仍待完成。 |
 | G-10 | 未形成最终审计发行版或可复现交付清单 | 冻结准确 commit／tag、选定的受跟踪文件清单和哈希；真实命令输出／工具版本；排除审查归档与生产秘密。 |
-| G-11 | `keyshare.go` 完整私钥导出接口；ExportCompat 可选 | 明确 opt-in 恢复／构建策略与 API 影响，降强度配置注释／文档，完整恢复材料的 AEAD 契约和回归检查。 |
+| G-11 | `keyshare.go`、`params.go`、`dkg_derive_test.go` | 已将 `CombineExportStandardPrivateKey` / `CombineExportExtendedKey` 定性为显式 opt-in 3-of-3 离线恢复接口（在线签名节点禁用，强制用后清零与 AEAD 静态保护且声明不防回滚），明确 `MLDSA65ExportCompat` 为降格强度 opt-in 配置，并补充 `TestCombineExport_RecoveryBoundariesAndZeroize`。最终审计签收仍待完成。 |
 
 分析时视 `T^(i)` 为公开值，不因 AEAD 落盘而自动假定密码学公开 transcript 保密。单目标格攻击估值是参考工作量，不是经证明的安全下限。顺序重复单目标算法两／三次是一条攻击路线，不保证增加一／1.6 bit 安全性。条件概率惩罚使用对应的联合筛选事件，通过率测量属于经验数据。
 
@@ -48,24 +48,26 @@ G-07 还要求 `KeyParameterHash` 与 `SignParameterHash` 都绑定 `nu`，并�
 
 基线 Go／模块要求以 `go.mod` 为准：Go 1.25.0、未修改 CIRCL v1.6.5。目标代码仅在适当隔离环境中执行：无外网、环境变量白名单、源码／工具链／依赖只读、仅 scratch 可写，且限制资源和运行时间。禁止模块／工具链自动下载，依赖需预置。本文不隐含授权安装依赖或下载 estimator。
 
-已有 Linux 检查，**本批未运行**：
+已有 Linux CI 检查（`.github/workflows/ci.yml` 已同步覆盖 `audit-prep`；本机 Windows 缺少 `gcc`/WSL，`-race` 仍待 Linux CI 执行）：
 
 ```sh
 gofmt -l .
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet -tags mldsa_testing ./...
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=1 go test -race -count=1 -timeout=10m ./...
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=1 go test -tags mldsa_testing -race -count=1 -timeout=10m ./...
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=1x -timeout=10m ./...
 ```
 
-`gofmt -l .` 必须输出空列表，仅退出码为零不足以通过。`-race` 需要受支持的 C 工具链。结果需附硬件、系统、Go 版本与构建标签。现有 CI 定义了格式、vet、race 与 benchmark 冒烟，但只在推送到 `main`／`dev` 或 PR 目标为 `main`／`dev` 时触发。单独推送 `audit-prep` 不会触发；代码阶段依赖 CI 前，须扩展触发范围或创建以已配置分支为目标的 PR，并确认实际运行记录。
+`gofmt -l .` 必须输出空列表，仅退出码为零不足以通过。`-race` 需要受支持的 C 工具链。结果需附硬件、系统、Go 版本与构建标签。`.github/workflows/ci.yml` 在 `main`、`dev` 与 `audit-prep` 推送及 PR 时触发，覆盖格式化、`vet`、默认与 `-tags mldsa_testing` 的 `-race` 测试、有界 5s fuzz 冒烟与 benchmark 冒烟。
 
-计划目标，**基线中尚不存在／不可运行**：`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、签名帧／状态机与 DKG／derive 状态机 fuzzer。补建后，在隔离环境中逐个用有界命令 `go test -run='^$' -fuzz='^TargetName$' -fuzztime=10s -parallel=1 .` 执行。解析器 round trip 只对接受的规范输入执行；状态机 fuzz 必须检查失败状态不变量，不能仅检查无 panic。
+`fuzz_test.go` 中已实现的原生 fuzz 目标：`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`。在隔离环境中逐个用有界命令 `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` 执行。解析器 round trip 只对接受的规范输入执行；状态机 fuzz 必须检查失败状态不变量（中止／结束状态、租约释放与秘密清零），不能仅检查无 panic。
 
-`scripts/audit/` 格估值、采样分布与计时测试尚不存在，其精确复现命令必须随实现交付。`mldsa_testing` 构建矩阵是计划要求，不是已支持的基线标签或本次测试结果。
+`scripts/audit/` 格估值、采样分布与计时测试尚不存在，其精确复现命令必须随实现交付。
 
 ## 6. 执行状态
 
-本轮文档审阅使用源码核对和 Git 检查。构建、Go 检查、fuzz、benchmark 与格估值仍待执行。
+阶段 1 第 2 批已落地 `G-06`（`mldsa_testing` 编译标签隔离与默认构建 fail-closed 拒绝）、`G-11`（3-of-3 离线恢复与 `ExportCompat` 策略强化及边界回归测试）、`G-09`（5 个原生 `Fuzz*` 目标与 CI 冒烟步骤），并完成本地 Windows Go 1.25.0 非 `-race` 验证。Linux `-race` CI 执行、格估值模型与 `V-01` 采样器／证明仍待后续批次推进。
 
 ## 7. 冻结清单
 

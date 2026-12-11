@@ -68,7 +68,7 @@
   - **ML-DSA-65**（$\eta = 4, D = 2816$，假设 $s \in [-4, 4]$ 均匀分布）：单方互信息 $I(s; s^{(1)}) = \mathbf{0.352\text{ bit/系数}}$（共约 $\mathbf{992\text{ bit}}$，约占先验熵 $\log_2(9) \approx 3.170\text{ bit}$ 的 $11.1\%$，例如 $s=4 \implies \Pr[s^{(1)}=2]=1/2$），2 方共谋约 $1.05\text{ bit/系数}$（剩余约 $2.12\text{ bit/系数}$）；
   - **ML-DSA-44**（$\eta = 2, D = 2048$，假设 $s \in [-2, 2]$ 均匀分布）：单方互信息 $I(s; s^{(1)}) = \mathbf{0.093\text{ bit/系数}}$（共约 $\mathbf{191\text{ bit}}$，约占先验熵 $\log_2(5) \approx 2.322\text{ bit}$ 的 $4.0\%$），2 方共谋 $\mathbf{0.471\text{ bit/系数}}$（共约 `965 bit`，剩余约 $1.85\text{ bit/系数}$）。
   *（注：上述数值来自“逐系数独立均匀”简化模型，不能直接当作可从格安全级别中相减的攻击工作量，也不构成含全局谱筛导入分布下的完整上界。）*
-- 因此，**严禁将模式 B 用于导入或迁移真实生产资产私钥**；在 `v0.5` 中模式 B 严格限用于**功能测试与原生 `circl` 交叉验证**（真实密钥须通过模式 A DKG 生成，除非后续引入宽范围掩码 profile）。
+- 因此，**严禁将模式 B 用于导入或迁移真实生产资产私钥**；在 `v0.5` 中模式 B（`SplitFromSeed` / `SplitStandardPrivateKey`）已隔离在 `//go:build mldsa_testing` 编译标签下，严格限用于**功能测试与原生 `circl` 交叉验证**；默认生产构建不导出模式 B 拆片接口，且在加载、签名、派生与导出路径拒绝任何 `KeyOriginModeBImport` 分片（真实密钥须通过模式 A DKG 生成，除非后续引入宽范围掩码 profile）。
 
 ### 2.4 传输、承诺长度与规范 `suiteID` / `signCtx` 编码
 - **承诺输出长度**：所有承诺与回显摘要统一使用 **`SHAKE256(..., 64)`**（64 字节 / 512 bit）。
@@ -201,12 +201,12 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 ### 4.2 模式 B：Trusted Dealer 拆片与外部私钥导入
 - 将 32B 种子或标准 FIPS 204 私钥 $\text{sk} = (\rho \parallel K \parallel tr \parallel s_1 \parallel s_2 \parallel t_0)$（`MLDSA44` 为 `2560 B`，`MLDSA65Default` 为 `4032 B`）拆分为 3 份 `[-2, 2]` 加法分片并通过对应 profile 的谱筛选。
 - **导入校验与 `K` 保留**：`SplitStandardPrivateKey` 导入时重算 $t = A s_1 + s_2 \pmod q$、$(t_1, t_0') = \text{Power2Round}(t)$ 与 $tr' = \text{SHAKE256}(\text{pk}', 64)$，若 $t_0' \neq t_0$ 或 $tr' \neq tr$ 直接拒绝；同时对原私钥的 `K` 做 3 方 XOR 拆分存入 `prfKeyShare`（$K^{(1)}, K^{(2)} \xleftarrow{\$} \{0,1\}^{256}$，$K^{(3)} = K \oplus K^{(1)} \oplus K^{(2)}$），确保重新导出时逐字节还原原私钥（`2560 B` 或 `4032 B`）。
-- **适用边界**：严禁用于迁移真实生产资产私钥，仅用于功能测试与 `circl` 交叉验证（第 2.3 节）。
+- **适用边界**：已隔离至 `//go:build mldsa_testing`（`modeb_testing.go`），仅用于功能测试与 `circl` 交叉验证；默认生产构建（`modeb_disabled.go`）拒绝任何序列化或内存中的 `KeyOriginModeBImport` 分片，且严禁用于迁移真实生产资产私钥（第 2.3 节）。
 
 ### 4.3 本地持久化 `KeyShare` 结构与序列化
 - **机密字段**：`s1Share`（$\ell \times n$ 带符号整数）、`s2Share`（$k \times n$ 带符号整数，受 `±eta_share` 约束）、`prfKeyShare`（$K^{(i)}$，32B —— **门限签名阶段不使用**，仅用于完整导出私钥时合成/还原 FIPS 204 `K` 字段）、可选 `rootSeed`（用后清零，静态加密存储）。
-- **公共元信息与上下文**：`origin`（通过只读访问器 `Origin() KeyOrigin` 暴露：`1=ModeADKG`、`2=ModeADerive`、`3=ModeBImport`）、`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`shareCtr`（`uint32`：根分片为 `rootCtr`，子分片为 `pathCtr`）、`path`、`pathBytes`、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`（ML-DSA-44 为 `1312 B`，ML-DSA-65 为 `1952 B`）、`pkHash`、`partyPublicT`（按 `profile` 维度参数化）。
-- **带版本号的规范持久化格式（`MLDSAKS1` v1）**：宿主**必须**对 `(*KeyShare).MarshalBinary()` 输出使用**认证加密（AEAD，如 AES-256-GCM 或 ChaCha20-Poly1305）**落盘保护（布局：`"MLDSAKS1" || uint8(1) || profile || origin || partyID || flags || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk (PKSize(profile)) || tr || PackModQ(T^(1..3)) (3*4*k*n B) || int8Vec(s1) (l*n B) || int8Vec(s2) (k*n B) || prfKeyShare [|| rootSeed]`）。向后 100% 兼容 `v0.4.4` `ML-DSA-65` 数据；`UnmarshalKeyShare` 加载时拒绝截断/尾部冗余、系数超 `eta_share`、非法路径/`origin`、模式 B 非零 `ShareCtr`、`keyContext` 或子路径 `rho` 不匹配、带有 `rootSeed` 但不能在 `ShareCtr` 下确定性重生成 `(s1Share, s2Share, prfKeyShare)` 的损坏分片、$A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$ 以及不一致的 `PK`/`TR`。**AEAD 完整性边界说明**：`UnmarshalKeyShare` 的代数校验只覆盖本地分片 $T^{(i)}$ 与公开 $(t_1, \text{PK}, \text{TR})$（高位截断），**不覆盖**对端 `PartyPublicT` 的低 13 位、派生子密钥的 `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr` 以及无 `rootSeed` 时的 `prfKeyShare`；若宿主不使用带认证的 AEAD 存储，磁盘比特篡改可绕过加载校验并在签名时冤枉诚实对端或误用参数集签名（`OP8-P2-1`/`OP8-P2-2`）。
+- **公共元信息与上下文**：`origin`（通过只读访问器 `Origin() KeyOrigin` 暴露：`1=ModeADKG`、`2=ModeADerive`、`3=ModeBImport`［默认构建禁用，仅 `-tags mldsa_testing` 启用］）、`suiteID`、`profileID`、`parameterHash`（32B）、`walletInstanceID`、`orderedPartyIDs`、`partyID`、`shareCtr`（`uint32`：根分片为 `rootCtr`，子分片为 `pathCtr`）、`path`、`pathBytes`、`rho`、`chainCode`、`keyContext`、`t1`、`t0`、`tr`、`pk`（ML-DSA-44 为 `1312 B`，ML-DSA-65 为 `1952 B`）、`pkHash`、`partyPublicT`（按 `profile` 维度参数化）。
+- **带版本号的规范持久化格式（`MLDSAKS1` v1）**：宿主**必须**对 `(*KeyShare).MarshalBinary()` 输出使用**认证加密（AEAD，如 AES-256-GCM 或 ChaCha20-Poly1305）**落盘保护（布局：`"MLDSAKS1" || uint8(1) || profile || origin || partyID || flags || uint32BE(shareCtr) || lenPrefixed(walletInstanceID) || lenPrefixed(pathBytes) || rho || chainCode || keyContext || pk (PKSize(profile)) || tr || PackModQ(T^(1..3)) (3*4*k*n B) || int8Vec(s1) (l*n B) || int8Vec(s2) (k*n B) || prfKeyShare [|| rootSeed]`）。向后 100% 兼容 `v0.4.4` `ML-DSA-65` 数据；`UnmarshalKeyShare` 加载时拒绝截断/尾部冗余、系数超 `eta_share`、非法路径/`origin`、默认构建中的任何 `KeyOriginModeBImport`（以及 `-tags mldsa_testing` 下模式 B 非零 `ShareCtr`）、`keyContext` 或子路径 `rho` 不匹配、带有 `rootSeed` 但不能在 `ShareCtr` 下确定性重生成 `(s1Share, s2Share, prfKeyShare)` 的损坏分片、$A s_1^{(i)} + s_2^{(i)} \not\equiv T^{(i)} \pmod q$ 以及不一致的 `PK`/`TR`。**AEAD 完整性边界说明**：`UnmarshalKeyShare` 的代数校验只覆盖本地分片 $T^{(i)}$ 与公开 $(t_1, \text{PK}, \text{TR})$（高位截断），**不覆盖**对端 `PartyPublicT` 的低 13 位、派生子密钥的 `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr` 以及无 `rootSeed` 时的 `prfKeyShare`；若宿主不使用带认证的 AEAD 存储，磁盘比特篡改可绕过加载校验并在签名时冤枉诚实对端或误用参数集签名（`OP8-P2-1`/`OP8-P2-2`）。
 
 ---
 
@@ -218,8 +218,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
    - **模式 B（`KeyOriginModeBImport`）**：
      $$K = K^{(1)} \oplus K^{(2)} \oplus K^{(3)}$$
      保证导出的标准私钥（ML-DSA-44 为 `2560 B`、ML-DSA-65 为 `4032 B`）与原始导入私钥**逐字节完全一致**（包括确定性签名行为）。
-2. 满足 $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ 时导出标准 FIPS 204 私钥（`ExportCompat` 4032B / 模式 B 2560B 或 4032B）；否则返回 `ErrExceedsStandardEta` 并按带符号 `int8` 扩展恢复格式（`"MLDSAXK1"`）导出；反序列化严格拒绝 `-128`、超出 `±3·eta_share` 的 `s`、超出 `(-4096, 4096]` 的 `t0`、非法 `PathBytes` 与代数不一致载荷；
-3. 原生 `circl`（`mldsa44.Verify` / `mldsa65.Verify`）验证全部 MPC 签名；`ExportCompat` 与模式 B 额外通过 `UnmarshalBinary` 做双向 `SignTo`/`Verify` 闭环验证。
+2. 满足 $\|s_1\|_\infty, \|s_2\|_\infty \le \eta$ 时导出标准 FIPS 204 私钥（显式可选的 `ExportCompat` 4032B，以及 `-tags mldsa_testing` 下的模式 B 2560B 或 4032B）；否则返回 `ErrExceedsStandardEta` 并按带符号 `int8` 扩展恢复格式（`"MLDSAXK1"`）导出；反序列化严格拒绝 `-128`、超出 `±3·eta_share` 的 `s`、超出 `(-4096, 4096]` 的 `t0`、非法 `PathBytes` 与代数不一致载荷。`CombineExportStandardPrivateKey` 与 `CombineExportExtendedKey` 均为**显式 opt-in 的 3-of-3 离线恢复接口**（在单机内存中重构完整私钥），在线签名节点严禁调用，调用方须立即清零返回值并要求宿主对 `MLDSAXK1` 强制使用 AEAD 加密落盘（AEAD 不防存储回滚）；
+3. 原生 `circl`（`mldsa44.Verify` / `mldsa65.Verify`）验证全部 MPC 签名；`ExportCompat`（默认构建）与模式 B（`-tags mldsa_testing`）额外通过 `UnmarshalBinary` 做双向 `SignTo`/`Verify` 闭环验证。
 
 ---
 
@@ -372,17 +372,19 @@ type KeyOrigin uint8
 const (
 	KeyOriginModeADKG    KeyOrigin = 1
 	KeyOriginModeADerive KeyOrigin = 2
-	KeyOriginModeBImport KeyOrigin = 3 // 仅限功能测试与 circl 交叉验证
+	KeyOriginModeBImport KeyOrigin = 3 // 仅限功能测试与 circl 交叉验证（需 -tags mldsa_testing）
 )
 
-// 多档位公钥与私钥导出/导入接口（v0.5 起 PK/SK 按 ML-DSA-44 与 ML-DSA-65 尺寸参数化返回切片）：
+// 多档位公钥与 3-of-3 离线恢复私钥导出/导入接口（v0.5 起 PK/SK 按 ML-DSA-44 与 ML-DSA-65 尺寸参数化返回切片）：
 func (k *KeyShare) Origin() KeyOrigin
 func (k *KeyShare) PublicKeyBytes() []byte                                                  // v0.5 API Breaking：KeyShare.PK 由 [1952]byte 改为 []byte（ML-DSA-44 为 1312B / ML-DSA-65 为 1952B）
 func (k *KeyShare) MarshalBinary() ([]byte, error)
 func UnmarshalKeyShare(data []byte) (*KeyShare, error)
-func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)                   // v0.5 API Breaking：返回值由 ([4032]byte, error) 改为 ([]byte, error)
-func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)          // v0.5 API Breaking：新增前置 profile 参数
-func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error) // v0.5 API Breaking：新增前置 profile 参数
+func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error)                   // Opt-in 3-of-3 离线恢复接口（v0.5 API Breaking：返回值改为 ([]byte, error)）
+func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)             // Opt-in 3-of-3 离线恢复接口（MLDSAXK1；静态需宿主 AEAD）
+// 仅限测试构建标签的模式 B 拆片接口（//go:build mldsa_testing）：
+func SplitFromSeed(profile Profile, seed [32]byte, walletInstanceID []byte) ([3]*KeyShare, error)          // v0.5 API Breaking：新增前置 profile 参数；仅 -tags mldsa_testing
+func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID []byte) ([3]*KeyShare, error) // v0.5 API Breaking：新增前置 profile 参数；仅 -tags mldsa_testing
 
 // SessionGuard 执行 §2.2 同密钥串行租约、不可回滚配额预留与原子批次消费屏障。
 // 签名构造器强制要求传入非空且在同一方/同密钥跨会话复用的 SessionGuard（传入 nil 报 ErrMissingGuard）；

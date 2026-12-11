@@ -164,23 +164,7 @@ func TestSignEndToEnd_AllProfilesAndModes(t *testing.T) {
 		t.Fatalf("ExportCompat derived child signature failed circl Verify")
 	}
 
-	// Mode B split key signing + circl verify (MLDSA65Default).
-	var seed [32]byte
-	seed[0] = 0x66
-	modeBShares, err := SplitFromSeed(MLDSA65Default, seed, []byte("modeb-sign"))
-	if err != nil {
-		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
-	}
-	var pkModeB mldsa65.PublicKey
-	_ = pkModeB.UnmarshalBinary(modeBShares[0].PK)
-	var modeBSID [32]byte
-	modeBSID[0] = 0x67
-	sigModeB := runFullSignPure(t, modeBShares, makeThreeGuards(), modeBSID, msg, nil)
-	if !mldsa65.Verify(&pkModeB, msg, nil, sigModeB) {
-		t.Fatalf("Mode B MLDSA65 signature failed circl Verify")
-	}
-
-	// ML-DSA-44 profile (Solana / Tron): Pure ctx 0/17/255, External-mu, Derived child, Mode B.
+	// ML-DSA-44 profile (Solana / Tron): Pure ctx 0/17/255, External-mu, Derived child.
 	dkgSID[0] = 0x70
 	m44Shares := runFullDKG(t, MLDSA44, walletID, dkgSID, [3][]byte{s1, s2, s3})
 	guards44 := makeThreeGuards()
@@ -1126,7 +1110,7 @@ func assertClosedLoopAllThreeChecks(t *testing.T, label string, shares [3]*KeySh
 	}
 }
 
-func TestThreeWayCirclClosedLoop_ExportCompatAndModeB(t *testing.T) {
+func TestThreeWayCirclClosedLoop_ExportCompatAndDefault(t *testing.T) {
 	walletID := []byte("closed-loop-wallet")
 	s1 := bytes.Repeat([]byte{0x41}, 32)
 	s2 := bytes.Repeat([]byte{0x42}, 32)
@@ -1144,48 +1128,7 @@ func TestThreeWayCirclClosedLoop_ExportCompatAndModeB(t *testing.T) {
 	expChild := runFullDerive(t, expRoot, []uint32{44, 60, 0}, sidChild)
 	assertClosedLoopAllThreeChecks(t, "ExportCompat-Child", expChild)
 
-	// 3. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 4032B round-trip parity (MLDSA65Default).
-	var dealerSeed [32]byte
-	dealerSeed[0] = 0xB3
-	dealerSeed[31] = 0x7E
-	_, skOrigCircl := mldsa65.NewKeyFromSeed(&dealerSeed)
-	skOrigBytes, err := skOrigCircl.MarshalBinary()
-	if err != nil {
-		t.Fatalf("skOrigCircl.MarshalBinary: %v", err)
-	}
-	modeBShares, err := SplitFromSeed(MLDSA65Default, dealerSeed, walletID)
-	if err != nil {
-		t.Fatalf("SplitFromSeed(MLDSA65Default): %v", err)
-	}
-	skExported, err := CombineExportStandardPrivateKey(modeBShares)
-	if err != nil {
-		t.Fatalf("CombineExportStandardPrivateKey(ModeB65): %v", err)
-	}
-	if !bytes.Equal(skExported, skOrigBytes) {
-		t.Fatalf("ModeB65 round-trip SK != original 4032B SK")
-	}
-	assertClosedLoopAllThreeChecks(t, "ModeB65-Import", modeBShares)
-
-	// 3b. Mode B Trusted Dealer / SplitFromSeed imported key + byte-exact 2560B round-trip parity (MLDSA44).
-	_, skOrig44 := mldsa44.NewKeyFromSeed(&dealerSeed)
-	skOrig44Bytes, err := skOrig44.MarshalBinary()
-	if err != nil {
-		t.Fatalf("skOrig44.MarshalBinary: %v", err)
-	}
-	modeB44Shares, err := SplitFromSeed(MLDSA44, dealerSeed, walletID)
-	if err != nil {
-		t.Fatalf("SplitFromSeed(MLDSA44): %v", err)
-	}
-	sk44Exported, err := CombineExportStandardPrivateKey(modeB44Shares)
-	if err != nil {
-		t.Fatalf("CombineExportStandardPrivateKey(ModeB44): %v", err)
-	}
-	if !bytes.Equal(sk44Exported, skOrig44Bytes) {
-		t.Fatalf("ModeB44 round-trip SK != original 2560B SK")
-	}
-	assertClosedLoopAllThreeChecks(t, "ModeB44-Import", modeB44Shares)
-
-	// 4. MLDSA65Default & MLDSA44 DKG exceed standard Eta (ErrExceedsStandardEta),
+	// 3. MLDSA65Default & MLDSA44 DKG exceed standard Eta (ErrExceedsStandardEta),
 	//    while 3-of-3 MPC signatures on those exact keys still verify via unmodified circl.
 	var sidDef [32]byte
 	sidDef[0] = 0xB4

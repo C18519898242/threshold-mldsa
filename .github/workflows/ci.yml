@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, audit-prep]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, audit-prep]
 
 jobs:
   test:
@@ -27,13 +27,26 @@ jobs:
             exit 1
           fi
 
-      - name: Go vet
-        run: go vet ./...
+      - name: Go vet (default and mldsa_testing)
+        run: |
+          go vet ./...
+          go vet -tags mldsa_testing ./...
 
-      - name: Run tests with race detector
+      - name: Run tests with race detector (default build)
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
+
+      - name: Run Mode B tests with race detector (mldsa_testing)
+        env:
+          CGO_ENABLED: "1"
+        run: go test -tags mldsa_testing -race -count=1 ./...
+
+      - name: Bounded native fuzz smoke checks
+        run: |
+          for target in FuzzUnmarshalKeyShare FuzzUnmarshalExtendedRecoveryKey FuzzDecodeRound3Payload FuzzDKGAndDeriveStateMachine FuzzSignStateMachine; do
+            go test -run='^$' -fuzz="^${target}$" -fuzztime=5s -parallel=1 .
+          done
 
       - name: Smoke-check benchmarks
         run: go test -run=NONE -bench=. -benchtime=1x ./...

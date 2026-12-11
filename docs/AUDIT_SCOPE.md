@@ -25,12 +25,12 @@ The rows below are engineering/proof obligations, not independently validated vu
 | G-03 | §3.3 uses simplified unconditioned primal-uSVP/GSA estimates | Pinned estimator/Sage versions; complete model inputs and raw outputs for primal/dual/hybrid and zero/one/two corruption; conditioned-distribution argument with empirical and formal bounds separated; SelfTargetMSIS/MSIS assumptions. |
 | G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
 | G-05 | `guard.go`: no explicit lease token or persistent implementation | Select the guard API, test stale-holder reserve/consume/release and new-owner isolation; shared durable transaction contract; eventual host restore/rollback evidence. |
-| G-06 | `dkg.go`: Mode B split functions; `keyshare.go`: imported-origin use | Default-build isolation plus an explicit policy for loading/signing serialized Mode B shares; tagged CIRCL cross-checks and downstream/API impact record. |
+| G-06 | `modeb_disabled.go`, `modeb_testing.go`, `keyshare.go` | Default build isolates Mode B constructors behind `//go:build mldsa_testing` and fails closed on `KeyOriginModeBImport` across unmarshal/marshal/sign/derive/export (`TestModeB_RejectedInDefaultBuild`); `-tags mldsa_testing` preserves Mode B + CIRCL cross-checks. Workspace check confirmed `go-mpc-sdk` and `mpc-node-api` do not yet import `threshold-mldsa` (downstream API breaking note recorded for future Phase 3). Linux `-race` CI run & final audit sign-off remain pending. |
 | G-07 | `params.go`: key/sign parameter coupling; `keyshare.go`: v1 profile lookup and saved `KeyContext` | Freeze legacy bytes and fixtures; explicit new suite format; root/child/recovery validation boundary; same-key quota continuity and cumulative cross-version loss policy; overlapping `nu`/screening binding and mixed-version policy/tests specified below. `MLDSAXK1` lacks wallet/chain code needed to recompute root context. |
 | G-08 | Pure library delegates authenticated transport, AEAD and persistent state to hosts | [THREAT_MODEL.md](THREAT_MODEL.md) records required contracts; later integration evidence for identity binding, full-frame signatures where needed, anti-rollback and operational alert/quarantine. |
-| G-09 | No native `Fuzz*` functions or fuzz CI step at baseline | Bounded fuzz targets for both persistence parsers, signing frame decoding and DKG/derive/sign state transitions, with honest seed transcripts for ML-DSA-44/65, invariants and CI smoke runs. |
+| G-09 | `fuzz_test.go`, `.github/workflows/ci.yml` | Implemented 5 bounded native fuzz targets (`FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, `FuzzSignStateMachine`) with ML-DSA-44/65 honest seeds, canonical round-trip and abort/lease/zeroize invariants, and 5s CI smoke step. Linux CI fuzz/`-race` run & final sign-off remain pending. |
 | G-10 | No final audit release or reproducible delivery manifest | Freeze exact final commit/tag, selected tracked-file package manifest and hashes; actual command outputs/tool versions; no review archives or production secrets. |
-| G-11 | `keyshare.go`: full-key export APIs; ExportCompat is available | Explicit opt-in recovery/build policy and API impact, reduced-strength profile comments/docs, complete recovery-material AEAD contract and regression checks. |
+| G-11 | `keyshare.go`, `params.go`, `dkg_derive_test.go` | Documented `CombineExportStandardPrivateKey` / `CombineExportExtendedKey` as opt-in 3-of-3 offline recovery APIs (prohibited on online signing nodes; mandatory zeroization and AEAD-at-rest without rollback protection), `MLDSA65ExportCompat` as explicit opt-in reduced-strength profile, and added `TestCombineExport_RecoveryBoundariesAndZeroize`. Final audit sign-off remains pending. |
 
 Analyze `T^(i)` as public; do not claim that AEAD storage automatically conceals the cryptographic public transcript. Single-target lattice attack estimates are reference workloads, not proven security lower bounds. Sequentially repeating a single-target algorithm two/three times is one attack route, not a guaranteed one/1.6-bit security gain. Conditional-probability penalties apply to the applicable joint screening event; measured acceptance rates are empirical.
 
@@ -48,24 +48,26 @@ G-07 additionally requires `nu` in both `KeyParameterHash` and `SignParameterHas
 
 Baseline Go/module requirements are defined by `go.mod`: Go 1.25.0, unmodified CIRCL v1.6.5. Run target code only in a suitable isolated test environment, with no external network, allowlisted environment, read-only source/toolchain/dependency inputs, scratch-only writes and explicit resource/time limits. Keep module/toolchain fetching disabled and provide preloaded dependencies. No installed-dependency or estimator-download command is implied here.
 
-Existing Linux checks, **not run in this batch**:
+Existing Linux CI checks (also triggered on `audit-prep` in `.github/workflows/ci.yml`; `-race` remains pending on Linux CI because this Windows host lacks `gcc`/WSL):
 
 ```sh
 gofmt -l .
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet -tags mldsa_testing ./...
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=1 go test -race -count=1 -timeout=10m ./...
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=1 go test -tags mldsa_testing -race -count=1 -timeout=10m ./...
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=1x -timeout=10m ./...
 ```
 
-`gofmt -l .` must return an empty list; its exit code alone is insufficient. `-race` needs a supported C toolchain. Record hardware, OS, Go version and build tags with results. Current CI defines formatting, vet, race and benchmark smoke checks, but triggers only on pushes to `main`/`dev` or pull requests targeting `main`/`dev`. A push to `audit-prep` alone does not trigger it. Before relying on CI for code changes, extend the trigger or open a PR targeting a configured branch and confirm the actual run.
+`gofmt -l .` must return an empty list; its exit code alone is insufficient. `-race` needs a supported C toolchain. Record hardware, OS, Go version and build tags with results. `.github/workflows/ci.yml` triggers on `main`, `dev`, and `audit-prep` pushes/PRs, running formatting, vet, `-race` tests for both default and `-tags mldsa_testing` builds, bounded 5s fuzz smoke runs, and benchmark smoke checks.
 
-Planned targets, **not yet present/runnable at baseline**: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, signing frame/state-machine and DKG/derive state-machine fuzzers. After adding each target, invoke it separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=10s -parallel=1 .` inside the isolated environment. Parser round trips must only run on accepted canonical input; state-machine fuzzing must check failure-state invariants, not merely absence of panics.
+Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, and `FuzzSignStateMachine`. Invoke each target separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` inside the isolated environment. Parser round trips run only on accepted canonical input; state-machine fuzzing verifies failure-state invariants (aborted/done state, lease release, and zeroized secrets).
 
-`scripts/audit/` estimator commands, sampler distribution tests and timing tests do not exist yet. Their exact reproducible commands must accompany their implementations. The required `mldsa_testing` build matrix is planned; it is not a supported baseline tag or a test result today.
+`scripts/audit/` estimator commands, sampler distribution tests and timing tests do not exist yet. Their exact reproducible commands must accompany their implementations.
 
 ## 6. Execution status
 
-The documentation review used source inspection and Git checks. Builds, Go checks, fuzzing, benchmarks and estimator runs remain pending.
+Stage 1 batch 2 implemented `G-06` (`mldsa_testing` build-tag isolation + default-build fail-closed rejection), `G-11` (offline 3-of-3 recovery and `ExportCompat` policy hardening + boundary regression tests), `G-09` (5 native `Fuzz*` targets + CI smoke step), and local Windows Go 1.25.0 non-`-race` verification. Linux `-race` CI execution, estimator models, and `V-01` sampler/proof work remain pending.
 
 ## 7. Freeze checklist
 

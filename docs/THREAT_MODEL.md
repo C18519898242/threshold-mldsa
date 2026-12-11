@@ -59,9 +59,9 @@ The current Box-Muller sampler and floating-point rejection checks are not claim
 
 ## 7. Experimental and recovery APIs
 
-Mode B `SplitFromSeed`/`SplitStandardPrivateKey` leaks conditional information to share holders and must not migrate real asset keys. At this baseline the functions and Mode B loading/signing paths are still present in the default build. Isolation must consider serialized imports as well as removing exported constructor names.
+Mode B `SplitFromSeed`/`SplitStandardPrivateKey` leaks conditional information to share holders and must not migrate real asset keys. Mode B constructors are isolated behind `//go:build mldsa_testing`, and default production builds fail closed when loading, marshaling, signing, or exporting any serialized or in-memory `KeyOriginModeBImport` share (`ErrInvalidMessage`), as well as when deriving from one (`ErrMissingRootSeed` for valid Mode B shares without a root seed, or `ErrInvalidMessage` if root-seed metadata is forged).
 
-`CombineExportStandardPrivateKey` and `CombineExportExtendedKey` require all three shares and deliberately reconstruct a full key. They do not demonstrate that one share alone reveals that key. Their build/API exposure and authorized recovery use must be explicitly selected before isolation. `MLDSA65ExportCompat` is an opt-in reduced-strength export-compatible profile, not the default security recommendation.
+`CombineExportStandardPrivateKey` and `CombineExportExtendedKey` require all three valid shares and deliberately reconstruct a full key in single-host memory; they do not imply single-party key recovery. Under the `G-11` policy, they remain in the default build as explicit opt-in 3-of-3 offline recovery APIs with strengthened security-boundary documentation and must not be invoked on online signing nodes; callers must zeroize returned key material immediately and encrypt exported recovery artifacts under AEAD (which does not prevent rollback). `MLDSA65ExportCompat` is an explicit opt-in reduced-lattice-strength profile (`eta_share=1`) trading security margin for 4032-byte export compatibility, not the default security recommendation (`MLDSA65Default` is primary).
 
 ## 8. Outstanding security claims
 

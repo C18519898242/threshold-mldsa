@@ -25,7 +25,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
   - **`MLDSA65Default`（ML-DSA-65 主配置）**：$\eta_{\text{share}} = 2$，$B_{\max} = 690$，$\nu = 6$，$K = 16$，`MaxBatches = 32`；导出采用无损扩展恢复格式（`MLDSAXK1`）。
   - **`MLDSA65ExportCompat`（ML-DSA-65 显式可选）**：三元分片（$\eta_{\text{share}} = 1$），$B_{\max} = 405$，$\nu = 6$，$K = 10$，`MaxBatches = 16`；支持直接导出标准 4,032B FIPS 204 私钥并与原生 `circl` 做双向 `SignTo`/`Verify` 闭环验证，但启发式强度降低（~151.5 bit 为未筛选单分片攻击参考，完整攻击评估仍开放）。~165.3 bit 的聚合秘密参考值不覆盖逐方 `PartyPublicT` 暴露。
   - **`MLDSA87`**：在 **`v0.5` 显式禁用**（返回 `ErrUnsupportedParameterSet`）。
-- **模式 B（`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`）安全边界**：支持 `MLDSA44`（`2560 B`）与 `MLDSA65Default`（`4032 B`），但仅限**功能测试与原生 `circl` 交叉验证**。将标准私钥均匀拆入 $[-2,2]^3$ 会使**单个参与方**获得显著条件秘密信息（如 ML-DSA-65 约 `992 bit`），**严禁用于导入或迁移真实生产资产私钥**。
+- **模式 B（`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`）安全边界**：已隔离至 `//go:build mldsa_testing` 编译标签，仅限**功能测试与原生 `circl` 交叉验证**（`-tags mldsa_testing`）。默认生产构建不导出模式 B 拆片接口，且在加载、签名、派生与导出路径拒绝任何 `KeyOriginModeBImport` 分片。将标准私钥均匀拆入 $[-2,2]^3$ 会使**单个参与方**获得显著条件秘密信息（如 ML-DSA-65 约 `992 bit`），**严禁用于导入或迁移真实生产资产私钥**。
 - **硬化路径派生、AEAD 带认证持久化与内存安全**：
   - `DeriveSession` 支持基于 `rootSeed` 确定性派生子密钥，并配合 `RecoverRootShare` / `RecoverDerivedShare` 按持久化计数器恢复；
   - 宿主**必须**使用**认证加密（AEAD，如 AES-256-GCM / ChaCha20-Poly1305）**持久化保存 `(*KeyShare).MarshalBinary()`（`MLDSAKS1` v1）：`UnmarshalKeyShare` 校验参数边界、规范路径、只读 `Origin()`、模式 B 强制 `ShareCtr == 0`、`KeyContext` / 子 `Rho`、`rootSeed` 重生成一致性、$A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$、`PK` 与 `TR`，而宿主 AEAD 进一步保护对端 `PartyPublicT` 低 13 位、派生子密钥 `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr` 以及无 `rootSeed` 时的 `prfKeyShare`；
@@ -61,10 +61,13 @@ threshold-mldsa/
 ├── guard.go                    # SessionGuard 接口契约与 NewInMemoryGuard()
 ├── wire.go                     # RoundMessage、SuspectEvidence、EncodePathBytes 与公共工具
 ├── keyshare.go                 # KeyShare、Origin()、AEAD 静态持久化 MarshalBinary/UnmarshalKeyShare 与导出
-├── dkg.go                      # 模式 A 四阶段 DKG、RecoverRootShare 与模式 B 拆片导入
+├── dkg.go                      # 模式 A 四阶段 DKG 与 RecoverRootShare
+├── modeb_disabled.go           # 默认构建禁用模式 B 开关（!mldsa_testing）
+├── modeb_testing.go            # 仅限测试与 circl 交叉验证的模式 B 拆片导入（mldsa_testing）
 ├── derive.go                   # 2 阶段硬化路径派生与 RecoverDerivedShare
 ├── sign.go                     # 三轮签名状态机、Drop-2 采样器、未中心化余弦遥测与 R3-02 Combiner
 ├── bench_test.go               # 三方内存基准测试（ML-DSA-44 与 ML-DSA-65 耗时与通信量）
+├── fuzz_test.go                # 持久化解析、Round 3 解码与 DKG/派生/签名状态机原生 Go fuzz 目标
 ├── *_test.go                   # 协议、对抗篡改、持久化、清零回归与 circl 闭环单测
 ├── internal/
 │   ├── ring/                   # 切片版环算子、NTT、冻结 512 点 FFT 谱筛与 XOF 分片采样
@@ -72,7 +75,7 @@ threshold-mldsa/
 ├── docs/
 │   ├── PROTOCOL_SPEC.md        # 英文协议规格书（v0.5-proto-ready）
 │   └── PROTOCOL_SPEC.zh-CN.md  # 中文协议规格书镜像
-└── .github/workflows/ci.yml    # gofmt、go vet、CGO -race 单测与 benchmark 冒烟
+└── .github/workflows/ci.yml    # gofmt、go vet、CGO -race（默认 + mldsa_testing）、fuzz 冒烟与 benchmark 冒烟
 ```
 
 ---
@@ -224,6 +227,19 @@ func main() {
 ## 送审前准备
 
 当前前提与开放证据要求见[威胁模型](docs/THREAT_MODEL.zh-CN.md)和[审计范围](docs/AUDIT_SCOPE.zh-CN.md)。这些材料区分现有行为与计划加固，不构成生产安全认证。
+
+```sh
+# 默认生产构建测试 vs. 带标签模式 B 与 circl 交叉验证测试：
+go test -count=1 ./...
+go test -tags mldsa_testing -count=1 ./...
+
+# 有界原生 fuzz 冒烟检查：
+go test -run='^$' -fuzz='^FuzzUnmarshalKeyShare$' -fuzztime=5s -parallel=1 .
+go test -run='^$' -fuzz='^FuzzUnmarshalExtendedRecoveryKey$' -fuzztime=5s -parallel=1 .
+go test -run='^$' -fuzz='^FuzzDecodeRound3Payload$' -fuzztime=5s -parallel=1 .
+go test -run='^$' -fuzz='^FuzzDKGAndDeriveStateMachine$' -fuzztime=5s -parallel=1 .
+go test -run='^$' -fuzz='^FuzzSignStateMachine$' -fuzztime=5s -parallel=1 .
+```
 
 ## 参考资料
 

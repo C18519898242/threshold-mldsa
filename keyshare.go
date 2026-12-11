@@ -24,7 +24,7 @@ type KeyOrigin uint8
 const (
 	KeyOriginModeADKG    KeyOrigin = 1 // Dealerless 3-of-3 DKG root share
 	KeyOriginModeADerive KeyOrigin = 2 // Hardened path derivation child share
-	KeyOriginModeBImport KeyOrigin = 3 // Trusted Dealer split / external standard SK import (testing & circl cross-verify only)
+	KeyOriginModeBImport KeyOrigin = 3 // Trusted Dealer split / external standard SK import (disabled in default production builds; requires -tags mldsa_testing)
 )
 
 // Valid reports whether o is a recognized KeyOrigin.
@@ -191,6 +191,9 @@ func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (Profile
 	if !k.origin.Valid() || !k.PartyID.Valid() {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
 	}
+	if k.origin == KeyOriginModeBImport && !modeBEnabled {
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
+	}
 	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
 	}
@@ -312,6 +315,9 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	off++
 	if !origin.Valid() {
 		return nil, fmt.Errorf("%w: invalid KeyOrigin %d", ErrInvalidMessage, origin)
+	}
+	if origin == KeyOriginModeBImport && !modeBEnabled {
+		return nil, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
 	}
 	partyID := PartyID(data[off])
 	off++
@@ -515,7 +521,12 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 }
 
 // ExtendedRecoveryKey holds combined secret material when summed shares exceed standard Eta
-// (e.g., MLDSA44 or MLDSA65Default where s in [-6, 6]), supporting lossless recovery export (§5).
+// (e.g., MLDSA44 or MLDSA65Default where s in [-6, 6]), supporting lossless 3-of-3 offline recovery export (§5).
+//
+// Security Boundary: ExtendedRecoveryKey contains the COMPLETE reconstructed signing key (S1, S2, K),
+// NOT a threshold share. Online signing nodes MUST NOT construct or retain it; call Zeroize() immediately
+// after serialization, and hosts MUST encrypt serialized MLDSAXK1 blobs via AEAD with authenticated context
+// (binding tenant/wallet/key/format). AEAD provides confidentiality and ciphertext integrity only, NOT anti-rollback.
 type ExtendedRecoveryKey struct {
 	Profile    Profile
 	KeyContext [32]byte
@@ -539,6 +550,9 @@ func (e *ExtendedRecoveryKey) Zeroize() {
 }
 
 // MarshalBinary encodes ExtendedRecoveryKey using canonical signed-int8 shares and int16LE t0.
+// Security Boundary: Hosts MUST store the returned MLDSAXK1 bytes under authenticated encryption (AEAD,
+// e.g., AES-256-GCM or ChaCha20-Poly1305) bound to tenant/wallet/key/format context. This format holds the
+// full private key (higher sensitivity than a single KeyShare); AEAD does NOT prevent storage rollback or snapshot replay.
 func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 	if e == nil {
 		return nil, fmt.Errorf("%w: nil ExtendedRecoveryKey", ErrInvalidMessage)
@@ -605,6 +619,8 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 // UnmarshalExtendedRecoveryKey decodes a serialized ExtendedRecoveryKey and strictly validates
 // canonical PathBytes, signed coefficient bounds ([-3*eta_share, +3*eta_share], t0 in (-4096, 4096]),
 // child rho derivation, and algebraic consistency with T0 and TR.
+// Security Boundary: Hosts MUST authenticate and decrypt persisted MLDSAXK1 blobs via AEAD prior to calling
+// UnmarshalExtendedRecoveryKey; root KeyContext cannot be recomputed from MLDSAXK1 alone (missing wallet/chainCode).
 func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 	minHdr := len(extendedKeyMagic) + 1 + 32 + 4
 	if len(data) < minHdr || string(data[:len(extendedKeyMagic)]) != extendedKeyMagic {
@@ -738,6 +754,9 @@ func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, r
 	sc := params.scheme
 	if !ref.origin.Valid() || ref.SuiteID != params.SuiteID || ref.ParameterHash != params.ParameterHash || ref.OrderedPartyIDs != orderedPartyIDsFixed {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
+	}
+	if ref.origin == KeyOriginModeBImport && !modeBEnabled {
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
 	}
 	if err := validateKeyShareDimensions(ref, sc); err != nil {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
@@ -908,10 +927,14 @@ func combineAndVerifySharesInto(ordered [3]*KeyShare, params ProfileParams, path
 	return prfK, nil
 }
 
-// CombineExportStandardPrivateKey combines 3 additive KeyShares into a standard FIPS 204
-// private key (2560B ML-DSA-44 / 4032B ML-DSA-65) if ||s1||_inf, ||s2||_inf <= eta
-// (ExportCompat / Mode B). Returns ErrExceedsStandardEta when summed coefficients exceed [-eta, eta] (§5).
-// For Mode B shares, the restored key matches the originally imported private key byte-for-byte including K.
+// CombineExportStandardPrivateKey is a high-risk opt-in 3-of-3 offline recovery API that combines
+// 3 additive KeyShares into a standard FIPS 204 private key (2560B ML-DSA-44 / 4032B ML-DSA-65)
+// in single-host memory if ||s1||_inf, ||s2||_inf <= eta (ExportCompat, or Mode B under -tags mldsa_testing).
+// Returns ErrExceedsStandardEta when summed coefficients exceed [-eta, eta] (§5).
+//
+// Security Boundary: Requires all 3 valid shares (never implies single-party key recovery). Online threshold
+// signing nodes MUST NOT call this function. Callers MUST clear the returned slice (`clear(sk)`) immediately
+// after use and encrypt any exported artifact under AEAD (AEAD does NOT provide anti-rollback protection).
 //
 // v0.5 API Breaking: returns ([]byte, error) instead of ([4032]byte, error).
 func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error) {
@@ -933,7 +956,13 @@ func CombineExportStandardPrivateKey(shares [3]*KeyShare) ([]byte, error) {
 	return sc.PackPrivateKey(ref.Rho, prfK, ref.TR, s1, s2, ref.T0)
 }
 
-// CombineExportExtendedKey combines 3 additive KeyShares into an ExtendedRecoveryKey (§5).
+// CombineExportExtendedKey is a high-risk opt-in 3-of-3 offline recovery API that combines
+// 3 additive KeyShares into an ExtendedRecoveryKey in single-host memory (§5).
+//
+// Security Boundary: Requires all 3 valid shares (never implies single-party key recovery). The returned
+// ExtendedRecoveryKey holds the complete reconstructed private key (S1, S2, K); online signing nodes MUST NOT
+// call this function. Callers MUST call (*ExtendedRecoveryKey).Zeroize() immediately after use and persist
+// serialized MLDSAXK1 bytes only under host AEAD (AEAD does NOT provide anti-rollback protection).
 func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error) {
 	ordered, _, s1, s2, prfK, err := combineAndVerifyShares(shares)
 	if err != nil {

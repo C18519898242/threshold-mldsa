@@ -59,9 +59,9 @@
 
 ## 7. 实验与恢复接口
 
-Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。在本基线中，这些函数以及 Mode B 加载／签名路径仍存在于默认构建。隔离必须同时考虑序列化导入，不能只删除导出构造函数名称。
+Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。Mode B 构造函数已隔离到 `//go:build mldsa_testing`，默认生产构建对任何序列化或内存中的 `KeyOriginModeBImport` 分片均 fail closed：在加载、序列化、签名与导出路径返回 `ErrInvalidMessage`，在派生路径对无 `rootSeed` 的合法 Mode B 分片返回 `ErrMissingRootSeed`（若伪造 `rootSeed` 标志则返回 `ErrInvalidMessage`）。
 
-`CombineExportStandardPrivateKey` 与 `CombineExportExtendedKey` 需要三份分片，且有意重构完整私钥；它们并不证明单份分片可独立恢复完整私钥。隔离前必须明确其构建／API 暴露与授权恢复用途。`MLDSA65ExportCompat` 是主动选择的降强度导出兼容配置，不是默认安全建议。
+`CombineExportStandardPrivateKey` 与 `CombineExportExtendedKey` 需要全部三份合法分片，且有意在单机内存中重构完整私钥；它们并不证明单份分片可独立恢复完整私钥。按 `G-11` 选型策略，二者保留在默认构建中作为显式 opt-in 3-of-3 离线恢复接口，并强化高危边界注释；在线签名节点严禁调用，调用方必须在用后立即清零明文并在落盘时使用宿主 AEAD 加密（AEAD 不防回滚）。`MLDSA65ExportCompat` 是主动选择的降格强度导出兼容配置（`eta_share=1`），不是默认安全建议（`MLDSA65Default` 为主配置）。
 
 ## 8. 尚未完成的安全主张
 
