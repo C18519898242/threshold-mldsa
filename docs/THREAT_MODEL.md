@@ -2,7 +2,7 @@
 
 **English** | [简体中文](THREAT_MODEL.zh-CN.md)
 
-Status: source-based pre-audit baseline, 2026-12-09. This document describes the code at `27d0057`, also present unchanged in audit-prep commit `9210b84`. It is not a completed security proof or an independent audit result. Open obligations and evidence requirements are tracked in [AUDIT_SCOPE.md](AUDIT_SCOPE.md).
+Status: pre-audit preparation, updated 2026-12-12. This document describes `6b5c351` (plus subsequent Stage 1 batch 2 follow-up hardening; `27d0057` was the initial baseline, unchanged in `9210b84`). It is not a completed security proof or an independent audit result. Open obligations and evidence requirements are tracked in [AUDIT_SCOPE.md](AUDIT_SCOPE.md).
 
 ## 1. Assets and boundaries
 
@@ -59,7 +59,7 @@ The current Box-Muller sampler and floating-point rejection checks are not claim
 
 ## 7. Experimental and recovery APIs
 
-Mode B `SplitFromSeed`/`SplitStandardPrivateKey` leaks conditional information to share holders and must not migrate real asset keys. Mode B constructors are isolated behind `//go:build mldsa_testing`, and default production builds fail closed when loading, marshaling, signing, or exporting any serialized or in-memory `KeyOriginModeBImport` share (`ErrInvalidMessage`), as well as when deriving from one (`ErrMissingRootSeed` for valid Mode B shares without a root seed, or `ErrInvalidMessage` if root-seed metadata is forged).
+Mode B `SplitFromSeed`/`SplitStandardPrivateKey` leaks conditional information to share holders and must not migrate real asset keys. Mode B constructors are isolated behind `//go:build mldsa_testing`, and default production builds reject any serialized or in-memory `KeyOriginModeBImport` share when loading, marshaling, signing, or exporting (`ErrModeBDisabled` wrapping `ErrInvalidMessage`), as well as when deriving from one (`ErrMissingRootSeed` for valid Mode B shares without a root seed, or `ErrInvalidMessage` + `ErrModeBDisabled` if root-seed metadata is forged). This default-build rejection is an API and format misuse-prevention policy, not a cryptographic barrier against plaintext tampering: `MLDSAKS1` v1 does not cryptographically bind the `origin` byte into `KeyContext` or algebraic checks (and Mode A root shares may omit `rootSeed`), so an attacker able to modify plaintext bytes could rewrite `origin=3` to `origin=1`. Plaintext tamper resistance still relies strictly on host AEAD (and `G-07` tracks binding `origin` into authenticated suite/metadata in the future v2 format).
 
 `CombineExportStandardPrivateKey` and `CombineExportExtendedKey` require all three valid shares and deliberately reconstruct a full key in single-host memory; they do not imply single-party key recovery. Under the `G-11` policy, they remain in the default build as explicit opt-in 3-of-3 offline recovery APIs with strengthened security-boundary documentation and must not be invoked on online signing nodes; callers must zeroize returned key material immediately and encrypt exported recovery artifacts under AEAD (which does not prevent rollback). `MLDSA65ExportCompat` is an explicit opt-in reduced-lattice-strength profile (`eta_share=1`) trading security margin for 4032-byte export compatibility, not the default security recommendation (`MLDSA65Default` is primary).
 

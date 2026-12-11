@@ -192,7 +192,7 @@ func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (Profile
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: invalid Origin or PartyID in KeyShare", ErrInvalidMessage)
 	}
 	if k.origin == KeyOriginModeBImport && !modeBEnabled {
-		return ProfileParams{}, nil, false, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
+		return ProfileParams{}, nil, false, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
 	}
 	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
@@ -317,7 +317,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 		return nil, fmt.Errorf("%w: invalid KeyOrigin %d", ErrInvalidMessage, origin)
 	}
 	if origin == KeyOriginModeBImport && !modeBEnabled {
-		return nil, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
 	}
 	partyID := PartyID(data[off])
 	off++
@@ -756,7 +756,7 @@ func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, r
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
 	}
 	if ref.origin == KeyOriginModeBImport && !modeBEnabled {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: Mode B KeyShare is disabled in default production builds (requires -tags mldsa_testing)", ErrInvalidMessage)
+		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
 	}
 	if err := validateKeyShareDimensions(ref, sc); err != nil {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err

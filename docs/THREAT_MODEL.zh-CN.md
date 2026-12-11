@@ -2,7 +2,7 @@
 
 [English](THREAT_MODEL.md) | **简体中文**
 
-状态：2026-12-09 基于源码核对的送审前基线。本文描述 `27d0057` 的代码；`audit-prep` 提交 `9210b84` 中的密码代码与之相同。本文不是已完成的安全证明或独立审计结果。开放义务与验收证据见 [AUDIT_SCOPE.zh-CN.md](AUDIT_SCOPE.zh-CN.md)。
+状态：送审前准备，更新于 2026-12-12。本文描述 `6b5c351`（含其后的阶段 1 第 2 批复审加固；`27d0057` 为初始基线，且在 `9210b84` 中未改动）。本文不是已完成的安全证明或独立审计结果。开放义务与验收证据见 [AUDIT_SCOPE.zh-CN.md](AUDIT_SCOPE.zh-CN.md)。
 
 ## 1. 资产与边界
 
@@ -59,7 +59,7 @@
 
 ## 7. 实验与恢复接口
 
-Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。Mode B 构造函数已隔离到 `//go:build mldsa_testing`，默认生产构建对任何序列化或内存中的 `KeyOriginModeBImport` 分片均 fail closed：在加载、序列化、签名与导出路径返回 `ErrInvalidMessage`，在派生路径对无 `rootSeed` 的合法 Mode B 分片返回 `ErrMissingRootSeed`（若伪造 `rootSeed` 标志则返回 `ErrInvalidMessage`）。
+Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。Mode B 构造函数已隔离到 `//go:build mldsa_testing`，默认生产构建会拒绝任何序列化或内存中的 `KeyOriginModeBImport` 分片：在加载、序列化、签名与导出路径返回 `ErrInvalidMessage`（包装 `ErrModeBDisabled`），在派生路径对无 `rootSeed` 的合法 Mode B 分片返回 `ErrMissingRootSeed`（若伪造 `rootSeed` 标志则返回 `ErrInvalidMessage` + `ErrModeBDisabled`）。该默认构建拦截属于防止误用的 API 与格式策略，不构成密码学防篡改边界：`MLDSAKS1` v1 未将 `origin` 字节密码学绑定到 `KeyContext` 或代数校验（且允许不含 `rootSeed` 的 Mode A 根分片），因此能够修改明文分片的攻击者可把 `origin=3` 改写为 `origin=1`；防篡改仍然严格依赖宿主 AEAD（同时 `G-07` 已要求在未来 v2 格式中将 `origin` 纳入经认证的套件／元数据绑定）。
 
 `CombineExportStandardPrivateKey` 与 `CombineExportExtendedKey` 需要全部三份合法分片，且有意在单机内存中重构完整私钥；它们并不证明单份分片可独立恢复完整私钥。按 `G-11` 选型策略，二者保留在默认构建中作为显式 opt-in 3-of-3 离线恢复接口，并强化高危边界注释；在线签名节点严禁调用，调用方必须在用后立即清零明文并在落盘时使用宿主 AEAD 加密（AEAD 不防回滚）。`MLDSA65ExportCompat` 是主动选择的降格强度导出兼容配置（`eta_share=1`），不是默认安全建议（`MLDSA65Default` 为主配置）。
 

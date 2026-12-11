@@ -425,6 +425,7 @@ var (
 	ErrMissingGuard              = errors.New("mldsa: non-nil shared SessionGuard is required")
 	ErrConcurrentSessionActive   = errors.New("mldsa: another signing session is already active for this key")
 	ErrInvalidMessage            = errors.New("mldsa: invalid protocol message")
+	ErrModeBDisabled             = errors.New("mldsa: Mode B key shares are disabled in default production builds (requires -tags mldsa_testing)")
 	ErrSessionTerminated         = errors.New("mldsa: session already completed or aborted")
 )
 

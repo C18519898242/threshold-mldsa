@@ -9,7 +9,7 @@
     "version": 9,
     "commit": "9210b84e063b7d379531adbd4bfcbfa141ef442b"
   },
-  "hash_scope": "SHA-256 of raw Git blob bytes. Use code_baseline for files and memo.commit for the historical input memo. Checkout line-ending conversion is excluded.",
+  "hash_scope": "Initial pre-audit historical baseline (27d0057 / 9210b84), NOT current audit-prep HEAD (diverged starting at 6b5c351; see docs/AUDIT_SCOPE.md for current CI run 48820473874). SHA-256 of raw Git blob bytes at code_baseline and memo.commit; checkout line-ending conversion is excluded.",
   "inventory": {
     "benchmark_functions": 10,
     "go_packages": 3,
@@ -17,8 +17,9 @@
     "native_fuzz_functions": 0
   },
   "verification": {
+    "historical_baseline_only": true,
     "fresh_test_execution": false,
-    "code_equal_to_baseline": "git diff --quiet 27d0057 -- '*.go' go.mod go.sum .github/workflows/ci.yml returned 0 (baseline vs working tree, including uncommitted tracked changes)",
+    "code_equal_to_baseline_at_9210b84": "At initial baseline commit 9210b84, git diff --quiet 27d0057 -- '*.go' go.mod go.sum .github/workflows/ci.yml returned 0; subsequent code changes landed in 6b5c351 (CI run 48820473874)",
     "fresh_race_execution": false,
     "isolated_runner_verified": false,
     "fresh_fuzz_execution": false,

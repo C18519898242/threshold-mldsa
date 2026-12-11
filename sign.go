@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"sync"
 
@@ -274,10 +275,10 @@ func (s *signSession) comWForSlot(batch, slot uint32, party PartyID, salt, packe
 	return com
 }
 
-func randUniformOpenZeroOne() (float64, error) {
+func randUniformOpenZeroOneFrom(r io.Reader) (float64, error) {
 	var b [8]byte
 	for {
-		if _, err := rand.Read(b[:]); err != nil {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
 			return 0, err
 		}
 		v := binary.LittleEndian.Uint64(b[:]) >> 11 // 53 bits in [0, 2^53)
@@ -287,7 +288,7 @@ func randUniformOpenZeroOne() (float64, error) {
 	}
 }
 
-func sampleDrop2Mask(k, l int, nu, rPrime uint32) (sm slotMask, err error) {
+func sampleDrop2MaskFrom(r io.Reader, k, l int, nu, rPrime uint32) (sm slotMask, err error) {
 	dim := (l + k) * ring.N // 2048 (ML-DSA-44) or 2816 (ML-DSA-65)
 	totalG := dim + 2       // 2050 or 2818 (Drop-2 scaling)
 	g := make([]float64, totalG)
@@ -295,11 +296,11 @@ func sampleDrop2Mask(k, l int, nu, rPrime uint32) (sm slotMask, err error) {
 	var normSq float64
 
 	for i := 0; i < totalG; i += 2 {
-		u1, err := randUniformOpenZeroOne()
+		u1, err := randUniformOpenZeroOneFrom(r)
 		if err != nil {
 			return slotMask{}, err
 		}
-		u2, err := randUniformOpenZeroOne()
+		u2, err := randUniformOpenZeroOneFrom(r)
 		if err != nil {
 			return slotMask{}, err
 		}
@@ -346,6 +347,10 @@ func sampleDrop2Mask(k, l int, nu, rPrime uint32) (sm slotMask, err error) {
 }
 
 func (s *signSession) StartBatch() (RoundMessage, error) {
+	return s.startBatch(rand.Reader)
+}
+
+func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 	s.muLock.Lock()
 	defer s.muLock.Unlock()
 
@@ -374,12 +379,12 @@ func (s *signSession) StartBatch() (RoundMessage, error) {
 
 	selfIdx := int(s.share.PartyID) - 1
 	for m := 0; m < slotsCount; m++ {
-		sm, err := sampleDrop2Mask(sc.K, sc.L, s.params.Nu, s.params.RPrime)
+		sm, err := sampleDrop2MaskFrom(r, sc.K, sc.L, s.params.Nu, s.params.RPrime)
 		if err != nil {
 			s.abortLocked()
 			return RoundMessage{}, err
 		}
-		if _, err := rand.Read(sm.salt[:]); err != nil {
+		if _, err := io.ReadFull(r, sm.salt[:]); err != nil {
 			sm.zeroizeSecrets()
 			s.abortLocked()
 			return RoundMessage{}, err

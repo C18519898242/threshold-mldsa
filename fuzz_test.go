@@ -5,7 +5,6 @@ import (
 	"crypto/sha3"
 	"encoding/binary"
 	"errors"
-	"math"
 	"sync"
 	"testing"
 
@@ -77,85 +76,7 @@ func fuzzDeterministicBytes(dst []byte, domain string, prof Profile, party Party
 	shake256Fixed(dst, []byte(domain), hdr[:])
 }
 
-func fuzzDeterministicUniformOpenZeroOne(xof *sha3.SHAKE) float64 {
-	var b [8]byte
-	for {
-		_, _ = xof.Read(b[:])
-		v := binary.LittleEndian.Uint64(b[:]) >> 11
-		if v != 0 {
-			return float64(v) / float64(uint64(1)<<53)
-		}
-	}
-}
-
-func fuzzDeterministicDrop2Mask(xof *sha3.SHAKE, k, l int, nu, rPrime uint32) slotMask {
-	dim := (l + k) * ring.N
-	totalG := dim + 2
-	g := make([]float64, totalG)
-	defer clear(g)
-	var normSq float64
-
-	for i := 0; i < totalG; i += 2 {
-		u1 := fuzzDeterministicUniformOpenZeroOne(xof)
-		u2 := fuzzDeterministicUniformOpenZeroOne(xof)
-		mag := math.Sqrt(-2.0 * math.Log(u1))
-		theta := 2.0 * math.Pi * u2
-		g0 := mag * math.Cos(theta)
-		g1 := mag * math.Sin(theta)
-		g[i] = g0
-		g[i+1] = g1
-		normSq += g0*g0 + g1*g1
-	}
-
-	sm := slotMask{
-		y1:     make(ring.IntVec, l),
-		y2:     make(ring.IntVec, k),
-		delta1: make([][ring.N]float64, l),
-		delta2: make([][ring.N]float64, k),
-	}
-
-	invNorm := 1.0 / math.Sqrt(normSq)
-	scale1 := float64(nu) * float64(rPrime) * invNorm
-	scale2 := float64(rPrime) * invNorm
-
-	idx := 0
-	for a := 0; a < l; a++ {
-		for u := 0; u < ring.N; u++ {
-			yTilde := g[idx] * scale1
-			yInt := int32(math.Floor(yTilde + 0.5))
-			sm.y1[a][u] = yInt
-			sm.delta1[a][u] = yTilde - float64(yInt)
-			idx++
-		}
-	}
-	for b := 0; b < k; b++ {
-		for u := 0; u < ring.N; u++ {
-			yTilde := g[idx] * scale2
-			yInt := int32(math.Floor(yTilde + 0.5))
-			sm.y2[b][u] = yInt
-			sm.delta2[b][u] = yTilde - float64(yInt)
-			idx++
-		}
-	}
-	return sm
-}
-
-func startDeterministicSignBatchForFuzz(s *signSession, prof Profile) RoundMessage {
-	if s.step != batchIdle {
-		panic("startDeterministicSignBatchForFuzz called out of order")
-	}
-	if !s.leaseHeld {
-		if err := s.guard.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), s.sessionID); err != nil {
-			panic(err)
-		}
-		s.leaseHeld = true
-	}
-
-	sc := s.params.scheme
-	slotsCount := int(s.params.ParallelSlots)
-	payload := make([]byte, 4+slotsCount*64)
-	binary.BigEndian.PutUint32(payload[0:4], s.batch)
-
+func startSignBatchWithDeterministicReader(s *signSession, prof Profile) RoundMessage {
 	xof := sha3.NewSHAKE256()
 	var hdr [6]byte
 	hdr[0] = byte(prof)
@@ -164,27 +85,11 @@ func startDeterministicSignBatchForFuzz(s *signSession, prof Profile) RoundMessa
 	_, _ = xof.Write([]byte("fuzz-sign-batch"))
 	_, _ = xof.Write(hdr[:])
 
-	selfIdx := int(s.share.PartyID) - 1
-	for m := 0; m < slotsCount; m++ {
-		sm := fuzzDeterministicDrop2Mask(xof, sc.K, sc.L, s.params.Nu, s.params.RPrime)
-		_, _ = xof.Read(sm.salt[:])
-		sm.w = computePublicT(s.matA, sm.y1, sm.y2)
-		s.slots[m] = sm
-		s.peerW[m][selfIdx] = sm.w
-
-		packedW := sc.PackModQ(sm.w)
-		com := s.comWForSlot(s.batch, uint32(m), s.share.PartyID, sm.salt[:], packedW)
-		s.comW[m][selfIdx] = com
-		copy(payload[4+m*64:4+(m+1)*64], com[:])
+	msg, err := s.startBatch(xof)
+	if err != nil {
+		panic(err)
 	}
-
-	s.step = batchR1Committed
-	return RoundMessage{
-		SessionID: s.sessionID,
-		From:      s.share.PartyID,
-		Phase:     signRound1CommitW,
-		Payload:   payload,
-	}
+	return msg
 }
 
 func runDeterministicDKGForFuzz(
@@ -382,7 +287,7 @@ func buildFuzzFixtures() *fuzzBundle {
 		for batch := uint32(0); batch < params.MaxBatches; batch++ {
 			var r1, r2, r3 [3]RoundMessage
 			for i := 0; i < 3; i++ {
-				r1[i] = startDeterministicSignBatchForFuzz(signSess[i], prof)
+				r1[i] = startSignBatchWithDeterministicReader(signSess[i], prof)
 			}
 			snapR1 := cloneSignSessionForFuzz(signSess[0], NewInMemoryGuard())
 
@@ -721,8 +626,9 @@ func assertIntVecZero(t testing.TB, name string, v ring.IntVec) {
 // TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths builds fixtures twice independently
 // in-process and compares bytes, then replays post-Round-1 phases from deterministic first-round
 // snapshots (native -fuzz smoke runs exercise separate worker processes).
-// Round 1 production entrypoints (Phase1CommitSeeds, Phase1CommitT, StartBatch, sampleDrop2Mask)
-// are covered by the full-protocol unit tests in dkg_derive_test.go and sign_test.go.
+// Signing Round 1 fixture construction exercises production startBatch(r) / sampleDrop2MaskFrom(r)
+// directly with a deterministic SHAKE reader; DKG Phase1CommitSeeds, Derive Phase1CommitT, and
+// crypto/rand production entrypoints are covered by the full-protocol unit tests in dkg_derive_test.go and sign_test.go.
 func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
 	b1 := buildFuzzFixtures()
 	b2 := buildFuzzFixtures()

@@ -33,8 +33,8 @@ func TestModeB_RejectedInDefaultBuild(t *testing.T) {
 		// Header: magic(8) + version(1) + profile(1) + origin(1) + partyID(1) + flags(1) + shareCtr(4)
 		mutated[10] = byte(KeyOriginModeBImport)
 		binary.BigEndian.PutUint32(mutated[13:17], 0)
-		if _, err := UnmarshalKeyShare(mutated); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("UnmarshalKeyShare(ModeB origin, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := UnmarshalKeyShare(mutated); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("UnmarshalKeyShare(ModeB origin, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
 
 		// 2. In-memory Mode B shares MUST fail MarshalBinary, Sign, Derive, and CombineExport* in default builds.
@@ -48,30 +48,30 @@ func TestModeB_RejectedInDefaultBuild(t *testing.T) {
 			modeBShares[i] = &cp
 		}
 
-		if _, err := modeBShares[0].MarshalBinary(); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("MarshalBinary(ModeB, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := modeBShares[0].MarshalBinary(); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("MarshalBinary(ModeB, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
 		var signSID [32]byte
 		signSID[0] = 0xAB
-		if _, err := NewPureSignSession(modeBShares[0], signSID, []byte("msg"), nil, NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("NewPureSignSession(ModeB, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := NewPureSignSession(modeBShares[0], signSID, []byte("msg"), nil, NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("NewPureSignSession(ModeB, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
-		if _, err := NewExternalMuSignSession(modeBShares[0], signSID, make([]byte, 64), NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("NewExternalMuSignSession(ModeB, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := NewExternalMuSignSession(modeBShares[0], signSID, make([]byte, 64), NewInMemoryGuard()); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("NewExternalMuSignSession(ModeB, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
 		if _, err := NewDeriveSession(modeBShares[0], []uint32{1}, signSID); !errors.Is(err, ErrMissingRootSeed) {
 			t.Fatalf("NewDeriveSession(ModeB, prof=%d) err = %v, want ErrMissingRootSeed", prof, err)
 		}
 		modeBWithSeed := *modeBShares[0]
 		modeBWithSeed.hasRootSeed = true
-		if _, err := NewDeriveSession(&modeBWithSeed, []uint32{1}, signSID); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("NewDeriveSession(ModeB+seed, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := NewDeriveSession(&modeBWithSeed, []uint32{1}, signSID); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("NewDeriveSession(ModeB+seed, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
-		if _, err := CombineExportStandardPrivateKey(modeBShares); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("CombineExportStandardPrivateKey(ModeB, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := CombineExportStandardPrivateKey(modeBShares); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("CombineExportStandardPrivateKey(ModeB, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
-		if _, err := CombineExportExtendedKey(modeBShares); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("CombineExportExtendedKey(ModeB, prof=%d) err = %v, want ErrInvalidMessage", prof, err)
+		if _, err := CombineExportExtendedKey(modeBShares); !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrModeBDisabled) {
+			t.Fatalf("CombineExportExtendedKey(ModeB, prof=%d) err = %v, want ErrInvalidMessage + ErrModeBDisabled", prof, err)
 		}
 
 		// Confirm valid Mode A shares from the same DKG still marshal cleanly.
