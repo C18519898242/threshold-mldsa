@@ -80,23 +80,23 @@ def verify(root):
     manifest(root, root / "SHA256SUMS", raw | {"scripts.sha256", "image-id.txt", "summary.json"})
     manifest(HERE, root / "scripts.sha256", {"g03.lock", "reference.py", "models.py",
              "estimate.py", "screening.py", "report.py", "run.sh"})
-    lock = dict(line.split("=", 1) for line in (HERE / "g03.lock").read_text().splitlines()
+    lock = dict(line.split("=", 1) for line in (HERE / "g03.lock").read_text(encoding="utf-8").splitlines()
                 if "=" in line and not line.startswith("#"))
-    require((root / "image-id.txt").read_text().strip() == lock["IMAGE_ID"], "image ID")
+    require((root / "image-id.txt").read_text(encoding="utf-8").strip() == lock["IMAGE_ID"], "image ID")
     data = json.loads((root / "summary.json").read_text(encoding="utf-8"))
     env = data["environment"]
     for key, var in dict(sage="SAGE_VERSION", estimator="ESTIMATOR_SHA", image="SAGE_IMAGE").items():
         require(env[key] == lock[var], key)
     for label in CONTROLS:
         log = root / "raw" / ("reference_" + label + ".log")
-        require(log.read_text().splitlines()[0] == "CRYSTALS revision " + lock["CRYSTALS_SHA"], label)
+        require(log.read_text(encoding="utf-8").splitlines()[0] == "CRYSTALS revision " + lock["CRYSTALS_SHA"], label)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "raw").mkdir()
         for name in raw:
             shutil.copyfile(root / name, work / name)
         summarize(work, controls=False)
-        require(data == json.loads((work / "summary.json").read_text()), "stale summary")
+        require(data == json.loads((work / "summary.json").read_text(encoding="utf-8")), "stale summary")
     for name in plan():
         path = root / "raw" / (name + ".log")
         for cost in [one(path, "core"), *one(path, "results").values()]:

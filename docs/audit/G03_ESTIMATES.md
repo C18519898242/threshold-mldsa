@@ -36,6 +36,7 @@ Each link below is a complete, distinct run. In the first three views the target
 | `MLDSA65ExportCompat` | [two_corrupt](../../scripts/audit/results/raw/MLDSA65ExportCompat_two_corrupt.log) | [one_corrupt](../../scripts/audit/results/raw/MLDSA65ExportCompat_one_corrupt.log) | [zero_transcript](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_transcript.log) | [zero_pk_only_proxy](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_pk_only_proxy.log) |
 
 - **Individual values exposed (T)**. There are `h` = 1, 2 or 3 unknown honest parties. Each of the first three views costs one target. Sequentially repeating a single-target procedure multiplies nominal work by `h`, adding 0, 1 or about 1.585 on the `log2` scale. This calculation does not fix joint success probability or model shared-matrix preprocessing, joint solving or adaptive transcripts.
+- **Phase A question**. Three parties on one key path share A. Analyze preprocessing amortization, joint success and single-target versus multi-target costs. [Child derivation](../../derive.go) uses [`computeDerivedRho`](../../keyshare.go) on the root context and canonical path before `ExpandA`. Distinct paths do not mandate a common matrix. Independence across paths still requires justification.
 - **Individual values hidden (Σ)**. This sensitivity check assumes no disclosure through shares, backups, DKG or derivation records. The exact sum law on $[-3\eta,3\eta]$ counts ordered uniform triples for each value and divides by $(2\eta+1)^3$. Both distributions use `ND.DiscreteGaussian` with standard deviation $\sqrt{\eta(\eta+1)}$ as a proxy. Its support and tails differ, especially for guessing costs. Three unknown shares form one aggregate target.
 - **Additional information**. [FIPS 204 Algorithm 6](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf#page=33) encodes `ρ,t1` in the PK. The standard controls and Σ give the estimator unrounded `t`, exposing extra low bits compared with a PK-only observer. The model omits rounding noise. The direction of the Gaussian approximation error is unknown.
 
@@ -55,6 +56,8 @@ Each link below is a complete, distinct run. In the first three views the target
 | [65ExportCompat / Σ](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_pk_only_proxy.log) | 566 | — | 165.272 | 190.004 | 187.683 | 187.700 | 414.644 | 194.971 | 186.658 | `dual_hybrid` |
 
 The minimum uses unrounded values. Dual methods can involve distinguishing. These outputs do not establish identical full-key recovery events across methods. Differences between cost models cannot be interpreted as security losses. Raw `results` records retain `bkw`, `arora-gb`, infinite values and hybrid rows hidden by the upstream console.
+
+**Reproduction note.** The UTF-8 fix leaves the 17 original `29ad851` logs and summary byte-identical. A separate Linux run showed last-place numerical differences only in `bdd_mitm_hybrid` for three `MLDSA65Default` logs. The maximum `log2(rop)` difference was about 2.27×10⁻¹³. Only that cross-view cost comparison allows an absolute difference of 10⁻¹². Each bundle's hashes and summary rebuilt from its own raw records still require exact agreement. See the [reproduction notes](../../scripts/audit/README.md).
 
 ## 4. Conditioning on spectral screening
 

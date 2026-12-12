@@ -36,6 +36,7 @@
 | `MLDSA65ExportCompat` | [two_corrupt](../../scripts/audit/results/raw/MLDSA65ExportCompat_two_corrupt.log) | [one_corrupt](../../scripts/audit/results/raw/MLDSA65ExportCompat_one_corrupt.log) | [zero_transcript](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_transcript.log) | [zero_pk_only_proxy](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_pk_only_proxy.log) |
 
 - **公开逐方值（T）**。剩余未知诚实方数 `h` 分别为 1、2、3。前三列各估一个目标，逐个重复同一算法的名义工作量为 `h` 倍，`log2` 增量分别为 0、1、约 1.585。该换算未固定联合成功率，也未建模共享矩阵下的预处理、联合求解或自适应 transcript。
+- **Phase A 开放问题**。同一密钥路径的三方共用 A，需评估预处理分摊、联合成功率和单目标与多目标之间的关系。[子路径](../../derive.go)通过 [`computeDerivedRho`](../../keyshare.go) 从根上下文及规范路径派生 ρ，再调用 `ExpandA`。不同路径没有固定共用同一矩阵的设计，也不能据此断言它们彼此独立。
 - **隐藏逐方值（Σ）**。仅作敏感性比较，须假设分片、备份、DKG 和派生记录均不泄露逐方值。三个独立均匀变量之和在 $[-3\eta,3\eta]$ 上的概率为各取值对应的有序三元组数除以 $(2\eta+1)^3$。两侧分布都用 `ND.DiscreteGaussian` 近似，标准差取 $\sqrt{\eta(\eta+1)}$。该近似改变支撑与尾部，尤其影响猜测成本。三个未知分片在这里形成一个聚合目标。
 - **额外信息**。[FIPS 204 算法 6](https://nvlpubs.nist.gov/nistpubs/fips/NIST.FIPS.204.pdf#page=33) 的 PK 编码 `ρ,t1`。标准对照与 Σ 均把未舍入的 `t` 交给估值器，因而比真实仅 PK 观察者多给了低位。没有对舍入误差建模，也没有证明高斯近似的误差方向。
 
@@ -55,6 +56,8 @@
 | [65ExportCompat / Σ](../../scripts/audit/results/raw/MLDSA65ExportCompat_zero_pk_only_proxy.log) | 566 | — | 165.272 | 190.004 | 187.683 | 187.700 | 414.644 | 194.971 | 186.658 | `dual_hybrid` |
 
 最低项按未舍入值选出。dual 路线可以涉及判别，表中未把每种方法都归约到同一完整密钥恢复事件。两套成本模型不可相减推导安全损失。`bkw`、`arora-gb`、无穷大结果以及上游默认省略的 hybrid 项均保留在原始 `results` 行。
+
+**复算记录。** 修复 UTF-8 读写后，原 `29ad851` 的 17 份日志及汇总均逐字节不变。另一次 Linux 运行仅三份 `MLDSA65Default` 日志中的 `bdd_mitm_hybrid` 数值存在末位差异，`log2(rop)` 最大偏差约 2.27×10⁻¹³。只有跨视角比较的这一项允许绝对差 10⁻¹²。每套证据的哈希及从其原始记录重建的汇总仍精确校验。见[复算说明](../../scripts/audit/README.md)。
 
 ## 4. 谱筛选的条件化
 

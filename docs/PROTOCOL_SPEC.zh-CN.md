@@ -153,9 +153,10 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 | 属性 / 指标 | `ML-DSA-44`（`MLDSA44`，Solana / Tron 主配置） | `ML-DSA-65-Default`（**主配置**） | `ML-DSA-65-ExportCompat`（**显式可选**） |
 | :--- | :--- | :--- | :--- |
 | **分片分布与确定性筛选** | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 580 - 10^{-3}$（$\tau=39$） | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 690 - 10^{-3}$（$\tau=49$） | $\{-1, 0, 1\}$ 三元（$\eta_{\text{share}}=1$），$\widehat{B}_{\text{spec}} \le 405 - 10^{-3}$（$\tau=49$） |
-| **筛选通过率与支持集最小熵变化** *（1万–2万次 MC；非格攻击界）* | $98.71\%$（$\approx 0.0187\text{ bit}$，2万次 MC） | $98.03\%$（$\approx 0.0287\text{ bit}$，1万次 MC） | $98.72\%$（$\approx 0.0186\text{ bit}$，1万次 MC） |
+| **谱筛选通过率 / 单侧 99% 下限 p / −log₂ p（bit）** *（[G-03 §4](audit/G03_ESTIMATES.zh-CN.md)，各 20,000 次 MC，单方统计估计）* | 98.765% / 0.985709 / 0.02077 | 97.800% / 0.975466 / 0.03584 | 98.680% / 0.984799 / 0.02210 |
 | **标准单方参考基线** *（同口径简化 primal-uSVP/GSA；前导 $0.292\beta$ 启发式，非 NIST 安全等级直接换算）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit 经典 core-SVP，$\eta=2$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） |
 | **单分片、单目标攻击工作量参考** *（两方共谋后剩一个目标，逐方 $T^{(i)}$ 公开时也可针对单个分片；未筛选简化 primal-uSVP/GSA，i.i.d. dual/hybrid 结果和条件化限制见 G-03）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit，仅在该未筛选简化模型下与标准 ML-DSA-44 同值——**不作完整安全性等强声明**） | $\beta_{\text{BKZ}} \approx 566$（~165.3 bit，**较标准 ML-DSA-65 低约 17 bit** / 含 $\log_2(8d)$ ~179.6 bit） | $\beta_{\text{BKZ}} \approx 519$（~151.5 bit，**较标准 ML-DSA-65 低约 31 bit** / 含 $\log_2(8d)$ ~165.8 bit —— **降低强度**） |
+| **单分片 T，MATZOV/GSA 六项最低 log₂(rop)** *（[G-03 §3](audit/G03_ESTIMATES.zh-CN.md)，与上行 Core-SVP 口径不同，不能直接换算）* | 148.044 (bdd) | 186.658 (dual_hybrid) | 172.050 (dual_hybrid) |
 | **仅在全部逐方 $T^{(i)}$ 保密时的聚合秘密参考值** *（同口径 primal-uSVP/GSA，不代表公开 transcript 下的安全主张）* | 3 个 $[-2,2]$ 均匀分片求和（方差 $6$）：**$\beta_{\text{BKZ}} \approx 466$（~136.1 bit，仅在该受限模型下高于标准 ML-DSA-44 +12.3 bit）** | 3 个 $[-2,2]$ 均匀分片求和（方差 $6$，仅在该受限模型下接近标准 $\eta=4$ 方差 $6.67$） | 3 个三元分片求和（方差 $2$）：**$\beta_{\text{BKZ}} \approx 566$（~165.3 bit，仅在该受限模型下较标准低约 17 bit）** |
 | **$\nu$ / 连续拒绝半径 $r$ / 外层半径 $r'$** | $\nu=2$ / $r = 305{,}000$ / $r' = 305{,}192$ | $\nu=6$ / $r = 480{,}000$ / $r' = 480{,}195$ | $\nu=6$ / $r = 470{,}000$ / $r' = 470{,}115$ |
 | **并行槽位数 $K$ / 最大批数 `MaxBatches`** | $K = 32$ / `MaxBatches = 32` | $K = 16$ / `MaxBatches = 32` | $K = 10$ / `MaxBatches = 16` |
@@ -284,6 +285,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 > **未闭合 `V-01` 状态说明**：理想实数模型已对齐，**但有限精度与全 transcript 证明仍未闭合**。上线前仍须完成：(1) PRNG 离散化、Box-Muller 与浮点范数误差进入总查询预算的正式界定；(2) 覆盖已公开/被拒承诺 $w^{(i)}$ 的完整模拟证明（区分被拒承诺不可区分性与后验共享 Hint-MLWE）。
 
 > **G-02 证明义务**　在第 3 批的拟议预算中，`L` 只计不同的开启槽。仅走到 Round 1 的尝试需在 ROM 下单独论证未开启承诺的隐藏性，明确每槽独立 32 字节随机盐、承诺数、预言机查询数和相应损失。QROM 结论需另证。
+
+> [G-02 总预算](SECURITY_PROOF.zh-CN.md)和[G-01 采样验收](audit/G01_SAMPLER.zh-CN.md)均为 Phase A 提案。当前 Round 3 记账和浮点采样器不满足其前提。
 
 ### 7.4 完整 3 轮签名流程
 

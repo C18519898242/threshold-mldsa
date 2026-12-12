@@ -11,7 +11,7 @@ PUBLIC_CORE = {"MLDSA44": (123, 112), "MLDSA65": (182, 165)}
 
 
 def records(path, key):
-    return [json.loads(line[len(key)+1:]) for line in path.read_text().splitlines()
+    return [json.loads(line[len(key)+1:]) for line in path.read_text(encoding="utf-8").splitlines()
             if line.startswith(key + " ")]
 
 
@@ -20,6 +20,15 @@ def one(path, key):
     if len(values) != 1:
         raise ValueError(f"{path}: expected one {key} record")
     return values[0]
+
+
+def same_single_target(a, b):
+    # Across independent runs, only this Sage log cost showed last-bit drift.
+    key = "bdd_mitm_hybrid"
+    left, right = a["lattice"][key], b["lattice"][key]
+    if not isclose(left, right, rel_tol=0, abs_tol=1e-12):
+        return False
+    return dict(a, lattice={**a["lattice"], key: right}) == b
 
 
 def summarize(root, controls):
@@ -73,10 +82,10 @@ def summarize(root, controls):
         for p in PROFILES:
             # Only the sequential work multiplier changes for exposed-T views.
             for view in ("one_corrupt", "zero_transcript"):
-                if summary[p.name+"_"+view] != summary[p.name+"_two_corrupt"]:
+                if not same_single_target(summary[p.name+"_"+view], summary[p.name+"_two_corrupt"]):
                     raise ValueError(f"{p.name}: inconsistent single-share estimates")
         (root/"summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True,
-                                                   allow_nan=False) + "\n")
+                                                   allow_nan=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

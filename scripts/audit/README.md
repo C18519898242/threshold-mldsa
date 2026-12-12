@@ -10,7 +10,7 @@ From the repository root with Python 3.9+ and its standard library, run
 python3 -X utf8 -B scripts/audit/verify.py
 ```
 
-On Windows use `python -X utf8 -B scripts/audit/verify.py`. This reads the checked-in files, checks SHA-256 lists against a fixed set of paths, compares the model to Go constants, rebuilds the summary in a temporary directory, checks the printed costs and evaluates the binomial tail at each confidence limit. It requires neither Sage nor Docker. The checks detect drift. Authenticity depends on the source revision and review of the lock file.
+On Windows use `python -B scripts/audit/verify.py`. All evidence reads and writes specify UTF-8, including under GBK. This reads the checked-in files, checks SHA-256 lists against a fixed set of paths, compares the model to Go constants, rebuilds the summary in a temporary directory, checks the printed costs and evaluates the binomial tail at each confidence limit. It requires neither Sage nor Docker. The checks detect drift. Authenticity depends on the source revision and review of the lock file.
 
 ## Recompute on Linux
 
@@ -36,8 +36,16 @@ The two source archives are verified before extraction. Docker uses the pinned i
 ## Interpreting the files
 
 1. [estimate.py](estimate.py) runs both standard controls before threshold cases. [report.py](report.py) checks eight returned methods, finite costs for the six lattice methods, identical environments, inputs and integer ADPS16 Core-SVP controls. A mismatch stops the run. The published block size is reported separately with its signed difference. [reference.py](reference.py) uses the authors’ classical primal and dual optimizers as an independent comparison.
-2. [screening.py](screening.py) performs a separate 20,000-trial experiment per profile. Each threshold view then gets its own `LWE.estimate` invocation, including views with identical single-share inputs. The final report checks that those estimates agree.
+2. [screening.py](screening.py) performs a separate 20,000-trial experiment per profile. Each threshold view then gets its own `LWE.estimate` invocation, including views with identical single-share inputs. The final report checks that the three exposed views agree. Only `bdd_mitm_hybrid` log₂(rop) permits an absolute difference of 1e-12 across runs. All other summary fields, the minimum method, file hashes and regenerated summary for each bundle still require exact agreement.
 3. Each `raw/*.log` retains combined stdout and stderr. For LWE cases the final `results` line includes all returned fields even when upstream skips a console row. Sage values use its string representation. Numeric `log2_rop` comes from the in-memory cost before printing. A missing finite cost is distinct from a missing method.
 4. [scripts.sha256](results/scripts.sha256) covers the calculation scripts and lock. [SHA256SUMS](results/SHA256SUMS) covers that manifest, the image ID, raw logs and generated summary. The runner writes the final manifest only after successful checks. Keep the entire output directory. The verifier itself is independent of the calculation.
+
+## Evidence history and Phase A
+
+The archived `29ad851` logs and summary remain byte-identical. They were reprocessed after the Windows encoding fix. The manifests identify the current report generator. The old generator and manifests remain in `29ad851`. A separate Linux rerun differed in three `MLDSA65Default` logs (one corrupt, zero transcript and aggregate proxy), confined to MITM hybrid numerical fields. The largest absolute log₂ cost change was 2.274e-13 or less. A literal `diff` can report that drift even when both bundles verify.
+
+Run `python -B -m unittest discover -s scripts/audit -v` from the repository root to exercise offline verification with locale defaults, the narrowly scoped float tolerance and precision bounds.
+
+Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allocation](../../docs/SECURITY_PROOF.md) and [G-01 precision arithmetic](../../docs/audit/G01_SAMPLER.md). This standard-library calculation is outside the G-03 manifest.
 
 The saved analysis uses the public constants at `4b8137e`. Compare like-for-like models using the reports. The block size, Core-SVP exponent, MATZOV work estimate and conditional probability factor answer different questions.
