@@ -22,9 +22,9 @@
 | --- | --- | --- |
 | G-01 | `sign.go` 的 `sampleDrop2Mask`、浮点残差及拒采；`internal/ring` 秘密运算 | 经评审的目标公开输出分布与显式支持集／绝对连续证明 `P_impl << Q_ideal`；精度界及一致的 Renyi 比特／纳特单位；支持平台常量时间分析；实现、诊断测试和版本化签名套件。 |
 | G-02 | `PROTOCOL_SPEC` §7.3、§9 明示完整 transcript 开放 | 双语证明覆盖全部公开轮次、拒绝槽、重试、选槽、中止、静态腐化和精确 ROM/QROM 边界；显式自适应组合与事件概率转换。在 ROM 下论证仅进行到 Round 1 的未开启承诺具有隐藏性，单列查询次数和坏事件损失，另论 QROM。 |
-| G-03 | §3.3 为未筛选简化 primal-uSVP/GSA 估值 | 锁定 estimator／Sage 版本；primal／dual／hybrid、零／一／两方腐化的完整输入与原始输出；条件分布分析区分经验与形式界；说明 SelfTargetMSIS／MSIS 假设。 |
+| G-03 | §3.3 保留简化估值。[锁定环境的 Linux 实测](audit/G03_ESTIMATES.zh-CN.md)覆盖两组对照和 12 个场景 | 复核 primal／dual／hybrid 输入和原始输出、公开表差异、聚合近似、条件分布论证及剩余 SelfTargetMSIS／MSIS 假设。 |
 | G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费。测试 guard 失败、重复／重启会话、非法消息和配额耗尽。验证重用同一 `sessionID` 重启时重新采样掩码，且去重机制仍拒绝已消费的批次。同步双语规格。 |
-| G-05 | `guard.go` 无显式租约 token 或持久化实现 | [方案 A](audit/STAGE1_BATCH3.zh-CN.md) 获有条件接受，P2-1 已修订释放语义。验证旧持有者预留、消费、释放与响应均受限，新持有者独立可用。补充共享持久化事务及宿主恢复、防回滚证据。 |
+| G-05 | `guard.go` 无显式租约 token 或持久化实现 | [方案 A](audit/STAGE1_BATCH3.zh-CN.md) 已通过 P2-1 复审。核验两类 guard 的拟议 `CleanupErr()`。验证旧持有者预留、消费、释放与响应均受限，新持有者独立可用。补充共享持久化事务及宿主恢复、防回滚证据。 |
 | G-06 | `modeb_disabled.go`、`modeb_testing.go`、`errors.go`、`keyshare.go` | **已实现，待审计方确认。** 默认构建已将 Mode B 构造函数隔离在 `//go:build mldsa_testing` 后，并在加载／序列化／签名／派生／导出路径拒绝 `KeyOriginModeBImport`（返回包装 `ErrModeBDisabled` 的 `ErrInvalidMessage`；无 `rootSeed` 的合法 Mode B 派生返回 `ErrMissingRootSeed`；`TestModeB_RejectedInDefaultBuild`）作为防止误用的 API／格式策略（明文防篡改仍依赖宿主 AEAD）。`-tags mldsa_testing` 保留 Mode B + CIRCL 交叉验证，并已核查工作区 `go-mpc-sdk` 与 `mpc-node-api` 尚未导入 `threshold-mldsa`。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race`）；后续 `ErrModeBDisabled` 细分已在本地 Windows Go 1.25.0 复测。 |
 | G-07 | `params.go` 密钥／签名参数耦合；`keyshare.go` v1 profile 查表与保存的 `KeyContext` | 冻结 legacy 字节与样本；明确新套件格式（在 v2 中将 `origin` 纳入经认证的套件／元数据绑定）；根／子／恢复格式的校验边界；同钥配额连续与跨版本累计损失策略；下文规定的 `nu`／筛选重叠绑定与混跑策略／测试。`MLDSAXK1` 缺少重算根上下文所需钱包／chain code。 |
 | G-08 | 纯库把认证传输、AEAD 和持久状态交给宿主 | [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md) 记录必要契约；后续验证身份绑定、需要时的全帧签名、防回滚及运行告警／隔离。 |
@@ -40,8 +40,8 @@ G-07 还要求 `KeyParameterHash` 与 `SignParameterHash` 都绑定 `nu`，并�
 
 1. 建立本次源码／证据基线及双语威胁／范围文档；修正依赖公开值暴露条件的表格措辞，不改估值数值。
 2. 为隔离／fuzz 形成具体补丁计划并审阅；保留默认 DKG／签名覆盖与带标签 Mode B CIRCL 对拍；完整私钥导出策略不等同于单方可恢复私钥的主张。
-3. [第 3 批设计](audit/STAGE1_BATCH3.zh-CN.md) 已完成首轮评审。实现前按[评审记录](audit/BATCH3_REVIEW.zh-CN.md)和[验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)复核修订项，进度见 §6。
-4. 建立可复现 estimator 模型及采样器／证明设计，供 Phase A 密码学评审；不能把不可运行的估值或未解决引理标成完成。
+3. [第 3 批设计](audit/STAGE1_BATCH3.zh-CN.md) 已通过复审。实现前按[评审记录](audit/BATCH3_REVIEW.zh-CN.md)和[验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)复核修订项，进度见 §6。
+4. 复核 G-03 估值模型，继续准备采样器和证明设计供 Phase A 评审。单独记录模型局限和未解决引理。
 5. 实现经评审设计，验证所有启用构建组合；开放义务具备闭合证据后再冻结 Phase B 交付包。
 
 ## 5. 复现命令与缺失目标
@@ -63,13 +63,13 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `fuzz_test.go` 中已实现的原生 fuzz 目标：`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`。在隔离环境中逐个用有界命令 `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` 执行。解析器 round trip 只对接受的规范输入执行；状态机 fuzz 必须检查失败状态不变量（中止／结束状态、租约释放与原始底层缓冲区清零），不能仅检查无 panic。
 
-`scripts/audit/` 格估值、采样分布与计时测试尚不存在，其精确复现命令必须随实现交付。
+[G-03 Linux 命令](../scripts/audit/README.md)覆盖完整复算和离线证据校验。谱筛选估计针对建钥。G-01 签名采样器的分布和计时测试另行交付。
 
 ## 6. 执行状态
 
 ### 2026-12-12 进度
 
-本批开始时 `audit-prep` 指向 `4154e3e`，比同指 `27d0057` 的本地 `main` 和 `dev` 多 6 个提交，工作区干净。下表按该源码快照及第 3 批文档更新。状态用于安排工作，G 项的正式结论仍以 §3 的闭合证据和评审记录为准。
+阶段 1 第 3 批从 `audit-prep` 的 `4154e3e` 开始。阶段 2 以通过复审的 `4b8137e` 为源码基线。各项正式闭合仍以 §3 的证据和评审记录为准。
 
 | 工作项 | 当前状态 | 下一步或验收依据 |
 | --- | --- | --- |
@@ -79,15 +79,17 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | G-09 五个原生 Fuzz 目标及 CI | 已实现，待审计确认 | 更新签名状态机后重测 |
 | G-11 私钥导出安全边界 | 已实现，待审计确认 | 核对离线恢复限制 |
 | **G-04 Round 2 配额前移** | **设计获接受，未实现** | 验证公开前记账、中止不退还及重启去重 |
-| **G-05 SessionGuard 租约** | **设计有条件接受，未实现** | P2-1 已修订，按 G05-06 验证释放失败单独报告且保留有效签名 |
+| **G-05 SessionGuard 租约** | **P2-1 复审通过，未实现** | 按 G05-06 验证 `CleanupErr()` 及释放失败后仍保留有效签名 |
 | **G-07 新旧密钥套件兼容** | **设计获接受，未实现** | 公开向量已复核，新增根来源绑定、v0.5 二进制样本与迁移仍待验证 |
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
-| G-03 格攻击建模 | 尚未开展完整估值 | 锁定 estimator 与 Sage，留存输入和原始输出 |
+| G-03 格攻击建模 | [基线估值已运行](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核标准对照、公开目标、聚合近似与条件概率界 |
 | G-01 V-01 定点采样器 | 尚未实现 | Phase A 评审目标分布、精度界和常量时间设计 |
 | G-02 完整安全归约 | 尚未完成 | 补齐双语 transcript 证明及跨版本损失分析 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
+
+`7a79762..4b8137e` 复审确认六项修订均已到位。`4b8137e` 的 [Linux CI 48930673859](https://github.com/C18519898242/threshold-mldsa/actions/runs/48930673859) 已通过格式检查、双构建 vet 和 race、五个 fuzz 冒烟及 benchmark 冒烟。G-03 另有本地 Linux 运行证据。
 
 ### 阶段 1 第 2 批验证记录
 

@@ -1,0 +1,43 @@
+# G-03 reproducible estimates
+
+[中文报告](../../docs/audit/G03_ESTIMATES.zh-CN.md) · [English report](../../docs/audit/G03_ESTIMATES.md) · [Input mapping](models.py) · [Lock file](g03.lock) · [Full logs](results/raw) · [Summary](results/summary.json)
+
+## Inspect the saved run
+
+From the repository root with Python 3.9+ and its standard library, run
+
+```sh
+python3 -X utf8 -B scripts/audit/verify.py
+```
+
+On Windows use `python -X utf8 -B scripts/audit/verify.py`. This reads the checked-in files, checks SHA-256 lists against a fixed set of paths, compares the model to Go constants, rebuilds the summary in a temporary directory, checks the printed costs and evaluates the binomial tail at each confidence limit. It requires neither Sage nor Docker. The checks detect drift. Authenticity depends on the source revision and review of the lock file.
+
+## Recompute on Linux
+
+Use Bash 4+, GNU coreutils and tar, Python 3.9+, curl, and a Linux amd64 Docker engine. The recorded run used Ubuntu 24.04 in WSL2, Docker Engine 29.1.5, Sage 10.6 and Python 3.12.5 inside the container. Allow space for the Sage image. The runner groups six estimates at a time alongside up to two independent references. Each container is capped at two CPUs, 3 GiB, 160 processes and 1,200 seconds. Use a dedicated machine with capacity for these jobs.
+
+Choose a fresh output path. The first command fetches only the pinned public sources and image, then computes offline. The second checks the new directory.
+
+```sh
+bash scripts/audit/run.sh --fetch /tmp/g03-first
+python3 -X utf8 -B scripts/audit/verify.py /tmp/g03-first
+```
+
+With those artifacts cached, omit `--fetch` for a fully offline rerun. An optional second path selects the archive cache (default `$HOME/.cache/threshold-mldsa-g03`). Docker must already have the image by digest.
+
+```sh
+bash scripts/audit/run.sh /tmp/g03-repeat
+python3 -X utf8 -B scripts/audit/verify.py /tmp/g03-repeat
+diff -u scripts/audit/results/summary.json /tmp/g03-repeat/summary.json
+```
+
+The two source archives are verified before extraction. Docker uses the pinned index, platform and image ID. The lock also records the platform manifest. The container has no network, a read-only root and read-only source mounts, and a temporary filesystem for Sage. Only public parameters enter the computation. No Go binaries, service credentials, keys or transcripts are required.
+
+## Interpreting the files
+
+1. [estimate.py](estimate.py) runs both standard controls before threshold cases. [report.py](report.py) checks eight returned methods, finite costs for the six lattice methods, identical environments, inputs and integer ADPS16 Core-SVP controls. A mismatch stops the run. The published block size is reported separately with its signed difference. [reference.py](reference.py) uses the authors’ classical primal and dual optimizers as an independent comparison.
+2. [screening.py](screening.py) performs a separate 20,000-trial experiment per profile. Each threshold view then gets its own `LWE.estimate` invocation, including views with identical single-share inputs. The final report checks that those estimates agree.
+3. Each `raw/*.log` retains combined stdout and stderr. For LWE cases the final `results` line includes all returned fields even when upstream skips a console row. Sage values use its string representation. Numeric `log2_rop` comes from the in-memory cost before printing. A missing finite cost is distinct from a missing method.
+4. [scripts.sha256](results/scripts.sha256) covers the calculation scripts and lock. [SHA256SUMS](results/SHA256SUMS) covers that manifest, the image ID, raw logs and generated summary. The runner writes the final manifest only after successful checks. Keep the entire output directory. The verifier itself is independent of the calculation.
+
+The saved analysis uses the public constants at `4b8137e`. Compare like-for-like models using the reports. The block size, Core-SVP exponent, MATZOV work estimate and conditional probability factor answer different questions.

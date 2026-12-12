@@ -129,6 +129,8 @@
 
 ### 3.3 `ML-DSA-44` 与 `ML-DSA-65` 已验算参数配置与谱筛选规则（`R2-01`）
 
+> [G-03 估值和原始输出](audit/G03_ESTIMATES.zh-CN.md)将下表简化值与固定版本的 i.i.d. 模型对照，分别列出标准参数、公开单分片目标和假设隐藏逐方公开值时的聚合近似。筛选论证给出特定前提下的事件概率界。
+
 #### 修正后的 $X^n+1$ 本原根与确定性 Parseval 谱筛选（`R2-01` 修复）
 取 $X^n + 1 = 0$（$n=256$）的 $n$ 个精确复根：
 $$\zeta_j = e^{i\pi(2j+1)/n}, \qquad j = 0, \dots, n-1 \qquad (\zeta_j^n = e^{i\pi(2j+1)} = -1)$$
@@ -153,7 +155,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 | **分片分布与确定性筛选** | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 580 - 10^{-3}$（$\tau=39$） | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 690 - 10^{-3}$（$\tau=49$） | $\{-1, 0, 1\}$ 三元（$\eta_{\text{share}}=1$），$\widehat{B}_{\text{spec}} \le 405 - 10^{-3}$（$\tau=49$） |
 | **筛选通过率与支持集最小熵变化** *（1万–2万次 MC；非格攻击界）* | $98.71\%$（$\approx 0.0187\text{ bit}$，2万次 MC） | $98.03\%$（$\approx 0.0287\text{ bit}$，1万次 MC） | $98.72\%$（$\approx 0.0186\text{ bit}$，1万次 MC） |
 | **标准单方参考基线** *（同口径简化 primal-uSVP/GSA；前导 $0.292\beta$ 启发式，非 NIST 安全等级直接换算）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit 经典 core-SVP，$\eta=2$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） |
-| **单分片、单目标攻击工作量参考** *（两方共谋后剩一个目标，逐方 $T^{(i)}$ 公开时也可针对单个分片；未筛选简化 primal-uSVP/GSA，dual/hybrid 与条件分布估值仍待完成）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit，仅在该未筛选简化模型下与标准 ML-DSA-44 同值——**不作完整安全性等强声明**） | $\beta_{\text{BKZ}} \approx 566$（~165.3 bit，**较标准 ML-DSA-65 低约 17 bit** / 含 $\log_2(8d)$ ~179.6 bit） | $\beta_{\text{BKZ}} \approx 519$（~151.5 bit，**较标准 ML-DSA-65 低约 31 bit** / 含 $\log_2(8d)$ ~165.8 bit —— **降低强度**） |
+| **单分片、单目标攻击工作量参考** *（两方共谋后剩一个目标，逐方 $T^{(i)}$ 公开时也可针对单个分片；未筛选简化 primal-uSVP/GSA，i.i.d. dual/hybrid 结果和条件化限制见 G-03）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit，仅在该未筛选简化模型下与标准 ML-DSA-44 同值——**不作完整安全性等强声明**） | $\beta_{\text{BKZ}} \approx 566$（~165.3 bit，**较标准 ML-DSA-65 低约 17 bit** / 含 $\log_2(8d)$ ~179.6 bit） | $\beta_{\text{BKZ}} \approx 519$（~151.5 bit，**较标准 ML-DSA-65 低约 31 bit** / 含 $\log_2(8d)$ ~165.8 bit —— **降低强度**） |
 | **仅在全部逐方 $T^{(i)}$ 保密时的聚合秘密参考值** *（同口径 primal-uSVP/GSA，不代表公开 transcript 下的安全主张）* | 3 个 $[-2,2]$ 均匀分片求和（方差 $6$）：**$\beta_{\text{BKZ}} \approx 466$（~136.1 bit，仅在该受限模型下高于标准 ML-DSA-44 +12.3 bit）** | 3 个 $[-2,2]$ 均匀分片求和（方差 $6$，仅在该受限模型下接近标准 $\eta=4$ 方差 $6.67$） | 3 个三元分片求和（方差 $2$）：**$\beta_{\text{BKZ}} \approx 566$（~165.3 bit，仅在该受限模型下较标准低约 17 bit）** |
 | **$\nu$ / 连续拒绝半径 $r$ / 外层半径 $r'$** | $\nu=2$ / $r = 305{,}000$ / $r' = 305{,}192$ | $\nu=6$ / $r = 480{,}000$ / $r' = 480{,}195$ | $\nu=6$ / $r = 470{,}000$ / $r' = 470{,}115$ |
 | **并行槽位数 $K$ / 最大批数 `MaxBatches`** | $K = 32$ / `MaxBatches = 32` | $K = 16$ / `MaxBatches = 32` | $K = 10$ / `MaxBatches = 16` |
@@ -170,7 +172,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 > **统一球冠与预算计算规则（`44-P2-04`）**：各档位严格按 $\phi_{\min} = \frac{2 r B_{\max}}{r'^2 - r^2 - B_{\max}^2}$ 计算引理等号点，再向上取整到 3 位小数 $\phi = \lceil 10^3 \phi_{\min} \rceil / 10^3$ 以确保 $r'^2 \ge r^2 + B_{\max}^2 + \frac{2 r B_{\max}}{\phi}$ 成立；随后在同一保守 $\phi$ 下计算 $\epsilon = \frac{1}{2} I_{1 - 1/\phi^2}\!\left(\frac{D+1}{2}, \frac{1}{2}\right)$ 及 $L \log_2(1 + \epsilon/(M-1))$、$L \cdot \frac{3M-2}{M-1} \cdot \frac{2\epsilon}{1-\epsilon}$，全部按保守方向（向 0）外取保留 1 位小数。
 >
 > **档位设计说明与安全强度警示（`OP-P1-B` + `ML-DSA-44` + `44-P2-03`）**：
-> - **`ML-DSA-44` 仅设单一主配置**：标准 `ML-DSA-44` 的 $\eta = 2$，即使三方采 $\{-1,0,1\}$ 求和仍落入 $[-3,3] > 2$，既无法打包标准 2560B 私钥又会把 2 方共谋强度降至 $\beta_{\text{BKZ}} \approx 387$（~113.0 bit）。因此 **`ML-DSA-44` 仅启用 `MLDSA44`（$\eta_{\text{share}} = 2$）**。在未筛选秘密的同口径简化 primal-uSVP/GSA 估算中，2 方共谋后剩余实例与标准 ML-DSA-44 得到相同 $\beta \approx 424$（~123.8 bit 前导 core-SVP，非 NIST 安全等级直接换算）；筛选后分布、dual/hybrid 攻击及完整 transcript 下的总体安全强度尚待评估（§9），当前不作完整安全性零降级声明。
+> - **`ML-DSA-44` 仅设单一主配置**：标准 `ML-DSA-44` 的 $\eta = 2$，即使三方采 $\{-1,0,1\}$ 求和仍落入 $[-3,3] > 2$，既无法打包标准 2560B 私钥又会把 2 方共谋强度降至 $\beta_{\text{BKZ}} \approx 387$（~113.0 bit）。因此 **`ML-DSA-44` 仅启用 `MLDSA44`（$\eta_{\text{share}} = 2$）**。在未筛选秘密的同口径简化 primal-uSVP/GSA 估算中，2 方共谋后剩余实例与标准 ML-DSA-44 得到相同 $\beta \approx 424$（~123.8 bit 前导 core-SVP，非 NIST 安全等级直接换算）；筛选后分布及完整 transcript 下的总体安全强度尚待评估（§9），当前不作完整安全性零降级声明。
 > - **`ML-DSA-65` 双配置**：两套 3-of-3 配置均不等价于标准单方 ML-DSA-65（$\eta=4, \beta_{\text{BKZ}} \approx 624, \sim 182.2\text{ bit}$）。`ML-DSA-65-ExportCompat`（$\eta_{\text{share}}=1$）的 ~165.3 bit 仅为全部逐方 $T^{(i)}$ 保密时的聚合秘密参考值；在 `PartyPublicT` 公开时，未筛选单分片单目标参考为 ~151.5 bit（也是两方共谋后剩余目标的参考值）。这些是简化攻击工作量估值，不是经证明的安全下限。`ExportCompat` 仅用于显式选择的测试与迁移场景，主配置仍为 `ML-DSA-65-Default`；Mode B 不得迁移真实生产资产私钥（§2.3）。
 
 ---
@@ -463,5 +465,5 @@ type SignSession interface {
 **上线前仍须闭合的正式义务**（不阻塞 `v0.5` 合成原型编码，但阻塞任何生产安全声明）：
 1. 有限精度 `float64` / 定点数采样与范数舍入误差正式证明，及常量时间采样升级（`V-01`）；
 2. 覆盖已公开/被拒承诺 $w$ 的完整 transcript 安全归约证明；
-3. 固定版本 `lattice-estimator` 对筛选后秘密分布的 primal/dual/hybrid 全攻击评估——显式覆盖 **`ML-DSA-44`**（$\eta_{\text{share}} = 2, \widehat{B}_{\text{spec}} \le 580 - 10^{-3}$）与 **`ML-DSA-65`**（$\eta_{\text{share}} \in \{1, 2\}, \widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$）的 hybrid 与 dual 攻击；
+3. 复核 [G-03](audit/G03_ESTIMATES.zh-CN.md)，论证 i.i.d. primal/dual/hybrid 估值向筛选后分布的适用范围，显式覆盖 **`ML-DSA-44`**（$\eta_{\text{share}} = 2, \widehat{B}_{\text{spec}} \le 580 - 10^{-3}$）与 **`ML-DSA-65`**（$\eta_{\text{share}} \in \{1, 2\}, \widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$）的 hybrid 与 dual 攻击；
 4. 宿主持久化不可回滚 `Consumed` 与 `Q_sign` 配额屏障（`ErrQuotaExhausted`，由持久化 `SessionGuard` 实现）端到端实现与审计、具体 DoS 告警隔离策略（诚实基线 `p_fail_model(32)`：ML-DSA-44 约 `2.89e-5`、ML-DSA-65-Default 约 `3.17e-5`，**连续 $N = 2$ 或 $3$ 次 `ErrMaxBatchesExhausted` 或 `"z1_inf"` / `"z2_corr"` `SuspectEvidence` 异常即告警并隔离该参与方组合**），以及需要第三方仲裁可转移证据时的 Round 1/2/3 全帧签名。

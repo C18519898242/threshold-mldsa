@@ -4,6 +4,10 @@
 
 **2026-12-12 · Project review of `4154e3e..7a79762` · No stage 2 blockers.** The reviewer accepted the G-04 opening budget and G-07 signing context. G-05 received conditional acceptance with a required P2-1 revision before implementation. The changes below follow that review. Implementation and acceptance evidence remain pending for all three items.
 
+**Second review of `7a79762..4b8137e`.** The project reviewer confirmed P2-1 and P3-1 through P3-5. Stage 2 starts with [G-03](G03_ESTIMATES.md). [Linux CI 48930673859](https://github.com/C18519898242/threshold-mldsa/actions/runs/48930673859) passed on `4b8137e`. It exercised the existing implementation. The batch 3 cases still await execution.
+
+This revision addresses two nonblocking comments. G-07 spells out why `rootOrigin` is fixed at 1 today and AEAD must still authenticate origin. G-05 proposes a read-only `CleanupErr()` for both in-memory guards and host adapters. G05-06 covers repeated reads. Batch 32 in G05-02 has index 31.
+
 ## Disposition of findings
 
 | ID | Decision | Acceptance evidence |

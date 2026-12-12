@@ -1,0 +1,306 @@
+{
+  "MLDSA44_one_corrupt": {
+    "cheapest": "bdd",
+    "core_beta": 424,
+    "core_log2_rop": 123.80799999999999,
+    "delta": 0,
+    "lattice": {
+      "bdd": 148.04388715777068,
+      "bdd_hybrid": 148.04602587623594,
+      "bdd_mitm_hybrid": 264.32230982116704,
+      "dual": 154.0589529977152,
+      "dual_hybrid": 148.4584611940423,
+      "usvp": 150.18659117563982
+    },
+    "reference": 424
+  },
+  "MLDSA44_two_corrupt": {
+    "cheapest": "bdd",
+    "core_beta": 424,
+    "core_log2_rop": 123.80799999999999,
+    "delta": 0,
+    "lattice": {
+      "bdd": 148.04388715777068,
+      "bdd_hybrid": 148.04602587623594,
+      "bdd_mitm_hybrid": 264.32230982116704,
+      "dual": 154.0589529977152,
+      "dual_hybrid": 148.4584611940423,
+      "usvp": 150.18659117563982
+    },
+    "reference": 424
+  },
+  "MLDSA44_zero_pk_only_proxy": {
+    "cheapest": "bdd",
+    "core_beta": 466,
+    "core_log2_rop": 136.072,
+    "delta": null,
+    "lattice": {
+      "bdd": 159.5381915600881,
+      "bdd_hybrid": 159.5398394046105,
+      "bdd_mitm_hybrid": 333.8268860582071,
+      "dual": 166.2269644990741,
+      "dual_hybrid": 160.48895606637697,
+      "usvp": 161.8532449045613
+    },
+    "reference": null
+  },
+  "MLDSA44_zero_transcript": {
+    "cheapest": "bdd",
+    "core_beta": 424,
+    "core_log2_rop": 123.80799999999999,
+    "delta": 0,
+    "lattice": {
+      "bdd": 148.04388715777068,
+      "bdd_hybrid": 148.04602587623594,
+      "bdd_mitm_hybrid": 264.32230982116704,
+      "dual": 154.0589529977152,
+      "dual_hybrid": 148.4584611940423,
+      "usvp": 150.18659117563982
+    },
+    "reference": 424
+  },
+  "MLDSA65Default_one_corrupt": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 566,
+    "core_log2_rop": 165.272,
+    "delta": 0,
+    "lattice": {
+      "bdd": 187.68345463888883,
+      "bdd_hybrid": 187.69955335952733,
+      "bdd_mitm_hybrid": 342.6261559390927,
+      "dual": 194.9713006540232,
+      "dual_hybrid": 186.65788049504195,
+      "usvp": 190.00356000844164
+    },
+    "reference": 566
+  },
+  "MLDSA65Default_two_corrupt": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 566,
+    "core_log2_rop": 165.272,
+    "delta": 0,
+    "lattice": {
+      "bdd": 187.68345463888883,
+      "bdd_hybrid": 187.69955335952733,
+      "bdd_mitm_hybrid": 342.6261559390927,
+      "dual": 194.9713006540232,
+      "dual_hybrid": 186.65788049504195,
+      "usvp": 190.00356000844164
+    },
+    "reference": 566
+  },
+  "MLDSA65Default_zero_pk_only_proxy": {
+    "cheapest": "bdd",
+    "core_beta": 619,
+    "core_log2_rop": 180.748,
+    "delta": null,
+    "lattice": {
+      "bdd": 202.27752959023772,
+      "bdd_hybrid": 202.29610616541953,
+      "bdd_mitm_hybrid": 460.24888372811427,
+      "dual": 210.35350356540147,
+      "dual_hybrid": 202.43378961703917,
+      "usvp": 204.7941536387935
+    },
+    "reference": null
+  },
+  "MLDSA65Default_zero_transcript": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 566,
+    "core_log2_rop": 165.272,
+    "delta": 0,
+    "lattice": {
+      "bdd": 187.68345463888883,
+      "bdd_hybrid": 187.69955335952733,
+      "bdd_mitm_hybrid": 342.6261559390927,
+      "dual": 194.9713006540232,
+      "dual_hybrid": 186.65788049504195,
+      "usvp": 190.00356000844164
+    },
+    "reference": 566
+  },
+  "MLDSA65ExportCompat_one_corrupt": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 519,
+    "core_log2_rop": 151.548,
+    "delta": 0,
+    "lattice": {
+      "bdd": 174.64471918328692,
+      "bdd_hybrid": 174.6669008093016,
+      "bdd_mitm_hybrid": 257.9157425061876,
+      "dual": 181.32112274198846,
+      "dual_hybrid": 172.05007008280162,
+      "usvp": 176.87202656347532
+    },
+    "reference": 519
+  },
+  "MLDSA65ExportCompat_two_corrupt": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 519,
+    "core_log2_rop": 151.548,
+    "delta": 0,
+    "lattice": {
+      "bdd": 174.64471918328692,
+      "bdd_hybrid": 174.6669008093016,
+      "bdd_mitm_hybrid": 257.9157425061876,
+      "dual": 181.32112274198846,
+      "dual_hybrid": 172.05007008280162,
+      "usvp": 176.87202656347532
+    },
+    "reference": 519
+  },
+  "MLDSA65ExportCompat_zero_pk_only_proxy": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 566,
+    "core_log2_rop": 165.272,
+    "delta": null,
+    "lattice": {
+      "bdd": 187.68345463888883,
+      "bdd_hybrid": 187.69955335952733,
+      "bdd_mitm_hybrid": 414.64426914771514,
+      "dual": 194.9713006540232,
+      "dual_hybrid": 186.65788049504195,
+      "usvp": 190.00356000844164
+    },
+    "reference": null
+  },
+  "MLDSA65ExportCompat_zero_transcript": {
+    "cheapest": "dual_hybrid",
+    "core_beta": 519,
+    "core_log2_rop": 151.548,
+    "delta": 0,
+    "lattice": {
+      "bdd": 174.64471918328692,
+      "bdd_hybrid": 174.6669008093016,
+      "bdd_mitm_hybrid": 257.9157425061876,
+      "dual": 181.32112274198846,
+      "dual_hybrid": 172.05007008280162,
+      "usvp": 176.87202656347532
+    },
+    "reference": 519
+  },
+  "control_MLDSA44": {
+    "cheapest": "bdd",
+    "core_beta": 424,
+    "core_log2_rop": 123.80799999999999,
+    "crystals_classical": [
+      {
+        "beta": 424,
+        "log2_cost": 124.01205015288505,
+        "m": 977,
+        "name": "MLDSA44",
+        "route": "primal",
+        "table_beta": 423
+      },
+      {
+        "beta": 422,
+        "log2_cost": 123.4270876521639,
+        "m": 1014,
+        "name": "MLDSA44",
+        "route": "dual",
+        "table_beta": 423
+      }
+    ],
+    "delta": 1,
+    "integer_core_costs": [
+      123,
+      112
+    ],
+    "lattice": {
+      "bdd": 148.04388715777068,
+      "bdd_hybrid": 148.04602587623594,
+      "bdd_mitm_hybrid": 264.32230982116704,
+      "dual": 154.0589529977152,
+      "dual_hybrid": 148.4584611940423,
+      "usvp": 150.18659117563982
+    },
+    "reference": 423
+  },
+  "control_MLDSA65": {
+    "cheapest": "bdd",
+    "core_beta": 624,
+    "core_log2_rop": 182.208,
+    "crystals_classical": [
+      {
+        "beta": 624,
+        "log2_cost": 182.50830022500065,
+        "m": 1319,
+        "name": "MLDSA65",
+        "route": "primal",
+        "table_beta": 624
+      },
+      {
+        "beta": 622,
+        "log2_cost": 181.92333772427952,
+        "m": 1286,
+        "name": "MLDSA65",
+        "route": "dual",
+        "table_beta": 624
+      }
+    ],
+    "delta": 0,
+    "integer_core_costs": [
+      182,
+      165
+    ],
+    "lattice": {
+      "bdd": 203.7665591450464,
+      "bdd_hybrid": 203.78256529105408,
+      "bdd_mitm_hybrid": 441.35599647827075,
+      "dual": 212.08217818359788,
+      "dual_hybrid": 204.00032725938235,
+      "usvp": 206.20842709085073
+    },
+    "reference": 624
+  },
+  "environment": {
+    "estimator": "67e4e7d7f658b572128c22698a0fb6226e1e8358",
+    "image": "sagemath/sagemath@sha256:19995db6194f4a4bab18ce9a88556fd15b9ed5e916b4504fefe618a7796ddbdb",
+    "python": "3.12.5 (main, Apr  1 2025, 01:06:51) [GCC 11.4.0]",
+    "sage": "10.6"
+  },
+  "screening": [
+    {
+      "closest_to_threshold": 0.09563607391976348,
+      "conditional_bits_at_lower": [
+        0.020766195713068775,
+        0.04153239142613755,
+        0.06229858713920633
+      ],
+      "lower_99": 0.9857090687786836,
+      "passed": 19753,
+      "profile": "MLDSA44",
+      "rate": 0.98765,
+      "seed": 204000,
+      "trials": 20000
+    },
+    {
+      "closest_to_threshold": 0.14458188064907063,
+      "conditional_bits_at_lower": [
+        0.03583691236974314,
+        0.07167382473948627,
+        0.10751073710922941
+      ],
+      "lower_99": 0.975465725580371,
+      "passed": 19560,
+      "profile": "MLDSA65Default",
+      "rate": 0.978,
+      "seed": 204001,
+      "trials": 20000
+    },
+    {
+      "closest_to_threshold": 0.058093002146620165,
+      "conditional_bits_at_lower": [
+        0.022099263992701075,
+        0.04419852798540215,
+        0.06629779197810323
+      ],
+      "lower_99": 0.9847986819277246,
+      "passed": 19736,
+      "profile": "MLDSA65ExportCompat",
+      "rate": 0.9868,
+      "seed": 204002,
+      "trials": 20000
+    }
+  ]
+}

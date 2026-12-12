@@ -1,0 +1,4 @@
+numpy 2.2.3 scipy 1.15.2 PCG64
+screening {"closest_to_threshold": 0.09563607391976348, "conditional_bits_at_lower": [0.020766195713068775, 0.04153239142613755, 0.06229858713920633], "lower_99": 0.9857090687786836, "passed": 19753, "profile": "MLDSA44", "rate": 0.98765, "seed": 204000, "trials": 20000}
+screening {"closest_to_threshold": 0.14458188064907063, "conditional_bits_at_lower": [0.03583691236974314, 0.07167382473948627, 0.10751073710922941], "lower_99": 0.975465725580371, "passed": 19560, "profile": "MLDSA65Default", "rate": 0.978, "seed": 204001, "trials": 20000}
+screening {"closest_to_threshold": 0.058093002146620165, "conditional_bits_at_lower": [0.022099263992701075, 0.04419852798540215, 0.06629779197810323], "lower_99": 0.9847986819277246, "passed": 19736, "profile": "MLDSA65ExportCompat", "rate": 0.9868, "seed": 204002, "trials": 20000}

@@ -1,0 +1,8 @@
+CRYSTALS revision 75c26949a902ca297b181375bfb7cfaf22cce784
+MLDSA65 {'N': 256, 'ell': 5, 'k': 6, 'eta': 4, 'q': 8380417}
+Primal attacks uses block-size 624 and 1319 samples; dim d=2600
+reference {"name": "MLDSA65", "route": "primal", "table_beta": 624, "m": 1319, "beta": 624, "log2_cost": 182.50830022500065}
+Dual attacks uses block-size 622 and 1286 samples; dim d=2566
+shortest vector used has length l=4885651.35, q=8380417, `l<q'= 1
+log2(epsilon) = -64.52, log2 nvector per run 129.08
+reference {"name": "MLDSA65", "route": "dual", "table_beta": 624, "m": 1286, "beta": 622, "log2_cost": 181.92333772427952}

@@ -22,9 +22,9 @@ The rows below are engineering/proof obligations, not independently validated vu
 | --- | --- | --- |
 | G-01 | `sign.go`: `sampleDrop2Mask`, floating-point residuals and rejection; `internal/ring` secret arithmetic | Reviewed target-output distribution and explicit support/absolute-continuity proof `P_impl << Q_ideal`; precision bounds with consistent Renyi bits/nats units; supported-platform constant-time analysis; implementation and diagnostic tests; versioned sign suite. |
 | G-02 | `PROTOCOL_SPEC` §7.3 and §9 leave full transcript open | Bilingual proof covering all public rounds, rejected slots, retries, slot selection, aborts, static corruption and exact ROM/QROM scope; explicit adaptive composition and event-probability conversion. Establish ROM hiding for unopened Round 1-only commitments, account for query counts and bad-event losses separately and treat QROM independently. |
-| G-03 | §3.3 uses simplified unconditioned primal-uSVP/GSA estimates | Pinned estimator/Sage versions; complete model inputs and raw outputs for primal/dual/hybrid and zero/one/two corruption; conditioned-distribution argument with empirical and formal bounds separated; SelfTargetMSIS/MSIS assumptions. |
+| G-03 | §3.3 retains the simplified estimates. [Pinned Linux run](audit/G03_ESTIMATES.md) covers 2 controls and 12 cases | Review primal/dual/hybrid inputs and raw outputs, the public-table comparison, aggregate approximation, conditioning argument and residual SelfTargetMSIS/MSIS assumptions. |
 | G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
-| G-05 | `guard.go`: no explicit lease token or persistent implementation | [Option A](audit/STAGE1_BATCH3.md) received conditional acceptance. P2-1 revises release semantics. Test stale-holder reserve, consume, release and response checks and new-owner isolation. Document shared durable transactions and obtain host restore and rollback evidence. |
+| G-05 | `guard.go`: no explicit lease token or persistent implementation | [Option A](audit/STAGE1_BATCH3.md) passed review after P2-1. Check the proposed `CleanupErr()` on both guard types. Test stale-holder reserve, consume, release and response checks and new-owner isolation. Document shared durable transactions and obtain host restore and rollback evidence. |
 | G-06 | `modeb_disabled.go`, `modeb_testing.go`, `errors.go`, `keyshare.go` | **Implemented; pending auditor sign-off.** Default build isolates Mode B constructors behind `//go:build mldsa_testing` and rejects `KeyOriginModeBImport` across unmarshal/marshal/sign/derive/export (`ErrModeBDisabled` wrapping `ErrInvalidMessage`; `ErrMissingRootSeed` for valid Mode B derivation without `rootSeed`; `TestModeB_RejectedInDefaultBuild`) as an API/format misuse policy (plaintext tamper protection relies on host AEAD). `-tags mldsa_testing` preserves Mode B + CIRCL cross-checks. Workspace check confirmed `go-mpc-sdk` and `mpc-node-api` do not yet import `threshold-mldsa`. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race`); follow-up `ErrModeBDisabled` refinement verified locally on Windows Go 1.25.0. |
 | G-07 | `params.go`: key/sign parameter coupling; `keyshare.go`: v1 profile lookup and saved `KeyContext` | Freeze legacy bytes and fixtures; explicit new suite format (binding `origin` into authenticated suite/metadata in v2); root/child/recovery validation boundary; same-key quota continuity and cumulative cross-version loss policy; overlapping `nu`/screening binding and mixed-version policy/tests specified below. `MLDSAXK1` lacks wallet/chain code needed to recompute root context. |
 | G-08 | Pure library delegates authenticated transport, AEAD and persistent state to hosts | [THREAT_MODEL.md](THREAT_MODEL.md) records required contracts; later integration evidence for identity binding, full-frame signatures where needed, anti-rollback and operational alert/quarantine. |
@@ -40,8 +40,8 @@ G-07 additionally requires `nu` in both `KeyParameterHash` and `SignParameterHas
 
 1. Establish this source/evidence baseline and bilingual threat/scope documents; correct misleading exposure-dependent table labels without changing numerical estimates.
 2. Produce and review a concrete isolation/fuzz patch plan. Preserve default DKG/signing coverage and tagged Mode B CIRCL coverage; keep full-key export policy separate from a claim that one party can reconstruct a key.
-3. The [batch 3 design](audit/STAGE1_BATCH3.md) completed its first review. Check the revisions against the [review record](audit/BATCH3_REVIEW.md) and [acceptance plan](audit/BATCH3_TEST_PLAN.md) before implementation. See §6.
-4. Build the reproducible estimator models and sampler/proof design for Phase A cryptographic review. Do not label unavailable runs or unresolved lemmas as complete.
+3. The [batch 3 design](audit/STAGE1_BATCH3.md) passed its second review. Check the revisions against the [review record](audit/BATCH3_REVIEW.md) and [acceptance plan](audit/BATCH3_TEST_PLAN.md) before implementation. See §6.
+4. Review the G-03 models, then the sampler and proof designs for Phase A. Track unsupported models and open lemmas separately.
 5. Implement the reviewed design, verify the complete enabled-build matrix, and freeze the Phase B package only after open obligations have closure evidence.
 
 ## 5. Reproduction commands and missing targets
@@ -63,13 +63,13 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, and `FuzzSignStateMachine`. Invoke each target separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` inside the isolated environment. Parser round trips run only on accepted canonical input; state-machine fuzzing verifies failure-state invariants (aborted/done state, lease release, and zeroized original backing buffers).
 
-`scripts/audit/` estimator commands, sampler distribution tests and timing tests do not exist yet. Their exact reproducible commands must accompany their implementations.
+[Linux G-03 commands](../scripts/audit/README.md) include fresh execution and offline evidence verification. Spectral screening estimates concern key generation. G-01 sampler distribution and timing tests are separate work.
 
 ## 6. Execution status
 
 ### Progress on 2026-12-12
 
-At the start of this batch the working tree was clean on `audit-prep` at `4154e3e`, six commits ahead of local `main` and `dev` at `27d0057`. This table reflects that source snapshot and the batch 3 documents. Formal closure still requires the evidence and review decisions in §3.
+Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed `4b8137e` source. Formal closure requires the evidence and review decisions in §3.
 
 | Work item | Status | Next step or acceptance evidence |
 | --- | --- | --- |
@@ -79,15 +79,17 @@ At the start of this batch the working tree was clean on `audit-prep` at `4154e3
 | G-09 Five native fuzz targets and CI | Implemented, awaiting auditor review | Rerun after signing state changes |
 | G-11 Private key export boundary | Implemented, awaiting auditor review | Check offline recovery restrictions |
 | **G-04 Round 2 accounting** | **Design accepted, unimplemented** | Check accounting before disclosure, no refunds and restart deduplication |
-| **G-05 SessionGuard leases** | **Design conditionally accepted, unimplemented** | P2-1 revised. G05-06 must verify separate diagnostics and preservation of valid signatures on release failure |
+| **G-05 SessionGuard leases** | **P2-1 accepted on re-review, unimplemented** | G05-06 must verify `CleanupErr()` and preservation of valid signatures on release failure |
 | **G-07 Key suite compatibility** | **Design accepted, unimplemented** | Public vectors checked. New root origin binding, v0.5 binary fixtures and migration checks pending |
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
-| G-03 Lattice modeling | Full estimation pending | Pin estimator and Sage, retain inputs and raw outputs |
+| G-03 Lattice modeling | [Baseline run complete](audit/G03_ESTIMATES.md) | Phase A review of controls, exposed targets, aggregate proxy and conditional bounds |
 | G-01 V-01 fixed-point sampler | Unimplemented | Phase A review of distribution, precision and constant-time design |
 | G-02 Full security reduction | Incomplete | Bilingual transcript proof and cross-version loss analysis |
 | G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
+
+Re-review of `7a79762..4b8137e` accepted all six revisions. [CI 48930673859](https://github.com/C18519898242/threshold-mldsa/actions/runs/48930673859) passed for `4b8137e` on Linux, including formatting, vet and race tests for both builds, five fuzz smoke tests and the benchmark smoke test. The G-03 runs are separate local Linux evidence.
 
 ### Stage 1 batch 2 verification record
 
