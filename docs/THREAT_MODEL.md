@@ -49,6 +49,8 @@ All aliases and sessions for one party/key identity `(keyContext, pathBytes)` MU
 
 The [batch 3 design](audit/STAGE1_BATCH3.md) selects explicit monotonic lease tokens. It requires a transactional check on every reservation, consumption and release in shared durable state. A previous holder loses authority even if the session ID is reused. Recheck before Round 3 secret computation and return. A process can still pause between library checks and transmission. Hosts must validate the original generation at outbound admission and prohibit resumption of live session snapshots. The [acceptance cases](audit/BATCH3_TEST_PLAN.md) separate library checks from G-08 host evidence. `NewInMemoryGuard` is for tests/demos; it has no persistent anti-rollback or lease-expiry guarantee.
 
+The proposed TTL covers the full `MaxBatches` round budget plus a positive margin. Only an in-flight batch under the original active lease may retransmit an identical cached Round 2 frame. Receivers deduplicate copies. Reject replay across restarts. New frames still require outbound admission. Conditional release failure after successful self-verification produces a local `ErrLeaseReleaseFailed` diagnostic only. It cannot revoke a signature, trigger re-signing or establish peer misconduct.
+
 Masks must be fresh for every batch, including reused session identifiers and restarts; the current implementation uses `crypto/rand`. Do not derive them solely from a reusable `(key, sessionID)`. Quota reservations do not authorize mask reuse. Quota continuity across sampler versions also does not retroactively prove the leakage budget of earlier floating-point transcripts.
 
 ## 6. Side channels and erasure

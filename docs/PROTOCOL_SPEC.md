@@ -55,7 +55,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 
 ### 2.2 State, Quota & Nonce Safety Boundaries
 
-> **v0.5 behavior and proposal**. This section, §7.4 and §8 describe the existing flow. The [batch 3 proposal, §§1–2](audit/STAGE1_BATCH3.md) moves reservation and consumption before Round 2 returns `w`, checks a monotonic lease token on writes and release, and rechecks ownership in Round 3. Current code still accounts in Round 3.
+> **v0.5 behavior and proposal**. This section, §7.4 and §8 describe the existing flow. The [batch 3 proposal, §§1–2](audit/STAGE1_BATCH3.md) moves reservation and consumption before Round 2 returns `w`, checks a monotonic lease token on writes and release, and rechecks ownership in Round 3. The revised design reports post-verification release failures separately and preserves the valid signature from `Finalize`. Current code still accounts in Round 3.
 
 - Every signing slot maintains a strict monotonic state machine:
   $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{R2Opened} \longrightarrow \texttt{Consumed}$$
@@ -75,7 +75,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 
 ### 2.4 Transport, Commitment Size & Canonical `suiteID` / `signCtx` Framing
 
-> **Version boundary**. The 59-byte suite below, legacy formats in §§4–6 and current signing frames remain the v0.5 baseline. The [G-07 proposal, §3](audit/STAGE1_BATCH3.md) specifies frozen v1 mappings, v2 for fresh keys and v5 signing domains. These changes are pending. The [acceptance matrix](audit/BATCH3_TEST_PLAN.md) covers quota continuity and mixed-version rejection.
+> **Version boundary**. The 59-byte suite below, legacy formats in §§4–6 and current signing frames remain the v0.5 baseline. The [G-07 proposal, §3](audit/STAGE1_BATCH3.md) specifies frozen v1 mappings, v2 for fresh keys and v5 signing domains. The revision includes `u(rootOrigin)` in the `key-ctx/v5` root context input. Children inherit the root identity. These changes are pending. The [acceptance matrix](audit/BATCH3_TEST_PLAN.md) covers quota continuity and mixed-version rejection.
 
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
@@ -331,6 +331,8 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
   4. **Receiver Bound**: Receivers check canonical integer weighted $L_2$ norm $\|z^{(j,m)}\|_{\nu, 2} \le R$ ($R = r + 20$), component $L_2$ concentration bounds (`Z1L2Cap`, `Z2L2Cap`), and overflow/sanity $\ell_\infty$ bounds (`Z1InfCap`, `Z2InfCap`: `650,000 / 110,000` & `2,280,000 / 400,000` for ML-DSA-65; `165,000 / 82,500` & `520,000 / 260,000` for ML-DSA-44) without altering honest parties' Round 3 hyperball rejection domain.
 
 > **Open `V-01` Proof Status**: **Layer A (ideal real-number flow) is aligned; `V-01` remains OPEN at the finite-precision and full-transcript level.** Specifically, before any production claim: (1) PRNG discretization, Box-Muller `float64` approximation, and `float64` norm/sum rounding error must be formally bounded inside the total query budget; (2) full-transcript simulation must compose opened/rejected commitments $w^{(i)}$ (distinguishing rejected-commitment indistinguishability from posterior share Hint-MLWE) rather than citing only the local $z$/ABORT Rényi bound.
+
+> **G-02 proof obligation**. The proposed batch 3 budget `L` counts distinct opened slots. For attempts ending at Round 1, separately establish ROM hiding of unopened commitments and account for independent 32-byte salts per slot, commitment and oracle query counts, and the associated loss. QROM requires a separate argument.
 
 ### 7.4 Complete 3-Round Signing Flow
 

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](STAGE1_BATCH3.zh-CN.md) · [Progress and evidence](../AUDIT_SCOPE.md) · [Current specification](../PROTOCOL_SPEC.md) · [Acceptance cases](BATCH3_TEST_PLAN.md)
 
-2026-12-12 · `audit-prep` · source snapshot `4154e3e` · **Proposed design awaiting review and implementation.** The new interfaces, error names, byte layouts and state changes below are proposals. The library still follows v0.5. The v2 stored key format and v5 protocol domains and signing frames have independent version numbers. G-04, G-05 and G-07 remain open.
+2026-12-12 · `audit-prep` · source snapshot `4154e3e` · **Design reviewed. Implementation pending.** The new interfaces, error names, byte layouts and state changes below are proposals. The library still follows v0.5. The v2 stored key format and v5 protocol domains and signing frames have independent version numbers. G-04, G-05 and G-07 remain open.
 
 | Decision | Current behavior | Proposed rule |
 | --- | --- | --- |
@@ -42,13 +42,19 @@ Within a party let `D = (kc, pathBytes)`, `S = (D, sid)` and `B = (S, batch)`. O
 | `ConsumeBatch` | Revalidate ownership in the transaction. Require `S` or return `ErrInvalidMessage`. Insert unique `B` or return `ErrSlotAlreadyConsumed` on conflict. One row covers the entire batch. The library enforces `batch < MaxBatches`. A host with trusted profile data checks it too. |
 | `ReleaseKeyLease` | Validate and conditionally clear the current holder in one transaction. Wrong generation, expiry or repeat release yields `ErrLeaseLost` and zero writes. Retain the high-water mark, counters, reservations and consumption records permanently. |
 
-Use a finite TTL. This design offers no automatic renewal or reacquisition within a session. Clean up after expiry and retry with a fresh session. A standalone `CheckKeyLease` establishes ownership at that instant only. Every write must still validate inside its transaction. Stop output on storage failure, uncertain commit or loss of trusted time. Preserve the underlying error. A timeout leaves commit status unknown. Check the external rollback anchor before recovery and quarantine keys with unverifiable high-water marks or consumption history. `NewInMemoryGuard` models a single process only. Use a controlled clock in tests.
+Use a finite TTL with no renewal or reacquisition within a session. Let `T1`, `T2` and `T3` bound the three rounds of each batch end to end, including computation, guard transactions, peer waits and permitted retransmissions. Configure `TTL ≥ MaxBatches × (T1 + T2 + T3) + Δ` per profile. The positive margin `Δ` covers acquisition acknowledgement, scheduling delays, final cleanup and other time outside the rounds. Start at the storage-side grant time. Batch retries never reset the deadline. Budget all 32 batches for ML-DSA-44. Expiry still applies on overrun without refunds.
+
+A standalone `CheckKeyLease` establishes ownership at that instant only. Every write must validate inside its transaction. On storage failure, uncertain commit or untrusted time during acquisition, lease checks, reservation or consumption, stop generating and sending frames, bar new batches and preserve the underlying error. A timeout leaves commit status unknown. Handle terminal release failures separately under §1.3. Check the external rollback anchor before recovery and quarantine keys with unverifiable high-water marks or consumption history. `NewInMemoryGuard` models a single process only. Use a controlled clock in tests.
 
 ### 1.3 Outbound admission and cleanup
 
 A library can check ownership before returning. A process can still pause before transmission. The host must serialize validation of the original generation and outbound admission with changes of ownership. Drop stale messages still awaiting admission. Deduplicate already admitted packets by session, phase and batch. Never clone or resume live signing state from snapshots. G-08 verifies this boundary. See [Kleppmann on pauses and fencing](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 
-On termination wipe masks, residuals and private response buffers, attempt conditional release once with the original token and clear local ownership. If the acquisition acknowledgement was lost, the caller has no usable token. Never guess one or force release by `sid`. Release failures cannot undo accounting, remove another lease or hide the primary error. Only return a successful signature after confirmed release. Discard it on uncertain release and report failure. `Zeroize()` stays repeatable with no return value. The host adapter records cleanup failures and relies on TTL recovery. Forbid adapters that silently discard tokens for legacy clients.
+On termination wipe masks, residuals and private response buffers. With the original token attempt one time-bounded conditional release, then clear local ownership. If acquisition acknowledgement was lost and no token is available, never guess one or force release by `sid`. `Zeroize()` stays repeatable with no return value. Forbid legacy adapters that silently discard tokens.
+
+**Separate the signature result from cleanup (P2-1).** Once the Round 3 response has been delivered and `Finalize` has selected and self-verified a signature, return the original `(sig, false, nil)` and terminate even on release timeout, lost acknowledgement or `ErrLeaseLost`. Cleanup cannot change signature bytes for parties with identical valid frames. Callers must not re-sign on that diagnostic. A failed self-check or protocol abort still returns the original error and no signature. This cleanup rule never authorizes a stale holder to generate new frames or start a retry.
+
+On `ReleaseKeyLease` failure the host guard adapter reports one `ErrLeaseReleaseFailed` through a separate operational channel (proposed nonfatal diagnostic preserving the cause and a local correlation identifier). Keep it out of the `Finalize` return field `err` and peer misconduct telemetry. After uncertain release any surviving lease expires by TTL. Never forcibly remove a new lease, undo reservations or consumption, change the high-water mark or mask the primary error.
 
 ## 2. G-04 · When signing data may be released
 
@@ -62,7 +68,7 @@ Retain the session mutex. `Opened` means a consumed batch whose Round 2 frame ha
 | `StartBatch` from `Idle(b)` | Check the limit. Acquire on first use or check the original lease on retry. Draw fresh masks and salts per slot from `crypto/rand`, build commitments and recheck before return | Round 1 commitments only, `Committed(b)` |
 | `AdvanceRound2` from `Committed(b)` | Validate both sessions, phases, identities, versions, lengths and batch numbers. Compute the echo. Call `ReserveSession` then `ConsumeBatch`, assemble salts and `w`, and recheck the lease before return | Round 2, `Opened(b)` |
 | `AdvanceRound3` from `Opened(b)` | Validate openings, echo, commitments and encodings. Derive challenges. Recheck ownership before reading secrets for responses, wipe masks after use and check again before return. No repeat reservation or consumption | Round 3, `Responded(b)` |
-| `Finalize` from `Responded(b)` | Validate peer outputs, apply deterministic selection and self-verification per §7.4. On success clean up and conditionally release. With no usable slot clear the batch, check the limit and the original lease | Signature and termination or `retry=true` to `Idle(b+1)`. Exhaustion terminates with `ErrMaxBatchesExhausted` |
+| `Finalize` from `Responded(b)` | Validate peer outputs, apply deterministic selection and self-verification per §7.4. On success clean up and report release failures separately per §1.3. With no usable slot clear the batch, check the limit and the original lease | `(sig, false, nil)` and termination or `retry=true` to `Idle(b+1)`. Exhaustion terminates with `ErrMaxBatchesExhausted` |
 
 Local validation can read shares without emitting frames. Before consumption, do not compute signing responses from secret shares or disclose secret-dependent information. Every restart begins at batch 0 with fresh masks. Never derive masks deterministically from `(key, sid)` or skip duplicate batches to resume a session.
 
@@ -73,12 +79,23 @@ Local validation can read shares without emitting frames. Before consumption, do
 | Invalid construction or unavailable lease | No frame. A busy lease permits retrying `StartBatch` | Never release another holder's lease |
 | Retryable `validatePeerMessages` error or wrong step | `ErrInvalidMessage` and no new frame. Repeat of an already successful Round 2 or Round 3 in the same batch yields `ErrSlotAlreadyConsumed` | Preserve the step and records. Call `Zeroize()` on abandonment |
 | Version conflict, wrong length or batch, echo or commitment failure | Terminate without new output. Use proposed `ErrSuiteMismatch`, existing attributable aborts or `ErrEquivocationDetected` as appropriate. Version conflict and local storage failure alone do not establish cheating | No new consumption before the Round 2 barrier. No refund afterwards |
-| Failed reserve or consume, lost lease or uncertain commit | Return an empty frame or signature and `retry=false` where applicable. Discard pending output, clean up and terminate | Preserve all committed rows. If only reservation succeeded, a new session with that `sid` can reserve idempotently and still must successfully consume before opening |
-| Disconnect after Round 2, rejection, abort, failed self-check or same-ID restart | No reenactment of an old opening or rollback. The guard rejects duplicate consumption | `S` and `B` survive token changes. Use a fresh `sid` for a new request |
+| Failed or uncertain reservation, consumption or lease check required for continued signing (cleanup in §1.3) | Return an empty frame or signature and `retry=false` where applicable. Discard pending output, clean up and terminate | Preserve all committed rows. If only reservation succeeded, a new session with that `sid` can reserve idempotently and still must successfully consume before opening |
+| Abandonment after Round 2, rejection, abort, failed self-check or same-ID restart | No retransmission after termination or rollback. The guard rejects duplicate consumption | `S` and `B` survive token changes. Use a fresh `sid` for a new request |
 
-For a fixed party and `D`, let `K = ParallelSlots`. Every new opening vector needs a unique consumed batch covering at most `K` slots. Thus `opened slots ≤ K × consumed batches ≤ K × MaxBatches × reserved sessions ≤ K × MaxBatches × MaxQSign`. This includes Round 2-only aborts and rejected slots. A charged batch may have no output. The count excludes attempts ending at Round 1 and historical uncharged openings. G-01 and G-02 still need to address prior losses and the full transcript proof.
+**Transmission failures and retries.** `AdvanceRound2` generates a frame once. Only while the original object is in `Opened(b)` with the same `sid`, batch, recipient and valid original lease may the host retransmit the identical immutable `RoundMessage` retained in memory. Revalidate the original generation at each outbound admission. Deduplicate byte-identical copies by sender and phase at the receiver and reject conflicting copies. Retransmission invokes no state transition, sampling, new consumption or distinct opening. Forbid replay after losing the only copy, advancing the step, lease loss or process restart. Wipe an abandoned session and use a fresh `sid` for a new request without refund.
+
+For a fixed party and `D`, let `K = ParallelSlots`. Every new opening vector needs a unique consumed batch covering at most `K` slots. Thus `opened slots ≤ K × consumed batches ≤ K × MaxBatches × reserved sessions ≤ K × MaxBatches × MaxQSign`. This includes Round 2-only aborts and rejected slots. A charged batch may have no output.
+
+**G-02 proof assumption.** The count `L` limits distinct opened slots. A Round 1-only attempt never reveals `w`. Excluding its sampling error from the simulation requires a ROM hiding argument for `comWForSlot` on unopened `w` with independent, fresh, undisclosed 32-byte salts per slot. Account separately for adaptive queries, the number of unopened commitments and losses from bad events such as preimage guesses or salt reuse. `L` cannot bound those attempts. QROM requires its own argument. Historical uncharged openings remain a separate loss obligation.
 
 ## 3. G-07 · Stable identities for legacy keys and separate suites for new keys
+
+| Purpose | Legacy keys and flow | Proposed design |
+| --- | --- | --- |
+| Share and recovery records | `MLDSAKS1` with version byte 1, `MLDSAXK1` without a separate version byte | Fresh keys use `MLDSAKS1` with byte 2 and `MLDSAXK2`. Legacy records keep their format |
+| Key parameters and suite | Frozen 59-byte `SuiteID` | Fresh keys use `key-params/v2` and `key-suite/v2` |
+| Root context, generation and derivation | Legacy keys retain `key-ctx/v4` and other `/v4` domains | Fresh keys use `key-ctx/v5` and corresponding `/v5` domains |
+| Signing context and all three frames | Legacy flow uses v4 signing domains without a suite header | Both key generations use `sign-ctx/v5` after cutover with `u(5)` and `SignSuiteID` at the start of each payload |
 
 ### 3.1 v1 compatibility
 
@@ -105,10 +122,11 @@ KeySuiteID       = H("mldsa-tss/key-suite/v2" || u(p) || KeyParameterHash)
 SignParameterHash = H("mldsa-tss/sign-params/v5" || u(p) || U(k,l,Nu,R,RPrime,
                       ParallelSlots,MaxBatches,Log2QSign) || LP(samplerTag))
 SignSuiteID       = H("mldsa-tss/sign-suite/v5" || u(p) || SignParameterHash)
-keyContextV2      = H("mldsa-tss/key-ctx/v5" || KeySuiteID || LP(wallet) || 0x010203
-                      || rootRho || chainCode)
+keyContextV2      = H("mldsa-tss/key-ctx/v5" || KeySuiteID || u(rootOrigin) || LP(wallet)
+                      || 0x010203 || rootRho || chainCode)
 ```
 
+- `rootOrigin` is the root share's origin byte. Fresh DKG sets it to `KeyOriginModeADKG` (1). Root loading and recovery take it from the record or trusted metadata, recompute `wantKC` in this order and validate the allowed origin. Children inherit the root `kc` without substituting their own origin 2. The extra byte affects only the v2 root context input. File lengths and v1 vectors stay unchanged. This consistency check still requires host AEAD for record authentication.
 - `fft-negacyclic-v1` freezes [fft.go](../../internal/ring/fft.go) at `27d0057` with weight `1/Nu²` for `s1`, weight 1 for `s2` and `sqrt(Tau × max S_j) ≤ BMax − 1/1000`. `Tau` is 49 for 65 and 39 for 44. `U(1,1000)` encodes the margin numerator and denominator. A changed screening algorithm needs a new identifier.
 - v2 DKG uses `KeySuiteID` in place of the old suite in `dkg-p1` and `dkg-echo1`. Use `/v5` suffixes for v2 DKG, `rho`, `cc`, `share`, `hd-*` and `export-K` domains. Preserve the remaining input order from §§4–6. Share one context function across root generation, loading and recovery. Children inherit root identity and use the versioned `hd-rho` for child rho. Reject mixed-version exports.
 - An allowlisted registry sets suite combinations, complete verifier parameters and caps. Signing startup checks matching `p,k,l,Nu`, screening compatibility and `MaxQSign = 2^Log2QSign`. This upgrade fixes `Log2QSign`, `MaxBatches` and `ParallelSlots` for each existing `D`. Preserve historical accounting under its original parameters. Future changes to those limits require review of version-specific counts and cumulative loss first. Use the frozen mapping for v1 compatibility. A signing-only change leaves `KeySuiteID` and `kc` stable. Changes to signing behavior or acceptance thresholds require a new signing suite version. Final `samplerTag` bytes and signing vectors await V-01 review. Reject unregistered combinations at startup.
@@ -145,4 +163,4 @@ Keep all four `RoundMessage` fields and phases 31, 32 and 33. Add 33 bytes to ea
 
 ## 4. Review and follow-up
 
-Review the API and outbound boundary, failure semantics of the two writes, format and domain separation, historical budget policy and [acceptance evidence](BATCH3_TEST_PLAN.md). Record reviewer, decision, date, revision and open issues. Stage 2 passes this budget and signing context to G-01 and G-02 while pursuing G-03 estimation. Implement after Phase A review and synchronize §§2.2, 2.4 and 4–8 of both specifications, threat models and the evidence ledger.
+The [batch 3 review record](BATCH3_REVIEW.md) covers `4154e3e..7a79762`. Stage 2 can use the G-04 budget and G-07 signing context for G-01, G-02 and G-03. The G-05 design incorporates P2-1 and awaits verification against the [acceptance matrix](BATCH3_TEST_PLAN.md). Implement after Phase A review and synchronize §§2.2, 2.4 and 4–8 of both specifications, threat models and the evidence ledger.
