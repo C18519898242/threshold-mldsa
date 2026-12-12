@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -23,18 +22,17 @@ func TestG01Measure(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	fmt.Println("batch,profile,mode,round,ms,trials,logical_bytes")
-	modes := []string{"float", "direct", "shake256", "aesctr", "normalize", "strip-direct", "strip-aesctr", "strip-shake256"}
+	modes := []string{"float", "direct", "normalize", "strip-direct"}
 	for _, profile := range g01Profiles {
 		params, _ := GetParams(profile)
 		p := g01Config(params)
 		// Pre-generate a complete batch for the separate normalization measurement.
 		g := make([]g01Normal, (p.d+2)*p.slots)
 		var c g01Coins
-		if err := c.init("shake256", p.id, rand.Reader); err != nil {
-			t.Fatal(err)
-		}
+		c.init(rand.Reader)
+		strip := p.withTable()
 		for i := range g {
-			if err := c.sample(&g[i], p); err != nil {
+			if err := c.sample(&g[i], strip); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -64,11 +62,11 @@ func TestG01Measure(t *testing.T) {
 					}
 				default:
 					out = make([]g01Coordinate, p.slots*p.d)
-					cfg := p
-					if strings.HasPrefix(mode, "strip-") {
-						cfg = p.withTable()
+					if mode == "strip-direct" {
+						trials, err = g01Batch(out, p)
+					} else {
+						trials, err = g01BatchFrom(out, p, rand.Reader)
 					}
-					trials, err = g01Batch(out, cfg, strings.TrimPrefix(mode, "strip-"), rand.Reader)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -186,9 +184,7 @@ func g01NormWelch(t *testing.T, p g01Params) {
 	out := make([]g01Coordinate, p.d)
 	seed := g01Synthetic(12345678)
 	var c g01Coins
-	if err := c.init("direct", p.id, &seed); err != nil {
-		t.Fatal(err)
-	}
+	c.init(&seed)
 	// Extreme short vector versus a fresh vector. No retries inside the timer.
 	for j := range fixed {
 		fixed[j].mag[0] = 1

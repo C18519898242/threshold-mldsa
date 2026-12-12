@@ -32,6 +32,9 @@ jobs:
           go vet ./...
           go vet -tags mldsa_testing ./...
 
+      - name: G-01 prototype functional and oracle tests
+        run: go test -count=1 -tags g01proto -run 'G01|Oracle' -skip '^TestG01Measure$' .
+
       - name: Run tests with race detector (default build)
         env:
           CGO_ENABLED: "1"

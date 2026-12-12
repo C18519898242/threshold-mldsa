@@ -88,9 +88,7 @@ func TestG01Replay(t *testing.T) {
 		p := g01Config(params)
 		var c g01Coins
 		seed := g01Synthetic(0x1234567800000000)
-		if err := c.init("direct", p.id, &seed); err != nil {
-			t.Fatal(err)
-		}
+		c.init(&seed)
 		var digest uint64
 		for k := 0; k < p.slots*(p.d+2); k++ {
 			var g g01Normal
@@ -126,9 +124,7 @@ func TestG01Normalize(t *testing.T) {
 			g := make([]g01Normal, p.d+2)
 			var c g01Coins
 			seed := g01Synthetic(123)
-			if err := c.init("direct", p.id, &seed); err != nil {
-				t.Fatal(err)
-			}
+			c.init(&seed)
 			h := new(big.Int)
 			for i := range g {
 				g[i].neg = uint64(i & 1)
@@ -202,35 +198,71 @@ func TestG01Normalize(t *testing.T) {
 	}
 }
 
-func TestG01Failure(t *testing.T) {
-	p := g01Config(paramsMLDSA44)
-	p.slots = 1
-	out := make([]g01Coordinate, p.d)
-	for _, mode := range []string{"direct", "aesctr", "shake256"} {
-		out[0].y = 9
-		_, err := g01Batch(out, p, mode, bytes.NewReader([]byte{1}))
-		if !errors.Is(err, io.ErrUnexpectedEOF) || out[0].y != 0 {
-			t.Fatal(mode, err)
-		}
-	}
-	out[0].n[0] = 9
-	trials, err := g01Batch(out, p, "direct", g01Zeros{})
-	if !errors.Is(err, errG01Cap) || trials != 4096 || out[0].n[0] != 0 {
-		t.Fatal(trials, err)
-	}
-	for _, mode := range []string{"aesctr", "shake256"} {
-		size := 32
-		if mode == "shake256" {
-			size = 64
-		}
-		seeds := bytes.NewReader(append(make([]byte, size), bytes.Repeat([]byte{1}, size)...))
-		if _, err := g01Batch(out, p, mode, seeds); err != nil {
+func TestG01DirectBatch(t *testing.T) {
+	for _, profile := range g01Profiles {
+		params, _ := GetParams(profile)
+		p := g01Config(params)
+		out := make([]g01Coordinate, p.d*p.slots)
+		trials, err := g01Batch(out, p)
+		if err != nil {
 			t.Fatal(err)
 		}
-		first := out[0]
-		if _, err := g01Batch(out, p, mode, seeds); err != nil || seeds.Len() != 0 || out[0] == first {
-			t.Fatal("batch seeds", mode, err)
+		count := uint64((p.d + 2) * p.slots)
+		if trials < count || trials > 4096*count {
+			t.Fatal("trial count", trials)
 		}
+		for i, v := range out {
+			residue := uint64(2)
+			if i%p.d == 0 {
+				residue = 1
+			}
+			if v.n[0]&3 != residue || v.y != int32(v.n[p.f]+(v.n[p.f-1]>>63)) {
+				t.Fatal("coordinate", profile, i)
+			}
+		}
+		clear(out)
+	}
+}
+
+func TestG01Failure(t *testing.T) {
+	p := g01Config(paramsMLDSA44).withTable()
+	p.slots = 2
+	out := make([]g01Coordinate, p.d*p.slots)
+	// Each proposal maps to strip zero, passes on the first try and draws
+	// 32 suffix bytes. Four refills cover one whole slot and part of the next.
+	const cutoff = 4*65536 + 1 // partial final refill
+	fixture := make([]byte, cutoff)
+	for i := 0; i < len(fixture); i += 96 {
+		fixture[i] = 1
+	}
+	for _, limit := range []int{1, cutoff} {
+		out[len(out)-1].n[0] = 9
+		trials, err := g01BatchFrom(out, p, bytes.NewReader(fixture[:limit]))
+		if limit == 1 && !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("short read", err)
+		}
+		if limit == cutoff && (!errors.Is(err, io.ErrUnexpectedEOF) || trials <= uint64(p.d+2)) {
+			t.Fatal("mid-batch", trials, err)
+		}
+		for _, v := range out {
+			if v != (g01Coordinate{}) {
+				t.Fatal("partial batch retained")
+			}
+		}
+	}
+	var c g01Coins
+	c.init(bytes.NewReader(fixture))
+	if _, err := c.take(64); err != nil {
+		t.Fatal(err)
+	}
+	c.wipe()
+	if c.src != nil || c.buf != [65536]byte{} || c.off != 0 {
+		t.Fatal("buffer wipe")
+	}
+	out[0].n[0] = 9
+	trials, err := g01BatchFrom(out, p, bytes.NewReader(make([]byte, 4096*64)))
+	if !errors.Is(err, errG01Cap) || trials != 4096 || out[0] != (g01Coordinate{}) {
+		t.Fatal(trials, err)
 	}
 }
 
@@ -263,9 +295,7 @@ func TestG01Table(t *testing.T) {
 		}
 		var c g01Coins
 		seed := g01Synthetic(12345)
-		if err := c.init("direct", p.id, &seed); err != nil {
-			t.Fatal(err)
-		}
+		c.init(&seed)
 		var g g01Normal
 		for i := 0; i < 32768; i++ {
 			if err := c.sample(&g, p); err != nil {

@@ -12,7 +12,7 @@ IDS = {"MLDSA44": "3", "MLDSA65Default": "1", "MLDSA65ExportCompat": "2"}
 
 
 def observations(kind):
-    with (HERE / f"g01_go_{kind}.csv").open(encoding="utf-8", newline="") as f:
+    with (HERE / f"g01_direct_{kind}.csv").open(encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
 
 
@@ -26,9 +26,8 @@ class FixedMaskTests(unittest.TestCase):
 
     def test_batch_tables(self):
         runs = observations("batch")
-        self.assertEqual(len(runs), 144)
-        modes = ("float", "normalize", "direct", "shake256", "aesctr",
-                 "strip-direct", "strip-shake256", "strip-aesctr")
+        modes = ("float", "normalize", "direct", "strip-direct")
+        self.assertEqual(len(runs), len(IDS)*len(modes)*6)
         for p in budget.profiles():
             count = (p.d+2)*p.parallel
             extra = count*budget.derive(p).f//8
@@ -45,15 +44,16 @@ class FixedMaskTests(unittest.TestCase):
                         self.assertTrue(count <= trials <= 4096*count)
                         self.assertEqual(int(row["logical_bytes"]), trials*64+extra)
                 kept = [r for r in group if r["round"] != "0"]
-                times.append(f'{median(float(r["ms"]) for r in kept):.3f}')
-                if mode.endswith("aesctr"):
+                times.append(median(float(r["ms"]) for r in kept))
+                if mode in ("direct", "strip-direct"):
                     rate = 5*count/sum(int(r["trials"]) for r in kept)
                     volume = sum(int(r["logical_bytes"]) for r in kept)/5e6
                     usage.extend([f"{rate:.2%}", f"{volume:.3f}"])
+            cells_ms = [f"{v:.3f}" for v in times] + [f"{times[3]/times[0]:.2f}×"]
             for lang in ("", ".zh-CN"):
                 path = HERE.parents[1]/"docs"/"audit"/f"G01_SAMPLER{lang}.md"
                 lines = path.read_text(encoding="utf-8").splitlines()
-                for cells in (times, usage):
+                for cells in (cells_ms, usage):
                     self.assertIn(f"| `{p.name}` | " + " | ".join(cells) + " |", lines)
 
     def test_welch(self):

@@ -71,16 +71,16 @@ Run from the repository root. The `g01proto` tag adds only test files. The timer
 
 ```sh
 go vet -tags g01proto ./...
-go test -count=1 -tags g01proto ./...
+go test -count=1 -tags g01proto -run 'G01|Oracle' -skip '^TestG01Measure$' .
 CGO_ENABLED=0 GOAMD64=v1 go test -c -tags g01proto -o /tmp/g01.test .
 G01_MEASURE=1 taskset -c 2 /tmp/g01.test -test.run '^TestG01' -test.v -test.count=1
 go tool objdump -s 'mldsa.g01(Probability|Bernoulli|Trial$|Mul|Inverse|Quantize)' /tmp/g01.test
 python3 -B -m unittest discover -s scripts/audit -v
 ```
 
-[Mask code](../../g01_mask_test.go) uses [math/bits](https://pkg.go.dev/math/bits#Mul64) for multiword operations. [Oracles](../../g01_oracle_test.go) alone use big integers on public fixtures. Uniform replay checks three C++ synthetic digests, including discarded-bit conventions. Direct mode uses a buffered system reader. SHAKE256 and AES-CTR start from new batch entropy. Check [Go AES hardware requirements](https://pkg.go.dev/crypto/aes) and [G-02 expansion losses](../../docs/SECURITY_PROOF.md) before considering either expansion mode. Do not deploy these fixtures.
+[Mask code](../../g01_mask_test.go) uses [math/bits](https://pkg.go.dev/math/bits#Mul64) for multiword operations. [Oracles](../../g01_oracle_test.go) alone use big integers on public fixtures. Uniform replay checks three C++ synthetic digests, including discarded-bit conventions. The selected strip sampler reads directly from [crypto/rand](https://pkg.go.dev/crypto/rand) through a new 64 KiB buffer per batch. See [G-02 entropy assumptions](../../docs/SECURITY_PROOF.md). CI explicitly skips `TestG01Measure`, even if the timing switch is set.
 
-[Measurement code](../../g01_measure_test.go) ran on 2026-12-12 using Go 1.25.0 cross-built on Windows for linux/amd64 v1, CGO disabled, on the same WSL2 CPU 2 as the C++ experiment. The [batch CSV](g01_go_batch.csv) and [Welch CSV](g01_go_welch.csv) contain the corresponding stdout records with the leading `batch,` or `welch,` removed. Keep the header and round 0. Profile IDs 3, 1 and 2 identify MLDSA44, MLDSA65Default and MLDSA65ExportCompat. The saved run includes 144 batches and 15 comparisons. The default workflow does not run these tagged tests. The Python checks recompute both language tables, retry byte counts and Welch scores.
+[Measurement code](../../g01_measure_test.go) ran on 2026-12-12 using Go 1.25.0 cross-built on Windows for linux/amd64 v1, CGO disabled, on the same WSL2 CPU 2 as the C++ experiment. The [batch CSV](g01_direct_batch.csv) and [Welch CSV](g01_direct_welch.csv) contain the corresponding stdout records with the leading `batch,` or `welch,` removed. Keep the header and round 0. Profile IDs 3, 1 and 2 identify MLDSA44, MLDSA65Default and MLDSA65ExportCompat. The saved run includes 72 batches and 15 comparisons. Python recomputes both language tables, byte counts and Welch scores. The [old batches](g01_go_batch.csv) and [old diagnostics](g01_go_welch.csv) are unchanged historical evidence. Replay them at `82e36d1`.
 
 `logical_bytes` counts bytes consumed from the stream, excluding unused buffer tails. Zero means uncounted for float or no generation for normalization. The `strip-` prefix selects the integer cumulative table. All sources use the same fixed-width mapping. Each group rotates mode order and triggers GC before the timer. Float retains the library's unbuffered reader. Compare end-to-end mask costs with that baseline, including its different entropy access pattern.
 

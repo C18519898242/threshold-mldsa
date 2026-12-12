@@ -2,7 +2,7 @@
 
 [简体中文](G01_SAMPLER.zh-CN.md) · [G-02 budget](../SECURITY_PROOF.md) · [Current implementation](../../sign.go) · [Integer replay](../../scripts/audit/phase_a_budget.py)
 
-**Phase A status.** The hybrid lemma at `030db49` and uniform proposal lemma at `a7aa074` passed project review. Sections 3.3 and 3.4 are new proposals. The Go prototype in §6 is test-only under `g01proto`. Production Go still uses floating point.
+**Phase A status.** Project review accepted the Newton error and strip cancellation arguments at `82e36d1`. The selected production design uses §3.4 strips and direct `crypto/rand`. The §6 prototype builds only under `g01proto`. Production signing still uses floating point.
 
 ## 1. Hybrid lemma and order
 
@@ -214,28 +214,30 @@ Time starts with coin generation and ends with all fine indices written for one 
 - Run `python -B scripts/audit/phase_a_budget.py` and `python -B -m unittest discover -s scripts/audit -v`. Check Go constants, analytic inequalities, widths and negative cases. These tools do not certify production coefficients.
 - Use independent high-precision intervals for tails, minimum norm, signed half-integers, modulo 4 ties, both sides of the shell, maximal shifts and accumulator extremes. Exhaust reduced-dimensional masses including rejected w and open-only paths. Production vectors await stabilization.
 - Require fixed control flow and memory access for masks, fixed-round division and square-root comparisons, `NegacyclicMulInt`, `IntPolyToPoly`, responses and rejection. Inspect assembly, carries and erasure per platform. Only branch on the flag for encoding once it is public. Use chi-square, KS and Welch timing checks for diagnostics only.
-- Phase A should review normalization of B weights, retry timing and common aborts. Production needs platform assembly, timing and entropy evidence. G-02 ideal transcript simulation and historical losses remain open.
+- Project review accepted the strip weights and Newton bound. Audit still needs to verify retry timing, common aborts and entropy assumptions. G-02 ideal transcript simulation and historical losses remain open.
 
 ## 6. Fixed-width Go mask batches
 
-[Replay](../../scripts/audit/README.md) · [Batch records](../../scripts/audit/g01_go_batch.csv) · [Welch statistics](../../scripts/audit/g01_go_welch.csv) · [Timing code](../../g01_measure_test.go). Go 1.25.0, Linux amd64, WSL2 i5-14600KF, logical CPU 2, single-threaded. Warm one batch per profile and mode, then rotate order for five batches and report median milliseconds. U is uniform and S is the strip proposal. Direct uses `crypto/rand` buffered in 64 KiB chunks, XOF is SHAKE256 and AES is AES-256-CTR.
+[Replay](../../scripts/audit/README.md) · [Batch records](../../scripts/audit/g01_direct_batch.csv) · [Welch statistics](../../scripts/audit/g01_direct_welch.csv) · [Timing code](../../g01_measure_test.go). Go 1.25.0, Linux amd64, WSL2 i5-14600KF, logical CPU 2, single-threaded. Warm up once per mode, then rotate order for five batches and report median milliseconds. U is the uniform control and S is the selected strip sampler. Each reads `crypto/rand` directly through a fresh 64 KiB buffer per batch.
 
-| Profile | Float | Normalize alone | U direct | U XOF | U AES | S direct | S XOF | S AES |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `MLDSA44` | 15.726 | 5.539 | 120.096 | 122.181 | 36.631 | 25.748 | 26.296 | 12.545 |
-| `MLDSA65Default` | 10.765 | 5.059 | 96.390 | 97.304 | 30.259 | 19.439 | 20.395 | 10.078 |
-| `MLDSA65ExportCompat` | 6.587 | 3.154 | 59.731 | 61.579 | 19.030 | 12.089 | 12.548 | 6.211 |
+| Profile | Float | Normalize alone | U direct | S direct | S / float |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 16.314 | 5.822 | 121.083 | 26.162 | 1.60× |
+| `MLDSA65Default` | 11.312 | 5.379 | 100.189 | 19.887 | 1.76× |
+| `MLDSA65ExportCompat` | 6.957 | 3.304 | 60.814 | 12.622 | 1.81× |
 
-Float calls the existing `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-width totals include batch setup, fresh entropy, trials, normalization, quantization and scratch cleanup. Output N and integer y determine the exact residual. All columns include allocation and exclude output erasure. The isolated normalization measurement uses pre-generated batches. Normalization is already included in fixed totals. Salt, w, commitments, rejection decisions and later signing are outside the timer. Divide total coordinates by total trials across the five AES batches. MB means average logical coin bytes per batch divided by one million, excluding unused final buffer bytes.
+Float calls the existing `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-width totals include batch setup, fresh entropy, trials, normalization, quantization and scratch cleanup. Output N and integer y determine the exact residual. All columns include allocation and exclude output erasure. The isolated normalization measurement uses pre-generated batches. Normalization is already included in fixed totals. Salt, w, commitments, rejection decisions and later signing are outside the timer. Divide total coordinates by total trials across five direct batches per route. MB means average logical coin bytes per batch divided by one million, excluding unused final buffer bytes.
 
 | Profile | U acceptance | U MB | S acceptance | S MB |
 | --- | ---: | ---: | ---: | ---: |
-| `MLDSA44` | 7.35% | 59.216 | 55.41% | 9.677 |
-| `MLDSA65Default` | 6.28% | 47.742 | 55.33% | 7.019 |
-| `MLDSA65ExportCompat` | 6.26% | 29.955 | 55.44% | 4.380 |
+| `MLDSA44` | 7.37% | 59.094 | 55.27% | 9.695 |
+| `MLDSA65Default` | 6.27% | 47.793 | 55.30% | 7.021 |
+| `MLDSA65ExportCompat` | 6.28% | 29.827 | 55.46% | 4.379 |
 
-**Diagnostics.** For each profile and proposal fix success at trial 1 or 4 separately. Time 10,000 fixed and 10,000 fresh synthetic inputs in randomized pairs per stratum. Each observation repeats the same coordinate 32 times, excluding preparation and refills. Separately compare 1,000 very short and 1,000 fresh vectors per profile for single-slot normalization. Maximum absolute t was 1.755419 over 15 groups without outlier removal. A finite virtualized run cannot prove isochrony and does not test system entropy or other platforms.
+**Diagnostics.** For each profile and proposal fix success at trial 1 or 4 separately. Time 10,000 fixed and 10,000 fresh synthetic inputs in randomized pairs per stratum. Each observation repeats the same coordinate 32 times, excluding preparation and refills. Separately compare 1,000 very short and 1,000 fresh vectors per profile for single-slot normalization. Maximum absolute t was 2.336331 over 15 groups without outlier removal. A finite virtualized run cannot prove isochrony and does not test system entropy or other platforms.
 
-Inspected `g01Probability`, `g01Bernoulli`, `g01Trial` and the inlined strip scan in the measured Linux amd64 binary. Shifts use `SHLQ CL` and masks use `SBBQ`. Observed conditional jumps correspond to public configuration, loops, lengths or stack checks. Each trial uses eight words and 18 steps. Only aggregate acceptance selects a retry. Also inspected the same functions for Windows amd64 and cross-compiled Linux arm64. The former also used `SHLQ` and `SBBQ`. The latter used `LSL` for the variable shift. No ARM hardware timing was performed. Full platform, compiler, cache and erasure validation remains open.
+Inspected `g01Probability`, `g01Bernoulli`, `g01Trial` and the inlined strip scan in the measured Linux amd64 binary. Shifts use `SHLQ CL` and masks use `SBBQ`. Observed conditional jumps correspond to public configuration, loops, lengths or stack checks. Each trial uses eight words and 18 steps. Only aggregate acceptance selects a retry. The `82e36d1` review also inspected the same functions for Windows amd64 and cross-compiled Linux arm64. The former also used `SHLQ` and `SBBQ`. The latter used `LSL` for the variable shift. No ARM hardware timing was performed. Full platform, compiler, cache and erasure validation remains open.
 
-**Decision.** Review strips first and keep direct entropy as the baseline. AES was fastest here, subject to PRG loss in [G-02 §3](../SECURITY_PROOF.md) and platform requirements. SHAKE256 did not outperform direct reads here. Tests do not change the production suite.
+**Rollout order.** Implement G-04 and G-05 first so durable accounting and lease checks precede disclosure of w. Then use G-07 to bind the new `samplerTag`, `SignSuiteID` and `sign-ctx/v5` before integrating G-01. Activate the version and sampler together. Never run the new sampler under the old identifier. Verify legacy migration, mixed-suite rejection and counter continuity before switching. See the [batch 3 design](STAGE1_BATCH3.md) and [G-02 §3](../SECURITY_PROOF.md).
+
+**Platform acceptance.** After production integration repeat the batch comparison, stratified Welch diagnostics and assembly checks on bare-metal x86-64 and physical ARM64 using target kernels. Record CPU, kernel, Go version, entropy path, build flags and raw statistics. CI runs functional and oracle tests without timing thresholds. The WSL run cannot replace either hardware check.

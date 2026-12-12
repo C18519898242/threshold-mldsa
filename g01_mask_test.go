@@ -4,9 +4,7 @@ package mldsa
 
 // Offline Phase A prototype. No signing entry point or production suite.
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/sha3"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -32,55 +30,17 @@ func g01Config(p ProfileParams) g01Params {
 // g01Coins belongs to one batch. No state is retained between invocations.
 type g01Coins struct {
 	src    io.Reader
-	xof    *sha3.SHAKE
 	buf    [65536]byte
 	off    int
 	trials uint64
 }
 
-func (c *g01Coins) init(mode string, id byte, entropy io.Reader) error {
+func (c *g01Coins) init(entropy io.Reader) {
+	c.src = entropy
 	c.off = len(c.buf)
-	if mode == "direct" {
-		c.src = entropy
-		return nil
-	}
-	var seed [64]byte
-	defer func() { clear(seed[:]); runtime.KeepAlive(&seed) }()
-	switch mode {
-	case "shake256":
-		if _, err := io.ReadFull(entropy, seed[:]); err != nil {
-			return err
-		}
-		c.xof = sha3.NewSHAKE256()
-		c.xof.Write([]byte("mldsa-tss/audit/g01-mask/v1"))
-		c.xof.Write([]byte{id})
-		c.xof.Write(seed[:])
-		c.src = c.xof
-	case "aesctr":
-		if _, err := io.ReadFull(entropy, seed[:32]); err != nil {
-			return err
-		}
-		block, err := aes.NewCipher(seed[:32])
-		if err != nil {
-			return err
-		}
-		// Diagnostic only. One new key per batch. A fixed public prefix and block counter.
-		iv := [16]byte{'G', '0', '1', id}
-		c.src = cipher.StreamReader{S: cipher.NewCTR(block, iv[:]), R: g01Zeros{}}
-	default:
-		return errors.New("unknown prototype source")
-	}
-	return nil
 }
 
-type g01Zeros struct{}
-
-func (g01Zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
-
 func (c *g01Coins) wipe() {
-	if c.xof != nil {
-		c.xof.Reset()
-	}
 	*c = g01Coins{}
 	runtime.KeepAlive(c)
 }
@@ -357,8 +317,14 @@ func g01Normalize(out []g01Coordinate, g []g01Normal, p g01Params) {
 	}
 }
 
-// Caller owns the successful masks. Failure clears the entire partial batch.
-func g01Batch(out []g01Coordinate, p g01Params, mode string, entropy io.Reader) (trials uint64, err error) {
+// Selected prototype: fresh, buffered crypto/rand for each strip-proposal batch.
+func g01Batch(out []g01Coordinate, p g01Params) (uint64, error) {
+	return g01BatchFrom(out, p.withTable(), rand.Reader)
+}
+
+// The reader and uniform baseline are injectable only for tests and comparisons.
+// Caller owns successful masks. Failure clears the entire partial batch.
+func g01BatchFrom(out []g01Coordinate, p g01Params, entropy io.Reader) (trials uint64, err error) {
 	if len(out) != p.d*p.slots {
 		panic("wrong batch size")
 	}
@@ -369,9 +335,7 @@ func g01Batch(out []g01Coordinate, p g01Params, mode string, entropy io.Reader) 
 			clear(out)
 		}
 	}()
-	if err = c.init(mode, p.id, entropy); err != nil {
-		return 0, err
-	}
+	c.init(entropy)
 	g := make([]g01Normal, p.d+2)
 	defer clear(g)
 	for s := 0; s < p.slots; s++ {
