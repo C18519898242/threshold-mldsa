@@ -5,6 +5,7 @@ package mldsa
 // math/big is confined to independent test oracles on public fixtures.
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -156,6 +157,8 @@ func TestG01Normalize(t *testing.T) {
 			}
 			out := make([]g01Coordinate, p.d)
 			g01Normalize(out, g, p)
+			var sums [2]g01Sum
+			var ref [2]big.Int
 			total := new(big.Int)
 			for j, v := range out {
 				scale := int64(1)
@@ -185,10 +188,33 @@ func TestG01Normalize(t *testing.T) {
 				if n.Cmp(got) != 0 || rounded.Rsh(rounded, uint(f)).Int64() != int64(v.y) {
 					t.Fatal("quantization", profile, kind, j)
 				}
+				group := 0
+				if j >= p.split {
+					group = 1
+				}
+				shift := int32(uint32(params.scheme.Tau) * params.EtaShare)
+				if j%3 == 0 {
+					shift = -shift
+				}
+				sums[group].add(&v, v.y+shift, p.f)
+				shifted := new(big.Int).Lsh(big.NewInt(int64(shift)), uint(f))
+				shifted.Add(shifted, n)
+				ref[group].Add(&ref[group], shifted.Mul(shifted, shifted))
 				if j >= p.split {
 					n.Mul(n, big.NewInt(int64(p.nu)))
 				}
 				total.Add(total, n.Mul(n, n))
+			}
+			for i := range sums {
+				if g01Big(sums[i][:]).Cmp(&ref[i]) != 0 {
+					t.Fatal("shifted square", i)
+				}
+			}
+			ref[1].Mul(&ref[1], big.NewInt(int64(p.nu*p.nu)))
+			limit := new(big.Int).Lsh(big.NewInt(int64(p.nu*uint64(params.R))), uint(f))
+			want := ref[0].Add(&ref[0], &ref[1]).Cmp(limit.Mul(limit, limit)) <= 0
+			if g01Accept(&sums[0], &sums[1], p.f, p.nu, uint64(params.R)) != want || sums != ([2]g01Sum{}) {
+				t.Fatal("norm decision or cleanup")
 			}
 			bound := new(big.Int).Mul(g01Power(f), big.NewInt(int64(p.nu*p.radius)))
 			if total.Cmp(bound.Mul(bound, bound)) >= 0 || total.Bit(0) != 1 || total.Bit(1) != 0 {
@@ -196,6 +222,10 @@ func TestG01Normalize(t *testing.T) {
 			}
 		}
 	}
+}
+
+func g01Batch(out []g01Coordinate, p g01Params) (uint64, error) {
+	return g01BatchFrom(out, p.withTable(), rand.Reader)
 }
 
 func TestG01DirectBatch(t *testing.T) {
@@ -261,7 +291,7 @@ func TestG01Failure(t *testing.T) {
 	}
 	out[0].n[0] = 9
 	trials, err := g01BatchFrom(out, p, bytes.NewReader(make([]byte, 4096*64)))
-	if !errors.Is(err, errG01Cap) || trials != 4096 || out[0] != (g01Coordinate{}) {
+	if !errors.Is(err, ErrSamplerExhausted) || trials != 4096 || out[0] != (g01Coordinate{}) {
 		t.Fatal(trials, err)
 	}
 }
@@ -304,6 +334,32 @@ func TestG01Table(t *testing.T) {
 		}
 		if c.trials <= 50000 || c.trials >= 65536 {
 			t.Fatal("unexpected acceptance", c.trials)
+		}
+	}
+}
+
+func TestG01AcceptanceBoundary(t *testing.T) {
+	for _, profile := range g01Profiles {
+		params, _ := GetParams(profile)
+		p := g01Config(params)
+		r := uint64(params.R)
+		// Split the exact threshold over both sums. Vary the least
+		// significant bit to exercise borrow propagation across all limbs.
+		for _, delta := range []int{-1, 0, 1} {
+			var a, b g01Sum
+			b[2*p.f] = r*r - 1
+			a[2*p.f] = p.nu * p.nu
+			if delta < 0 {
+				a[2*p.f]--
+				for i := 0; i < 2*p.f; i++ {
+					a[i] = ^uint64(0)
+				}
+			} else {
+				a[0] = uint64(delta)
+			}
+			if g01Accept(&a, &b, p.f, p.nu, r) != (delta <= 0) {
+				t.Fatal(profile, delta)
+			}
 		}
 	}
 }

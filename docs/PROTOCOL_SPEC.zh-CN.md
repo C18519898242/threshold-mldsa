@@ -3,7 +3,7 @@
 [English](PROTOCOL_SPEC.md) | **简体中文**
 
 - **文档状态**：`v0.5-proto-ready`（在已验收的 `v0.4.4-proto-ready` `ML-DSA-65` 规格与代码基础上，正式扩展启用面向 Solana `PQ Key Registry` 与 Tron `TIP-899` 的 **`ML-DSA-44`**（`profileID = 3`），继续保留 `ML-DSA-87` 禁用；**尚未获生产安全批准**，上线前待闭合义务见 §9）
-- **目标模块**：`github.com/C18519898242/threshold-mldsa`（独立 Go 语言纯无 I/O 状态机密码库） · [Go API v0.6.0 升级说明](../CHANGELOG.md)，线上仍为 v4。
+- **目标模块**：`github.com/C18519898242/threshold-mldsa`（独立 Go 语言纯无 I/O 状态机密码库） · [Go API v0.6.0 升级说明](../CHANGELOG.md)，线上使用 v5。
 - **集成目标**：后续供 `mpc-node-api` 与 `go-mpc-sdk` 接入，并以未修改的官方 `github.com/cloudflare/circl/sign/mldsa`（`mldsa44` 与 `mldsa65`）作为标准验证参考
 
 ---
@@ -50,12 +50,12 @@
 | **签名（`Sign`）** | **非诚实多数（$t_{\text{corrupt}} \le 2$）**主动敌手（给定合法 `KeyShare`） | Round 3 前通过 64B `EchoComHash` 消除诚实节点间的分叉错怪，配合 Round 3 代数、分块 $L_2$ 与加权 $L_2$ 校验实现**可识别中止**。逐方 $\ell_\infty$（`650,000 / 110,000` 见于 ML-DSA-65；`165,000 / 82,500` 见于 ML-DSA-44）仅作**防 `int64` 溢出与畸形超界保护（非 DoS 防护）**；分块 $L_2$ 上界（`2,280,000 / 400,000` 见于 ML-DSA-65；`520,000 / 260,000` 见于 ML-DSA-44）可确定性拦截 `flat-z2` 满额填充攻击（`IdentifiableAbort(j)`）。**Round 3 无回显异步性**：Round 3 无回显确认轮，恶意方给两个诚实方发送不同 Round 3 响应可能导致一方成功完成签名、另一方重试（重新采样，无 nonce 重用）或触发 `IdentifiableAbort`。**固有残余 DoS 风险**：因 $\gamma_1 - \beta \approx 9.7\sigma_1$ 且诚实 $E[h]$ 逼近 $\omega$（ML-DSA-65 为 `53.3` vs `55`；ML-DSA-44 为 `80.8` vs `80`），合规响应下 **`z1` 尖峰攻击（$\ell_\infty$ 界内）会接近 100% 触发 `ErrMaxBatchesExhausted`**；而 **2 个共谋方在分块 $L_2$ 界内对齐 `z2` 符号**在 ML-DSA-65 下会显著降低单槽成功率（如从约 61% 降至 10–20%），在 ML-DSA-44 下（若共同施加常量偏置 `y2 = 8094*1`，`||y2||_2 = 259,008`）会使 $E[h] \approx 101.7$、hint 通过率从 `~49%` 骤降至 **`~1.15%`**（仅单个诚实方承担 $1/M$ 局部拒采时理想 32 批耗尽率升至 **`~3.9%`**），均不触发 `IdentifiableAbort`。防御依赖 `SuspectEvidence` 遥测（`"z1_inf"` 与 `"z2_corr"`）及宿主具体告警/隔离阈值（§7.4、§9）。须明确：即使同时没有触发 `"z1_inf"` 和 `"z2_corr"` 也不能排除全部 hint 膨胀攻击（例如中心化 Pearson 会消掉共同常量偏置——`v0.5` 已改用未中心化余弦补齐——而正交支撑集 `z2` 膨胀仍不触发）；遥测异常绝不自动等同 `IdentifiableAbort` 也不得收紧诚实拒采域，宿主失败率监控与隔离策略仍须保留。宿主仅签名 Round 1 帧时仅提供 Round 1 出处与分叉证据；若需第三方运维/仲裁验证 `(w^(j), z^(j))`，宿主必须对 **Round 1、Round 2、Round 3** 全帧签名（仍不构成可靠广播协议）。 |
 | **并发控制** | **同密钥严格串行签名** | 每方按 `(keyContext, pathBytes)` 排他持有有限期租约。同一 `sessionID` 也不得并发获取。宿主必须串行校验原代次并防止回滚。 |
 | **查询预算** | **单密钥会话上限 $Q_{\text{sign}} \le 2^{30}$** | Round 2 组装开启帧前预留会话并消费整批，包含只到 Round 2 的中止和所有拒绝槽。持久账本下不同开启槽数 $L \le K \cdot \text{MaxBatches}\cdot Q_{\text{sign}}$。仅有承诺的尝试另计。 |
-| **侧信道 / 时序** | **浮点采样非常量时间声明** | `v0.5` 的 `float64` Box-Muller 采样**不具备常量时间保证**；生产化前须替换为定点数 / 常量时间采样。 |
+| **侧信道 / 时序** | **待平台验收** | 已启用定宽采样和整数拒采。各支持平台仍需复核机器码并实测时序。 |
 | **静态 vs 自适应** | **基于静态腐败模型** | `v0.5` 不宣称一般自适应安全归约。 |
 
 ### 2.2 状态、配额与 Nonce 一次性安全边界
 
-> [第 3 批设计 §1–2](audit/STAGE1_BATCH3.zh-CN.md) 的 G-04/G-05 已接入库。Go API 有破坏性变更。租约代次只用于本地，保持 v4 域、帧和旧密钥身份。
+> [第 3 批设计 §1–2](audit/STAGE1_BATCH3.zh-CN.md) 规定 G-04/G-05 的 Go 接口变更，租约代次仅限本地。签名套件切换见 §2.4。
 
 - 每批依次经历以下本地状态。持久消费在进入 `Opened` 前完成。
   $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{Opened} \longrightarrow \texttt{Responded}$$
@@ -75,7 +75,7 @@
 
 ### 2.4 传输、承诺长度与规范 `suiteID` / `signCtx` 编码
 
-> **版本边界**　默认建钥输出 KS1，默认签名仍用下列 v4 规则。G-07 已实现[版本化编码 §3](audit/STAGE1_BATCH3.zh-CN.md)，支持读取和恢复两代密钥。仅测试用独立标签运行新 DKG 和 v5 帧。待 G-01 同步启用，默认签名构造遇到 KS2 返回 `ErrSuiteMismatch`，禁止降级。
+> **版本边界**　新建钥输出 KS2。两代密钥均只使用 v5 签名，KS1 身份和派生规则不变。见[版本化编码 §3](audit/STAGE1_BATCH3.zh-CN.md)与[签名向量](../testdata/sign_v5.json)。
 
 - **承诺输出长度**：所有承诺与回显摘要统一使用 **`SHAKE256(..., 64)`**（64 字节 / 512 bit）。
 - **`RoundMessage.Phase` 分段编号**：
@@ -85,15 +85,15 @@
 - **规范序列化约定与分层**：
   - 长度、计数器、批次/槽位索引与路径元素统一用 `uint32BE`（如 `uint32BE(len(walletInstanceID)) || walletInstanceID`）；`profileID`、`partyID`、`round`、`phase`、`msgMode` 用 `uint8`；DKG、派生与签名哈希中的参与方编号统一编码为 `uint8(i)`；所有承诺盐值（`salt_seed^(i)`、`salt_T^(i)`、`salt^(i,m)`）统一为 **32 字节**；`Round3Msg` 传输的带符号多项式系数用规范 `int32LE`；**`PackModQ(VecK)` 将 $k \cdot n$ 个 $[0, q)$ 整数按每系数 4 字节 `uint32BE` 编码（ML-DSA-44 $k=4$ 共 `4096` 字节，ML-DSA-65 $k=6$ 共 `6144` 字节）**。
   - **层次隔离与溢出保护**：FIPS 204 `MPrime` 固定使用单字节 `uint8(len(ctx))`（且 `len(ctx) <= 255`），绝不使用通用 wire 的 `uint32BE` 长度前缀；任何 `uint32` 长度或 `ctr` 溢出必须报错（`ErrCounterOverflow`），严禁截断或回绕。
-- **规范 `suiteID` 与 `parameterHash` 编码（41 字节输入 -> 32 字节哈希）**：
+- **KS1 冻结的 `suiteID` 与 `parameterHash` 编码（41 字节输入 -> 32 字节哈希）**：
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
   $$\text{suiteID} = \text{uint8}(\text{len}(\text{ver})) \parallel \text{"mldsa-tss/v4"} \parallel \text{uint8}(\text{profileID}) \parallel \text{uint8}(\text{len}(\text{samp})) \parallel \text{"drop2-f64-v1"} \parallel \text{parameterHash}$$
   其中 `"mldsa-tss/v4"` 保持对 `ML-DSA-65`（`profileID` `1`、`2`）100% 向后兼容，`profileID = 3` 对应 `MLDSA44`，下列各行先列出 32 字节 `parameterHash`。三档完整的 59 字节 `suiteID` 见[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。
   - `MLDSA65Default`（`profileID = 1`）：`572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54`
   - `MLDSA65ExportCompat`（`profileID = 2`）：`021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e`
   - `MLDSA44`（`profileID = 3`）：`b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`（59B `suiteID`：`0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`）
-- **规范 `signCtx` 编码**：
-  $$\text{signCtx} = \text{suiteID} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{pkHash} \parallel \text{orderedPartyIDs} \parallel \text{uint8}(\text{msgMode}) \parallel \mu \parallel \text{sessionID}$$
+- **v5 签名上下文**。KS1 的 `keyID` 为冻结的 59 字节套件，KS2 使用 32 字节 `KeySuiteID`。按[设计 §3.2](audit/STAGE1_BATCH3.zh-CN.md)以 `samplerTag = "drop2-fx-strip-v1"` 计算 `SignSuiteID`。
+  `signCtx = "mldsa-tss/sign-ctx/v5" || uint8(format) || uint32BE(len(keyID)) || keyID || SignSuiteID || keyContext || pathBytes || pkHash || orderedPartyIDs || uint8(msgMode) || mu || sessionID`
   其中 `pkHash = SHAKE256(pk, 64)`，`msgMode` 区分纯 ML-DSA（`0x00`）与外部 $\mu$（`0x01`）；每条承诺同时绑定 `uint32BE(batch) || uint32BE(slot) || uint8(round) || uint8(fromParty)`。
 
 ---
@@ -257,7 +257,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 7. 3-of-3 门限签名协议（`Sign`）
 
-[G-07 §3.4](audit/STAGE1_BATCH3.zh-CN.md) 定义的 v5 路径将两代密钥绑定到 `sign-ctx/v5`。阶段 31–33 的正文前加 `0x05 || SignSuiteID[32]`。先验两方外层，再核对两个帧头，最后解析正文。错配终止，Round 2 记账不回退。签名套件和代次不进入配额键。正式签名标签、黄金向量和切换仍待 G-01。
+阶段 31–33 的线上载荷均为 `0x05 || SignSuiteID[32] || 帧体`。§7.4 所列帧体长度均需加 33 字节。依次检查双方外层、双方帧头、帧体。套件冲突以 `ErrSuiteMismatch` 终止且不归责。Round 1 冲突不扣费，后续冲突不退款。套件与租约代次均不进入配额键。
 
 ### 7.1 输入、入口域校验与消息预处理（`R3-01` 修复）
 - **强制入口前置校验（创建 `SignSession` / 调用 `StartBatch()` 之前，严禁延后到 `Finalize`）**：
@@ -282,26 +282,25 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 - **Layer A — 理想实数参考模型（$\mathbb{R}^D$）**：
   - 精确连续 Drop-2 在 $\mathcal{E}_\nu(0, r')$ 上均匀采样 $\tilde{y}$，平移 $\tilde{z} = \tilde{y} + v$，连续内球拒采 $\|\tilde{z}\|_{\nu, 2} \le r$，然后释放 $z = \lfloor \tilde{z} + 0.5 \rfloor = \lfloor \tilde{y} + 0.5 \rfloor + v$，由 Rényi 数据处理不等式导出表 §3.3 局部 $(z, \text{ABORT})$ 组成界。
-- **Layer B — 可执行 `float64` 实验原型（Go 代码实际执行流程）**：
-  1. **Round 1**：用 `crypto/rand` 生成 `float64` Box-Muller 正态随机数并 Drop-2 归一化、$\nu$-缩放到 $\tilde{y}$；
-  2. **Round 1 整数拆分**：用 `math.Floor(x + 0.5)`（严禁 `RoundToEven`）拆分整数 $y_j = \lfloor \tilde{y}_j + 0.5 \rfloor$ 与残差 $\delta_{\text{frac}, j} = \tilde{y}_j - \text{float64}(y_j)$，用整数 $y$ 算 $w^{(i,m)}$；
-  3. **Round 3 直接输出精确整数与有限精度范数检验**：
-     - 复核已消费批次的租约后，**直接计算并输出精确整数响应 $z^{(i,m)} := y^{(i,m)} + v^{(i,m)}$**（**严禁对 `float64(z) + delta_frac` 重新取整**，避免 `nextafter(1.5, -inf)` 反例）；
-     - 仅使用 $\tilde{z}_{\text{approx}}^{(i,m)} = \text{float64}(z^{(i,m)}) + \delta_{\text{frac}}^{(i,m)}$ 评估 $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$，随后**立即清零** $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$；
+- **Layer B — v5 定宽实现**
+  1. **Round 1**。按 [G-01 §2–3](audit/G01_SAMPLER.zh-CN.md) 路线 B 分段提议，直接使用 `crypto/rand`。44 取 F = 256，65 取 320。单坐标连续失败 4096 次以 `ErrSamplerExhausted` 中止，不回退。
+  2. 每槽用 12 步 Newton 迭代归一化，量化 N 的首坐标模 4 余 1，其余坐标余 2。令 `y = floor(N/2^F + 1/2)`，按整数 y 计算 w。
+  3. **Round 3**。仅接受时公开精确整数 `z = y + c*s`。用下式作整数判定，其中 r 为 `ProfileParams.R`。
+     $$T=N+2^F(z-y),\quad \sum_j T_{1,j}^2+\nu^2\sum_j T_{2,j}^2\le(\nu r)^2\,2^{2F}.$$
   4. **接收方界**：验证规范整数加权 $L_2$ 范数 $\|z^{(j,m)}\|_{\nu, 2} \le R$（$R = r + 20$）、分块 $L_2$ 集中性上界（`Z1L2Cap`, `Z2L2Cap`）以及防溢出/格式 $\ell_\infty$ 上界（`Z1InfCap`, `Z2InfCap`：ML-DSA-65 为 `650k/110k` 与 `2,280k/400k`；ML-DSA-44 为 `165k/82.5k` 与 `520k/260k`），不改变诚实方 Round 3 的超球拒采判定域。
 
-> **未闭合 `V-01` 状态说明**：理想实数模型已对齐，**但有限精度与全 transcript 证明仍未闭合**。上线前仍须完成：(1) PRNG 离散化、Box-Muller 与浮点范数误差进入总查询预算的正式界定；(2) 覆盖已公开/被拒承诺 $w^{(i)}$ 的完整模拟证明（区分被拒承诺不可区分性与后验共享 Hint-MLWE）。
+> **V-01 仍待闭合**。需复核证明、支持平台的时序和清零，并处理完整 transcript 中被拒槽位的公开信息。
 
 > **G-02 证明义务**　在第 3 批的拟议预算中，`L` 只计不同的开启槽。仅走到 Round 1 的尝试需在 ROM 下单独论证未开启承诺的隐藏性，明确每槽独立 32 字节随机盐、承诺数、预言机查询数和相应损失。QROM 结论需另证。
 
-> [G-02 总预算](SECURITY_PROOF.zh-CN.md)和[G-01 采样验收](audit/G01_SAMPLER.zh-CN.md)均为 Phase A 提案。现有浮点采样器和内存账本不足以满足其前提。
+> [G-02](SECURITY_PROOF.zh-CN.md) 依赖 [G-01](audit/G01_SAMPLER.zh-CN.md) 与宿主持久记账，单靠内存账本无法满足前提。
 
 ### 7.4 完整 3 轮签名流程
 
-1. **Round 1（`Phase 31`: `CommitW`）**：运行 Layer B 步骤 1–2，槽位迁至 `R1Committed`，采样 32 字节 $\text{salt}^{(i,m)}$ 并广播 64B 承诺 `SHAKE256("mldsa-tss/sign-r1/v4" || signCtx || uint32BE(b) || uint32BE(m) || uint8(1) || uint8(i) || salt^(i,m) || PackModQ(w^(i,m)), 64)`。线协议 `Payload`（`4 + 64K B`）：`uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`。
-2. **Round 2（`Phase 32`: `RevealW + EchoComHash`）**：校验两份承诺帧，计算回显，按 §2.2 预留并消费后，进入 `Opened` 并返回 64B `EchoComHash = SHAKE256("mldsa-tss/sign-echo/v4" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)` 与揭露数据，其中 `Commitments^(j) = com^(j,0) || ... || com^(j,K-1)`（按槽位升序拼接全部 $K$ 条 64B 承诺，每方 $64K$ 字节）；线协议 `Payload`（`68 + K*(32 + 4*k*n) B` —— ML-DSA-44 为 `68 + 4128K B`，ML-DSA-65 为 `68 + 6176K B`）：`uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`。收齐后核验 `EchoComHash`（否则 `ErrEquivocationDetected`）与承诺（否则 `IdentifiableAbort(j)`），聚合 $w^{(m)}$，分解 $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$，并按 FIPS 204 计算 **$|\tilde{c}|$ 字节挑战种子**（ML-DSA-44 为 `32 B` / $\tau=39$，ML-DSA-65 为 `48 B` / $\tau=49$；不追加自定义字段）：
+1. **Round 1（`Phase 31`: `CommitW`）**：运行 Layer B 步骤 1–2，槽位迁至 `R1Committed`，采样 32 字节 $\text{salt}^{(i,m)}$ 并广播 64B 承诺 `SHAKE256("mldsa-tss/sign-r1/v5" || signCtx || uint32BE(b) || uint32BE(m) || uint8(1) || uint8(i) || salt^(i,m) || PackModQ(w^(i,m)), 64)`。帧体（`4 + 64K B`）：`uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`。
+2. **Round 2（`Phase 32`: `RevealW + EchoComHash`）**：校验两份承诺帧，计算回显，按 §2.2 预留并消费后，进入 `Opened` 并返回 64B `EchoComHash = SHAKE256("mldsa-tss/sign-echo/v5" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)` 与揭露数据，其中 `Commitments^(j) = com^(j,0) || ... || com^(j,K-1)`（按槽位升序拼接全部 $K$ 条 64B 承诺，每方 $64K$ 字节）；帧体（`68 + K*(32 + 4*k*n) B` —— ML-DSA-44 为 `68 + 4128K B`，ML-DSA-65 为 `68 + 6176K B`）：`uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`。收齐后核验 `EchoComHash`（否则 `ErrEquivocationDetected`）与承诺（否则 `IdentifiableAbort(j)`），聚合 $w^{(m)}$，分解 $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$，并按 FIPS 204 计算 **$|\tilde{c}|$ 字节挑战种子**（ML-DSA-44 为 `32 B` / $\tau=39$，ML-DSA-65 为 `48 B` / $\tau=49$；不追加自定义字段）：
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; |\tilde{c}|\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, \tau)$$
-3. **Round 3（`Phase 33`: `Respond & Reject`）**：复核原租约，无需再次记账。随后计算精确整数 $z^{(i,m)}$、检查 $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$、清零秘密状态并广播；线协议 `Payload`：`uint32BE(b) || slot[0..K-1]: (拒绝为 uint8(0)，接受为 uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B))`（ML-DSA-44 为 `4096B + 4096B = 8192B`，ML-DSA-65 为 `5120B + 6144B = 11264B`）。
+3. **Round 3（`Phase 33`: `Respond & Reject`）**：复核原租约，无需再次记账。随后计算精确整数 $z^{(i,m)}$、按 §7.3 第 3 步判定、清零秘密状态并广播；帧体：`uint32BE(b) || slot[0..K-1]: (拒绝为 uint8(0)，接受为 uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B))`（ML-DSA-44 为 `4096B + 4096B = 8192B`，ML-DSA-65 为 `5120B + 6144B = 11264B`）。
    - *Round 3 无回显说明（`P2-H`）*：Round 3 无一致性回显，恶意方发送不同 Round 3 响应可能导致诚实方一方出签、另一方重试（重新采样，无 nonce 重用）或触发追责；宿主应做分叉兜底（共享已出签名或对滞后会话调用 `Zeroize()`）。
 4. **Finalize / Combine（`R3-02` 全槽遍历 + 防溢出 `int64` 范数检查）**：
    按 `m = 0 .. K-1` 顺序遍历**全部**候选槽：
@@ -482,7 +481,7 @@ type SignSession interface {
 在已验收的 `v0.4.4-proto-ready` `ML-DSA-65` 实现基础上，`v0.5-proto-ready` 补齐了面向 Solana `PQ Key Registry` 与 Tron `TIP-899` 的 **`ML-DSA-44`** 规范（含谱界、Rényi 预算、接收方范数界、`MakeHint` 全 $q$ 边界与多档位持久化/线协议参数化），就绪进入规格复审与代码多档位改造。
 
 **上线前仍须闭合的正式义务**（不阻塞 `v0.5` 合成原型编码，但阻塞任何生产安全声明）：
-1. 有限精度 `float64` / 定点数采样与范数舍入误差正式证明，及常量时间采样升级（`V-01`）；
+1. 验证定点实现、有限精度证明和目标平台时序（`V-01`）。
 2. 覆盖已公开/被拒承诺 $w$ 的完整 transcript 安全归约证明；
 3. 复核 [G-03](audit/G03_ESTIMATES.zh-CN.md)，论证 i.i.d. primal/dual/hybrid 估值向筛选后分布的适用范围，显式覆盖 **`ML-DSA-44`**（$\eta_{\text{share}} = 2, \widehat{B}_{\text{spec}} \le 580 - 10^{-3}$）与 **`ML-DSA-65`**（$\eta_{\text{share}} \in \{1, 2\}, \widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$）的 hybrid 与 dual 攻击；
 4. 宿主持久化不可回滚 `Consumed` 与 `Q_sign` 配额屏障（`ErrQuotaExhausted`，由持久化 `SessionGuard` 实现）端到端实现与审计、具体 DoS 告警隔离策略（诚实基线 `p_fail_model(32)`：ML-DSA-44 约 `2.89e-5`、ML-DSA-65-Default 约 `3.17e-5`，**连续 $N = 2$ 或 $3$ 次 `ErrMaxBatchesExhausted` 或 `"z1_inf"` / `"z2_corr"` `SuspectEvidence` 异常即告警并隔离该参与方组合**），以及需要第三方仲裁可转移证据时的 Round 1/2/3 全帧签名。

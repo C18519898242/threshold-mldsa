@@ -11,7 +11,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
 > [!WARNING]
 > **安全声明（Experimental Notice — 尚未获生产批准）**
 >
-> 本仓库目前处于 **Phase 2 实验原型阶段（`v0.5-proto-ready`）**，**尚未经过独立第三方密码学安全审计，严禁直接用于生产环境**。
+> 本仓库目前处于 **v5 送审准备阶段**，**尚未经过独立第三方密码学安全审计，严禁直接用于生产环境**。
 > 上线前仍待闭合的密码学与宿主工程义务见 [PROTOCOL_SPEC.zh-CN.md §9](docs/PROTOCOL_SPEC.zh-CN.md#9-v05-多档位扩展范围与上线前待闭合义务)（含 `V-01` 常量时间采样与有限精度证明、完整 transcript 归约、`lattice-estimator` 全量估值、宿主持久化 `SessionGuard` 及 Round 1/2/3 全帧认证）。
 
 ---
@@ -36,8 +36,8 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
   - `SplitFromSeed(profile, seed, walletInstanceID)` 与 `SplitStandardPrivateKey(profile, skBytes, walletInstanceID)` 新增前置 `profile Profile` 参数。
 - **同密钥严格串行、非中止遥测与配额屏障（`SessionGuard`）**：
   - 签名构造器全量校验 `KeyShare` 元信息与参数边界，并强制要求共享非空 `SessionGuard`（传入 `nil` 返回 `ErrMissingGuard`）；
-  - [Go API v0.6.0 迁移说明](CHANGELOG.md)涵盖破坏性变更。每次租约带独立代次，Round 2 在公开 `w` 前预留会话并消费批次。原租约下通过 `ReplayRound2(batch)` 读取已开启帧副本，终止后通过 `CleanupErr()` 查询释放异常。保持线上 v4。
-  - G-07 已支持两代密钥读取、恢复与派生。默认建钥和签名保持 v4，KS2 暂不能用于默认签名。v5 将与 G-01 一起启用。见[兼容性说明](CHANGELOG.md)。
+  - [Go API v0.6.0 迁移说明](CHANGELOG.md)涵盖破坏性变更。每次租约带独立代次，Round 2 在公开 `w` 前预留会话并消费批次。原租约下通过 `ReplayRound2(batch)` 读取已开启帧副本，终止后通过 `CleanupErr()` 查询释放异常。
+  - 新建钥生成 KS2，KS1 和 KS2 均使用 v5 定宽签名。三方须同步升级，保留配额历史，每轮签名帧多预留 33 字节。见[迁移说明](CHANGELOG.md)和[签名向量](testdata/sign_v5.json)。
   - `SuspectEvents()` 对 `z1` 超界或**未中心化余弦相似度** `z2_corr > 0.3`（`int64` 累加转 `float64` 防溢出）触发非中止遥测记录；
   - 提供单进程测试用 `NewInMemoryGuard()`（生产宿主必须在 ACID 数据库中落实租约 TTL 与 `(keyContext, pathBytes, sessionID, batch)` 唯一去重）。
 

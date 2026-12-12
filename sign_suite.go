@@ -6,15 +6,40 @@ import (
 )
 
 // The release selects one protocol for DKG and signing. No peer input, API
-// option or build flag may select it. Keep v4 until G-01 is activated.
-// The v5 framing tests supply a separate, test-only sampler identity.
+// option or build flag may select it. The empty v4 descriptor is retained
+// for compatibility tests only.
 type protocol struct {
 	samplerTag string
 	// Pin each approved suite independently of the parameter calculation.
 	signIDs [4][32]byte
 }
 
-func activeProtocol() protocol { return protocol{} }
+const signHeaderSize = 33
+
+// drop2-fx-strip-v1 binds the strip distribution, 4096-trial cap,
+// F=256/320, Newton scaling, residue rounding and exact norm test.
+func activeProtocol() protocol {
+	return protocol{samplerTag: "drop2-fx-strip-v1", signIDs: [4][32]byte{
+		MLDSA65Default: {
+			0x51, 0x82, 0xbb, 0xcf, 0xda, 0xe2, 0xa4, 0x49,
+			0xfb, 0x69, 0xca, 0x22, 0xbd, 0xf4, 0x60, 0x86,
+			0xf8, 0x1e, 0x67, 0x61, 0xa7, 0xf0, 0x7d, 0x9e,
+			0x5f, 0x6e, 0xc4, 0x04, 0x8a, 0x4b, 0x7d, 0x42,
+		},
+		MLDSA65ExportCompat: {
+			0x43, 0x40, 0x07, 0x72, 0x18, 0xe3, 0xc3, 0x07,
+			0x51, 0xb8, 0x8d, 0x29, 0xf0, 0x88, 0x21, 0x7c,
+			0x8c, 0xbe, 0x4a, 0x37, 0x87, 0x88, 0xde, 0xef,
+			0x74, 0xcf, 0x75, 0x77, 0x38, 0x03, 0x72, 0xf5,
+		},
+		MLDSA44: {
+			0x42, 0x42, 0xb2, 0x84, 0xab, 0xbb, 0x52, 0x12,
+			0x6f, 0x70, 0x23, 0x38, 0x0b, 0x64, 0x17, 0x98,
+			0xf3, 0x61, 0x28, 0x27, 0xdf, 0x8d, 0x95, 0x2d,
+			0xde, 0x54, 0x11, 0xc7, 0x6f, 0xe4, 0xca, 0xa1,
+		},
+	}}
+}
 
 func (p protocol) keyFormat() uint8 {
 	if p.samplerTag == "" {
@@ -71,7 +96,7 @@ func (s *signSession) payload(length, capacity int) (wire, body []byte) {
 // phase-specific length as well, so other malformed v4 bodies retain their
 // existing attribution. Round 3 carries one flag per slot plus accepted vectors.
 func (s *signSession) looksLikeV5(phase uint8, b []byte) bool {
-	const header = 33
+	const header = signHeaderSize
 	if len(b) < header || b[0] != 5 {
 		return false
 	}

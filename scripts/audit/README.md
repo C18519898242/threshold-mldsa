@@ -65,9 +65,9 @@ python3 -B -m unittest discover -s scripts/audit -v
 
 Both paths generate sign and magnitude grid indices with implicit midpoints. The synthetic source is SplitMix64 for cost tracking only. The system source buffers Linux `getrandom` in 64 KiB chunks. `coin_bytes` counts words consumed, excluding any unused final buffer. The CDF kernel folds the quantile and reads all positive thresholds and coefficients on each coordinate. Rejection uses eight words per trial plus F/64 words on success. Both round entropy consumption up to whole words. Raw coins and sampled indices are never saved. The driver fails on exhausted retries or failed checks. These offline kernels have no production erasure or side-channel assurances and do not run Drop-2 normalization or signing.
 
-## Test-only Go mask prototype
+## Go v5 mask tests and diagnostics
 
-Run from the repository root. The `g01proto` tag adds only test files. The timer requires an explicit environment switch. No signing API or suite changes.
+Run from the repository root. The default suite checks [signing vectors](../../testdata/sign_v5.json). The `g01proto` tag adds test files only. The timer requires an explicit environment switch.
 
 ```sh
 go vet -tags g01proto ./...
@@ -78,7 +78,7 @@ go tool objdump -s 'mldsa.g01(Probability|Bernoulli|Trial$|Mul|Inverse|Quantize)
 python3 -B -m unittest discover -s scripts/audit -v
 ```
 
-[Mask code](../../g01_mask_test.go) uses [math/bits](https://pkg.go.dev/math/bits#Mul64) for multiword operations. [Oracles](../../g01_oracle_test.go) alone use big integers on public fixtures. Uniform replay checks three C++ synthetic digests, including discarded-bit conventions. The selected strip sampler reads directly from [crypto/rand](https://pkg.go.dev/crypto/rand) through a new 64 KiB buffer per batch. See [G-02 entropy assumptions](../../docs/SECURITY_PROOF.md). CI explicitly skips `TestG01Measure`, even if the timing switch is set.
+[Mask code](../../g01_mask.go) uses [math/bits](https://pkg.go.dev/math/bits#Mul64) for multiword operations. [Oracles](../../g01_oracle_test.go) alone use big integers on public fixtures. Uniform replay checks three C++ synthetic digests, including discarded-bit conventions. The selected strip sampler reads directly from [crypto/rand](https://pkg.go.dev/crypto/rand) through a new 64 KiB buffer per batch. See [G-02 entropy assumptions](../../docs/SECURITY_PROOF.md). CI explicitly skips `TestG01Measure`, even if the timing switch is set.
 
 [Measurement code](../../g01_measure_test.go) ran on 2026-12-12 using Go 1.25.0 cross-built on Windows for linux/amd64 v1, CGO disabled, on the same WSL2 CPU 2 as the C++ experiment. The [batch CSV](g01_direct_batch.csv) and [Welch CSV](g01_direct_welch.csv) contain the corresponding stdout records with the leading `batch,` or `welch,` removed. Keep the header and round 0. Profile IDs 3, 1 and 2 identify MLDSA44, MLDSA65Default and MLDSA65ExportCompat. The saved run includes 72 batches and 15 comparisons. Python recomputes both language tables, byte counts and Welch scores. The [old batches](g01_go_batch.csv) and [old diagnostics](g01_go_welch.csv) are unchanged historical evidence. Replay them at `82e36d1`.
 

@@ -42,13 +42,13 @@ func TestG01Measure(t *testing.T) {
 				mode := modes[(step+round)%len(modes)]
 				runtime.GC()
 				var trials, logical uint64
-				var masks []slotMask
+				var masks []floatMask
 				var out []g01Coordinate
 				var err error
 				start := time.Now()
 				switch mode {
 				case "float":
-					masks = make([]slotMask, p.slots)
+					masks = make([]floatMask, p.slots)
 					for i := range masks {
 						masks[i], err = sampleDrop2MaskFrom(rand.Reader, int(params.K), int(params.L), params.Nu, params.RPrime)
 						if err != nil {

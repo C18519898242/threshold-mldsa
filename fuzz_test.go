@@ -77,11 +77,15 @@ func fuzzDeterministicBytes(dst []byte, domain string, prof Profile, party Party
 }
 
 func startSignBatchWithDeterministicReader(s *signSession, prof Profile) RoundMessage {
+	return startTestStream(s, prof, s.batch)
+}
+
+func startTestStream(s *signSession, prof Profile, stream uint32) RoundMessage {
 	xof := sha3.NewSHAKE256()
 	var hdr [6]byte
 	hdr[0] = byte(prof)
 	hdr[1] = byte(s.share.PartyID)
-	binary.BigEndian.PutUint32(hdr[2:6], s.batch)
+	binary.BigEndian.PutUint32(hdr[2:6], stream)
 	_, _ = xof.Write([]byte("fuzz-sign-batch"))
 	_, _ = xof.Write(hdr[:])
 
@@ -424,16 +428,8 @@ func cloneSigningFixture(tpl *signSession, g SessionGuard, firstBatch uint32) *s
 		sm := tpl.slots[i]
 		sm.y1 = ring.CloneIntVec(sm.y1)
 		sm.y2 = ring.CloneIntVec(sm.y2)
-		if sm.delta1 != nil {
-			d1 := make([][ring.N]float64, len(sm.delta1))
-			copy(d1, sm.delta1)
-			sm.delta1 = d1
-		}
-		if sm.delta2 != nil {
-			d2 := make([][ring.N]float64, len(sm.delta2))
-			copy(d2, sm.delta2)
-			sm.delta2 = d2
-		}
+		sm.coords = append([]g01Coordinate(nil), sm.coords...)
+
 		sm.w = ring.CloneVec(sm.w)
 		cp.slots[i] = sm
 	}
@@ -525,10 +521,10 @@ func captureDeriveSecretRefs(d *deriveSession) deriveSecretRefs {
 type signSecretRefs struct {
 	y1     []ring.IntVec
 	y2     []ring.IntVec
-	delta1 [][][ring.N]float64
-	delta2 [][][ring.N]float64
-	myZ1   []ring.IntVec
-	myZ2   []ring.IntVec
+	coords [][]g01Coordinate
+
+	myZ1 []ring.IntVec
+	myZ2 []ring.IntVec
 }
 
 func captureSignSecretRefs(s *signSession) signSecretRefs {
@@ -536,16 +532,16 @@ func captureSignSecretRefs(s *signSession) signSecretRefs {
 	refs := signSecretRefs{
 		y1:     make([]ring.IntVec, n),
 		y2:     make([]ring.IntVec, n),
-		delta1: make([][][ring.N]float64, n),
-		delta2: make([][][ring.N]float64, n),
-		myZ1:   make([]ring.IntVec, n),
-		myZ2:   make([]ring.IntVec, n),
+		coords: make([][]g01Coordinate, n),
+
+		myZ1: make([]ring.IntVec, n),
+		myZ2: make([]ring.IntVec, n),
 	}
 	for m := 0; m < n; m++ {
 		refs.y1[m] = s.slots[m].y1
 		refs.y2[m] = s.slots[m].y2
-		refs.delta1[m] = s.slots[m].delta1
-		refs.delta2[m] = s.slots[m].delta2
+		refs.coords[m] = s.slots[m].coords
+
 		refs.myZ1[m] = s.myZ1[m]
 		refs.myZ2[m] = s.myZ2[m]
 	}
@@ -584,13 +580,11 @@ func assertDeriveSecretsZeroed(t testing.TB, d *deriveSession, refs deriveSecret
 	assertIntVecZero(t, "deriveSession.s2Share", d.s2Share)
 }
 
-func assertFloatVecZero(t testing.TB, name string, v [][ring.N]float64) {
+func assertCoordsZero(t testing.TB, v []g01Coordinate) {
 	t.Helper()
-	for a := range v {
-		for u := 0; u < ring.N; u++ {
-			if v[a][u] != 0 {
-				t.Fatalf("%s[%d][%d] not zeroed", name, a, u)
-			}
+	for i := range v {
+		if v[i] != (g01Coordinate{}) {
+			t.Fatalf("coordinate %d not zeroed", i)
 		}
 	}
 }
@@ -604,16 +598,16 @@ func assertSignSecretsZeroed(t testing.TB, s *signSession, refs signSecretRefs) 
 	for m := range refs.y1 {
 		assertIntVecZero(t, "refs.y1", refs.y1[m])
 		assertIntVecZero(t, "refs.y2", refs.y2[m])
-		assertFloatVecZero(t, "refs.delta1", refs.delta1[m])
-		assertFloatVecZero(t, "refs.delta2", refs.delta2[m])
+		assertCoordsZero(t, refs.coords[m])
+
 		assertIntVecZero(t, "refs.myZ1", refs.myZ1[m])
 		assertIntVecZero(t, "refs.myZ2", refs.myZ2[m])
 	}
 	for m := range s.slots {
 		assertIntVecZero(t, "slot.y1", s.slots[m].y1)
 		assertIntVecZero(t, "slot.y2", s.slots[m].y2)
-		assertFloatVecZero(t, "slot.delta1", s.slots[m].delta1)
-		assertFloatVecZero(t, "slot.delta2", s.slots[m].delta2)
+		assertCoordsZero(t, s.slots[m].coords)
+
 	}
 	for m := range s.myZ1 {
 		assertIntVecZero(t, "myZ1", s.myZ1[m])
@@ -642,7 +636,7 @@ func assertIntVecZero(t testing.TB, name string, v ring.IntVec) {
 // TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths builds fixtures twice independently
 // in-process and compares bytes, then replays post-Round-1 phases from deterministic first-round
 // snapshots (native -fuzz smoke runs exercise separate worker processes).
-// Signing Round 1 fixture construction exercises production startBatch(r) / sampleDrop2MaskFrom(r)
+// Signing Round 1 fixture construction exercises production startBatch(r) / sampleMasks(r)
 // directly with a deterministic SHAKE reader; DKG Phase1CommitSeeds, Derive Phase1CommitT, and
 // crypto/rand production entrypoints are covered by the full-protocol unit tests in dkg_derive_test.go and sign_test.go.
 func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
@@ -762,7 +756,7 @@ func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
 		gAllRej := NewInMemoryGuard()
 		srAllRej := cloneSignSessionForFuzz(f2.signStepR3, gAllRej)
 		srAllRejRefs := captureSignSecretRefs(srAllRej)
-		allRejPayload := appendUint32BE(nil, f1.signStepR3.batch)
+		allRejPayload := appendUint32BE(bytes.Clone(f1.signStepR3.frameHeader), f1.signStepR3.batch)
 		allRejPayload = append(allRejPayload, make([]byte, int(f1.signStepR3.params.ParallelSlots))...)
 		allRejPeer := f1.signR3[1]
 		allRejPeer.Payload = allRejPayload
@@ -938,8 +932,8 @@ func FuzzDecodeRound3Payload(f *testing.F) {
 	f44 := bundle.byProfile[MLDSA44]
 	f65 := bundle.byProfile[MLDSA65Default]
 
-	f.Add(uint8(0), f44.signStepR3.batch, f44.signR3[1].Payload)
-	f.Add(uint8(1), f65.signStepR3.batch, f65.signR3[1].Payload)
+	f.Add(uint8(0), f44.signStepR3.batch, f44.signR3[1].Payload[signHeaderSize:])
+	f.Add(uint8(1), f65.signStepR3.batch, f65.signR3[1].Payload[signHeaderSize:])
 
 	p44, _ := GetParams(MLDSA44)
 	allRejected := make([]byte, 4+int(p44.ParallelSlots))
@@ -1207,11 +1201,11 @@ func FuzzSignStateMachine(f *testing.F) {
 	f.Add(uint8(1), uint8(1), uint8(1), f65.signR2[2].Payload)
 	f.Add(uint8(1), uint8(2), uint8(1), f65.signR3[2].Payload)
 
-	allRejected44 := appendUint32BE(nil, f44.signStepR3.batch)
+	allRejected44 := appendUint32BE(bytes.Clone(f44.signStepR3.frameHeader), f44.signStepR3.batch)
 	allRejected44 = append(allRejected44, make([]byte, int(f44.signStepR3.params.ParallelSlots))...)
 	f.Add(uint8(0), uint8(2), uint8(0), allRejected44)
 
-	allRejected65 := appendUint32BE(nil, f65.signStepR3.batch)
+	allRejected65 := appendUint32BE(bytes.Clone(f65.signStepR3.frameHeader), f65.signStepR3.batch)
 	allRejected65 = append(allRejected65, make([]byte, int(f65.signStepR3.params.ParallelSlots))...)
 	f.Add(uint8(1), uint8(2), uint8(1), allRejected65)
 
@@ -1249,7 +1243,7 @@ func FuzzSignStateMachine(f *testing.F) {
 			_, charged := ledger.consumed[key]
 			_, reserved := ledger.reserved[key.reservationKey]
 			if err == nil || opened.Payload != nil {
-				if !charged || !reserved || err != nil || len(opened.Payload) < 4 || binary.BigEndian.Uint32(opened.Payload) != key.batch || opened.SessionID != key.sessionID || opened.Phase != signRound2RevealW {
+				if !charged || !reserved || err != nil || len(opened.Payload) < signHeaderSize+4 || !bytes.HasPrefix(opened.Payload, s.frameHeader) || binary.BigEndian.Uint32(opened.Payload[signHeaderSize:]) != key.batch || opened.SessionID != key.sessionID || opened.Phase != signRound2RevealW {
 					t.Fatalf("Round 2 output without matching commits: S=%v B=%v err=%v", reserved, charged, err)
 				}
 			} else if charged {
@@ -1262,7 +1256,11 @@ func FuzzSignStateMachine(f *testing.F) {
 				return
 			}
 			var abortErr *IdentifiableAbortError
-			if !errors.As(err, &abortErr) || abortErr.Party != mutatedPeer {
+			if !bytes.HasPrefix(payload, s.frameHeader) {
+				if !errors.Is(err, ErrSuiteMismatch) || errors.As(err, &abortErr) {
+					t.Fatalf("bad suite misclassified: %v", err)
+				}
+			} else if !errors.As(err, &abortErr) || abortErr.Party != mutatedPeer {
 				t.Fatalf("unexpected AdvanceRound2 error: got %v, want IdentifiableAbortError(Party=%d)", err, mutatedPeer)
 			}
 			if !s.done || s.leaseToken != 0 {
@@ -1291,7 +1289,11 @@ func FuzzSignStateMachine(f *testing.F) {
 				return
 			}
 			var abortErr *IdentifiableAbortError
-			if !(errors.As(err, &abortErr) && abortErr.Party == mutatedPeer) && !errors.Is(err, ErrEquivocationDetected) {
+			if !bytes.HasPrefix(payload, s.frameHeader) {
+				if !errors.Is(err, ErrSuiteMismatch) || errors.As(err, &abortErr) {
+					t.Fatalf("bad suite misclassified: %v", err)
+				}
+			} else if !(errors.As(err, &abortErr) && abortErr.Party == mutatedPeer) && !errors.Is(err, ErrEquivocationDetected) {
 				t.Fatalf("unexpected AdvanceRound3 error: got %v, want IdentifiableAbortError(Party=%d) or ErrEquivocationDetected", err, mutatedPeer)
 			}
 			if !s.done || s.leaseToken != 0 {
@@ -1324,7 +1326,11 @@ func FuzzSignStateMachine(f *testing.F) {
 					t.Fatalf("unexpected premature ErrMaxBatchesExhausted at batch=%d (MaxBatches=%d)",
 						fix.signStepR3.batch, fix.signStepR3.params.MaxBatches)
 				}
-				if !(errors.As(err, &abortErr) && abortErr.Party == mutatedPeer) &&
+				if !bytes.HasPrefix(payload, s.frameHeader) {
+					if !errors.Is(err, ErrSuiteMismatch) || errors.As(err, &abortErr) {
+						t.Fatalf("bad suite misclassified: %v", err)
+					}
+				} else if !(errors.As(err, &abortErr) && abortErr.Party == mutatedPeer) &&
 					!errors.Is(err, ErrInternalSelfVerifyFailed) &&
 					!isExhausted {
 					t.Fatalf("unexpected Finalize error: got %v", err)

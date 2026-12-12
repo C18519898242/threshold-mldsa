@@ -7,6 +7,23 @@ on:
     branches: [main, dev, audit-prep]
 
 jobs:
+  race:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tags: ["", "mldsa_testing"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run full suite under the race detector
+        env:
+          CGO_ENABLED: "1"
+          TAGS: ${{ matrix.tags }}
+        run: go test -tags="$TAGS" -race -timeout=30m -count=1 ./...
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -32,18 +49,8 @@ jobs:
           go vet ./...
           go vet -tags mldsa_testing ./...
 
-      - name: G-01 prototype functional and oracle tests
+      - name: G-01 v5 vectors, functional and oracle tests
         run: go test -count=1 -tags g01proto -run 'G01|Oracle' -skip '^TestG01Measure$' .
-
-      - name: Run tests with race detector (default build)
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -count=1 ./...
-
-      - name: Run Mode B tests with race detector (mldsa_testing)
-        env:
-          CGO_ENABLED: "1"
-        run: go test -tags mldsa_testing -race -count=1 ./...
 
       - name: Bounded native fuzz smoke checks
         run: |

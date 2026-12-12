@@ -10,12 +10,8 @@ import (
 )
 
 func TestModeB_RejectedInDefaultBuild(t *testing.T) {
-	walletID := []byte("modeb-disabled-wallet")
-	var dkgSID [32]byte
-	dkgSID[0] = 0xAA
-
 	for _, prof := range []Profile{MLDSA65Default, MLDSA44} {
-		shares := runFullDKG(t, prof, walletID, dkgSID, [3][]byte{nil, nil, nil})
+		shares := legacyShares(t, prof, "root")
 		defer func() {
 			for i := range shares {
 				shares[i].Zeroize()

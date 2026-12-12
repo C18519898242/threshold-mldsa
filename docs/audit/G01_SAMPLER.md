@@ -2,7 +2,7 @@
 
 [简体中文](G01_SAMPLER.zh-CN.md) · [G-02 budget](../SECURITY_PROOF.md) · [Current implementation](../../sign.go) · [Integer replay](../../scripts/audit/phase_a_budget.py)
 
-**Phase A status.** Project review accepted the Newton error and strip cancellation arguments at `82e36d1`. The selected production design uses §3.4 strips and direct `crypto/rand`. The §6 prototype builds only under `g01proto`. Production signing still uses floating point.
+**Phase A status.** Project review accepted Newton scaling and strip cancellation at `82e36d1`. The active [v5 signer](../../sign.go) uses [fixed-width masks](../../g01_mask.go), §3.4 strips and direct `crypto/rand`. `g01proto` adds test oracles, a historical float comparator and timing diagnostics.
 
 ## 1. Hybrid lemma and order
 
@@ -128,7 +128,7 @@ $$
 
 With $c=1$ for the first coordinate and 2 elsewhere, take $N_j=4\lfloor(\lfloor u_j\rfloor+2-c)/4\rfloor+c$. Use two's complement and signed floor for negatives. Rounding to the residue class costs at most 2 units. Bound the combined error by 3. Since $3\sqrt d<256$ the point remains strictly inside. Recheck §4 using $2\sqrt{d+2}\nu r'+256\nu+3\sqrt d<2^{30}$ with unchanged F. Near ties the result can differ from exact cross-products, so bind a new algorithm version.
 
-Let $f=F/64$ and $q=2f+1$. H uses $2f+2$ words and Y uses q. The squared product with H needs $2q+2f+2$ words of scratch and the Newton numerator needs $3q+1$, both at most 34. Very short vectors rule out assuming typical H. For $m_s<2^{2F+86}$ reserve $2f+2$ words and for coordinate products reserve $3f+3$. As $|G_j|\le\sqrt H$, signed N needs just $f+1$ words. See [fixed-width code](../../g01_mask_test.go) and [independent big-integer tests](../../g01_oracle_test.go).
+Let $f=F/64$ and $q=2f+1$. H uses $2f+2$ words and Y uses q. The squared product with H needs $2q+2f+2$ words of scratch and the Newton numerator needs $3q+1$, both at most 34. Very short vectors rule out assuming typical H. For $m_s<2^{2F+86}$ reserve $2f+2$ words and for coordinate products reserve $3f+3$. As $|G_j|\le\sqrt H$, signed N needs just $f+1$ words. See [fixed-width code](../../g01_mask.go) and [independent big-integer tests](../../g01_oracle_test.go).
 
 ### 3.4 Strip proposal for B
 
@@ -212,7 +212,7 @@ Time starts with coin generation and ends with all fine indices written for one 
 ### 5.4 Acceptance
 
 - Run `python -B scripts/audit/phase_a_budget.py` and `python -B -m unittest discover -s scripts/audit -v`. Check Go constants, analytic inequalities, widths and negative cases. These tools do not certify production coefficients.
-- Use independent high-precision intervals for tails, minimum norm, signed half-integers, modulo 4 ties, both sides of the shell, maximal shifts and accumulator extremes. Exhaust reduced-dimensional masses including rejected w and open-only paths. Production vectors await stabilization.
+- Use independent high-precision intervals for tails, minimum norm, signed half-integers, modulo 4 ties, both sides of the shell, maximal shifts and accumulator extremes. Exhaust reduced-dimensional masses including rejected w and open-only paths. See §7 for the regression vectors.
 - Require fixed control flow and memory access for masks, fixed-round division and square-root comparisons, `NegacyclicMulInt`, `IntPolyToPoly`, responses and rejection. Inspect assembly, carries and erasure per platform. Only branch on the flag for encoding once it is public. Use chi-square, KS and Welch timing checks for diagnostics only.
 - Project review accepted the strip weights and Newton bound. Audit still needs to verify retry timing, common aborts and entropy assumptions. G-02 ideal transcript simulation and historical losses remain open.
 
@@ -226,7 +226,7 @@ Time starts with coin generation and ends with all fine indices written for one 
 | `MLDSA65Default` | 11.312 | 5.379 | 100.189 | 19.887 | 1.76× |
 | `MLDSA65ExportCompat` | 6.957 | 3.304 | 60.814 | 12.622 | 1.81× |
 
-Float calls the existing `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-width totals include batch setup, fresh entropy, trials, normalization, quantization and scratch cleanup. Output N and integer y determine the exact residual. All columns include allocation and exclude output erasure. The isolated normalization measurement uses pre-generated batches. Normalization is already included in fixed totals. Salt, w, commitments, rejection decisions and later signing are outside the timer. Divide total coordinates by total trials across five direct batches per route. MB means average logical coin bytes per batch divided by one million, excluding unused final buffer bytes.
+Float calls the historical `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-width totals include batch setup, fresh entropy, trials, normalization, quantization and scratch cleanup. Output N and integer y determine the exact residual. All columns include allocation and exclude output erasure. The isolated normalization measurement uses pre-generated batches. Normalization is already included in fixed totals. Salt, w, commitments, rejection decisions and later signing are outside the timer. Divide total coordinates by total trials across five direct batches per route. MB means average logical coin bytes per batch divided by one million, excluding unused final buffer bytes.
 
 | Profile | U acceptance | U MB | S acceptance | S MB |
 | --- | ---: | ---: | ---: | ---: |
@@ -238,6 +238,10 @@ Float calls the existing `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-
 
 Inspected `g01Probability`, `g01Bernoulli`, `g01Trial` and the inlined strip scan in the measured Linux amd64 binary. Shifts use `SHLQ CL` and masks use `SBBQ`. Observed conditional jumps correspond to public configuration, loops, lengths or stack checks. Each trial uses eight words and 18 steps. Only aggregate acceptance selects a retry. The `82e36d1` review also inspected the same functions for Windows amd64 and cross-compiled Linux arm64. The former also used `SHLQ` and `SBBQ`. The latter used `LSL` for the variable shift. No ARM hardware timing was performed. Full platform, compiler, cache and erasure validation remains open.
 
-**Rollout order.** Implement G-04 and G-05 first so durable accounting and lease checks precede disclosure of w. Then use G-07 to bind the new `samplerTag`, `SignSuiteID` and `sign-ctx/v5` before integrating G-01. Activate the version and sampler together. Never run the new sampler under the old identifier. Verify legacy migration, mixed-suite rejection and counter continuity before switching. See the [batch 3 design](STAGE1_BATCH3.md) and [G-02 §3](../SECURITY_PROOF.md).
+## 7. Active v5 suite and regression vectors
+
+`drop2-fx-strip-v1` pins route B, §§3.2–3.4, 4096 trials per coordinate, F = 256/320 and the integer norm in [§7.3](../PROTOCOL_SPEC.md). [Binding](../../sign_suite.go) compares the computed ID to a constant for each profile. Before Round 1 output, a sampler cap or short entropy read terminates the session without a charge. The [oracle](../../g01_oracle_test.go) compares shifted sums to big integers and tests the weighted threshold and its neighbors at distance one. The §6 timings predate integration. Hardware timing and full proof review remain open.
+
+[Six vectors](../../testdata/sign_v5.json) replay [Pure signing](../../sign_vectors_test.go) on frozen KS1 roots and deterministic KS2 roots from `g07Roots`. Message `sign-v5`, context `vectors`, session ID 05 followed by 31 zero bytes. For public tests only, each batch reads SHAKE256 over ASCII `sign-v5-vector`, single bytes profile, format and party, then uint32BE batch. Include the unused tail of the last 64 KiB mask refill before the salts. Hash the full signing context with SHA-256. For the transcript hash concatenate all batches including retries, then phases 31–33 and parties 1–3 in order within each batch. Each record is `phase || from || sessionID || uint32BE(payload length) || payload` with byte-sized phase and sender. Store SHA-256 of that stream and the complete verified FIPS signature.
 
 **Platform acceptance.** After production integration repeat the batch comparison, stratified Welch diagnostics and assembly checks on bare-metal x86-64 and physical ARM64 using target kernels. Record CPU, kernel, Go version, entropy path, build flags and raw statistics. CI runs functional and oracle tests without timing thresholds. The WSL run cannot replace either hardware check.

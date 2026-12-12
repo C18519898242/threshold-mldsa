@@ -403,18 +403,14 @@ func TestSignR302_CombinerSkipsHintRejectedSlot0AndAcceptsSlot1(t *testing.T) {
 				}
 				sess[i].slots[0].y1 = y1
 				sess[i].slots[0].y2 = y2
-				for a := range sess[i].slots[0].delta1 {
-					clear(sess[i].slots[0].delta1[a][:])
-				}
-				for b := range sess[i].slots[0].delta2 {
-					clear(sess[i].slots[0].delta2[b][:])
-				}
+				clear(sess[i].slots[0].coords)
+
 				sess[i].slots[0].w = computePublicT(matA, y1, y2)
 				sess[i].peerW[0][i] = sess[i].slots[0].w
 				packedW := sc.PackModQ(sess[i].slots[0].w)
 				com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
 				sess[i].comW[0][i] = com
-				copy(m.Payload[4:4+64], com[:])
+				copy(m.Payload[signHeaderSize+4:signHeaderSize+4+64], com[:])
 				r1[i] = m
 			}
 
@@ -561,18 +557,14 @@ func runSingleBatchWithCustomPartyMasks(
 			}
 			sess[i].slots[0].y1 = ring.CloneIntVec(y1)
 			sess[i].slots[0].y2 = ring.CloneIntVec(y2)
-			for a := range sess[i].slots[0].delta1 {
-				clear(sess[i].slots[0].delta1[a][:])
-			}
-			for b := range sess[i].slots[0].delta2 {
-				clear(sess[i].slots[0].delta2[b][:])
-			}
+			clear(sess[i].slots[0].coords)
+
 			sess[i].slots[0].w = computePublicT(matA, y1, y2)
 			sess[i].peerW[0][i] = sess[i].slots[0].w
 			packedW := sc.PackModQ(sess[i].slots[0].w)
 			com := sess[i].comWForSlot(sess[i].batch, 0, sess[i].share.PartyID, sess[i].slots[0].salt[:], packedW)
 			sess[i].comW[0][i] = com
-			copy(r1[i].Payload[4:4+64], com[:])
+			copy(r1[i].Payload[signHeaderSize+4:signHeaderSize+4+64], com[:])
 		}
 	}
 
@@ -621,6 +613,7 @@ func runSingleBatchWithCustomPartyMasks(
 				peerZ2ForTelemetry[i-1] = ring.CloneIntVec(z2)
 			}
 			var buf []byte
+			buf = append(buf, sess[i].frameHeader...)
 			buf = appendUint32BE(buf, sess[i].batch)
 			buf = append(buf, 1)
 			buf = appendIntVecLE(buf, z1)
@@ -661,7 +654,7 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 		}
 		r1Bad := r1[1]
 		r1Bad.Payload = append([]byte(nil), r1[1].Payload...)
-		r1Bad.Payload[10] ^= 0xff // equivocate commitment shown to Party 3
+		r1Bad.Payload[signHeaderSize+10] ^= 0xff // equivocate commitment shown to Party 3
 		r2_1, _ := sess[1].AdvanceRound2([2]RoundMessage{r1[0], r1[2]})
 		r2_2, _ := sess[2].AdvanceRound2([2]RoundMessage{r1[0], r1Bad})
 		if _, err := sess[0].AdvanceRound2([2]RoundMessage{r1[1], r1[2]}); err != nil {
@@ -690,7 +683,7 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 		r2_1, _ := sess[1].AdvanceRound2([2]RoundMessage{r1[0], r1[2]})
 		r2_2, _ := sess[2].AdvanceRound2([2]RoundMessage{r1[0], r1[1]})
 		r2_1.Payload = append([]byte(nil), r2_1.Payload...)
-		r2_1.Payload[120] ^= 0x01 // tamper w reveal for Party 2
+		r2_1.Payload[signHeaderSize+120] ^= 0x01 // tamper w reveal for Party 2
 		_, err := sess[0].AdvanceRound3([2]RoundMessage{r2_1, r2_2})
 		var abortErr *IdentifiableAbortError
 		if !errors.As(err, &abortErr) || abortErr.Party != Party2 {
@@ -736,18 +729,14 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 				r1[i], _ = ts[i].StartBatch()
 				ring.ZeroizeIntVec(ts[i].slots[0].y1)
 				ring.ZeroizeIntVec(ts[i].slots[0].y2)
-				for a := range ts[i].slots[0].delta1 {
-					clear(ts[i].slots[0].delta1[a][:])
-				}
-				for b := range ts[i].slots[0].delta2 {
-					clear(ts[i].slots[0].delta2[b][:])
-				}
+				clear(ts[i].slots[0].coords)
+
 				ts[i].slots[0].w = computePublicT(matA, ts[i].slots[0].y1, ts[i].slots[0].y2)
 				ts[i].peerW[0][i] = ts[i].slots[0].w
 				pw := sc65.PackModQ(ts[i].slots[0].w)
 				c := ts[i].comWForSlot(0, 0, ts[i].share.PartyID, ts[i].slots[0].salt[:], pw)
 				ts[i].comW[0][i] = c
-				copy(r1[i].Payload[4:4+64], c[:])
+				copy(r1[i].Payload[signHeaderSize+4:signHeaderSize+4+64], c[:])
 			}
 			for i := 0; i < 3; i++ {
 				r2[i], _ = ts[i].AdvanceRound2([2]RoundMessage{r1[(i+1)%3], r1[(i+2)%3]})
@@ -756,7 +745,7 @@ func TestSignAdversarial_EquivocationCheatingFlatZ2SpikeAndZ2Corr(t *testing.T) 
 				r3[i], _ = ts[i].AdvanceRound3([2]RoundMessage{r2[(i+1)%3], r2[(i+2)%3]})
 			}
 			// Flip first int32 of slot 0 z1 in Party 2's Round 3 payload
-			r3[1].Payload[4+1] ^= 0x01
+			r3[1].Payload[signHeaderSize+4+1] ^= 0x01
 			_, _, err = ts[0].Finalize([2]RoundMessage{r3[1], r3[2]})
 		}
 		var abortErr *IdentifiableAbortError
@@ -968,7 +957,7 @@ func TestSignPerKeySequentialLease(t *testing.T) {
 	}
 	r1Bad := r1a[1]
 	r1Bad.Payload = append([]byte(nil), r1a[1].Payload...)
-	r1Bad.Payload[10] ^= 0xff
+	r1Bad.Payload[signHeaderSize+10] ^= 0xff
 	_, _ = sa[0].AdvanceRound2([2]RoundMessage{r1a[1], r1a[2]})
 	r2_1, _ := sa[1].AdvanceRound2([2]RoundMessage{r1a[0], r1a[2]})
 	r2_2, _ := sa[2].AdvanceRound2([2]RoundMessage{r1a[0], r1Bad})

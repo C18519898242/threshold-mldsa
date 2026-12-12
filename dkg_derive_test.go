@@ -235,16 +235,8 @@ func TestDKGModeA_DefaultAndExportCompat(t *testing.T) {
 			// RecoverRootShare must reproduce Party 2's share bit-for-bit directly from persisted ShareCtr.
 			var seed2 [32]byte
 			copy(seed2[:], s2)
-			rec2, err := RecoverRootShare(
-				tc.profile,
-				walletID,
-				Party2,
-				seed2,
-				defShares[1].ShareCtr,
-				defShares[1].Rho,
-				defShares[1].ChainCode,
-				defShares[1].PartyPublicT,
-			)
+			rec2, err := RecoverRootShareV2(testRecoveryMeta(defShares[1]), Party2, seed2, defShares[1].ShareCtr, defShares[1].PartyPublicT)
+
 			if err != nil {
 				t.Fatalf("RecoverRootShare: %v", err)
 			}
@@ -425,17 +417,8 @@ func TestDeriveHardenedPathAndRecovery(t *testing.T) {
 		child := runFullDerive(t, roots, pathA, dsid)
 		var seed3 [32]byte
 		copy(seed3[:], s3)
-		recChild3, err := RecoverDerivedShare(
-			prof,
-			walletID,
-			Party3,
-			seed3,
-			roots[2].KeyContext,
-			roots[2].ChainCode,
-			pathA,
-			child[2].ShareCtr,
-			child[2].PartyPublicT,
-		)
+		recChild3, err := RecoverDerivedShareV2(testRecoveryMeta(roots[2]), Party3, seed3, pathA, child[2].ShareCtr, child[2].PartyPublicT)
+
 		if err != nil {
 			t.Fatalf("RecoverDerivedShare(profile=%d): %v", prof, err)
 		}
@@ -491,14 +474,14 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	sid[0] = 0xC7
 	m44ChildShares := runFullDerive(t, m44Roots, []uint32{44, 501, 0}, sid)
 
-	// Verify 100% v0.4.4 MLDSAKS1 v1 byte-length parity for ML-DSA-65 blobs.
+	// KS2 adds two 32-byte identifiers to the legacy ML-DSA-65 header.
 	raw65NonMnem, err := nonMnemRoots[0].MarshalBinary()
 	if err != nil {
 		t.Fatalf("MarshalBinary(MLDSA65 non-mnem): %v", err)
 	}
-	want65NonMnemLen := 17 + 4 + len(walletID) + 4 + len(rootPathBytes) + 32 + 32 + 32 + 1952 + 64 + 3*6144 + 1280 + 1536 + 32
+	want65NonMnemLen := 17 + 64 + 4 + len(walletID) + 4 + len(rootPathBytes) + 32 + 32 + 32 + 1952 + 64 + 3*6144 + 1280 + 1536 + 32
 	if len(raw65NonMnem) != want65NonMnemLen {
-		t.Fatalf("MLDSA65 MLDSAKS1 length = %d, want v0.4.4 exact %d", len(raw65NonMnem), want65NonMnemLen)
+		t.Fatalf("MLDSA65 KS2 length = %d, want %d", len(raw65NonMnem), want65NonMnemLen)
 	}
 
 	cases := []struct {
@@ -556,9 +539,9 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 
 	// 2. Negative / corrupted serialized KeyShare tests.
 	baseRaw := raw65NonMnem
-	wLen := int(binary.BigEndian.Uint32(baseRaw[17:21]))
-	pLen := int(binary.BigEndian.Uint32(baseRaw[21+wLen : 21+wLen+4]))
-	offAfterPath := 21 + wLen + 4 + pLen
+	wLen := int(binary.BigEndian.Uint32(baseRaw[81:85]))
+	pLen := int(binary.BigEndian.Uint32(baseRaw[85+wLen : 85+wLen+4]))
+	offAfterPath := 85 + wLen + 4 + pLen
 	// Offsets after PathBytes: rho(32), chainCode(32), keyContext(32), PK(1952), TR(64), PartyPublicT(3*6144), s1(1280)
 	offKeyCtx := offAfterPath + 64
 	offPK := offAfterPath + 96
@@ -573,8 +556,8 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 		}
 	}
 	corruptAndExpectErr("bad_magic", func(b []byte) []byte { b[0] = 'X'; return b })
-	corruptAndExpectErr("bad_version", func(b []byte) []byte { b[8] = 2; return b })
-	corruptAndExpectErr("bad_flags", func(b []byte) []byte { b[12] = 0x02; return b })
+	corruptAndExpectErr("bad_version", func(b []byte) []byte { b[8] = 3; return b })
+	corruptAndExpectErr("bad_flags", func(b []byte) []byte { b[76] = 0x02; return b })
 	corruptAndExpectErr("truncated", func(b []byte) []byte { return b[:len(b)-1] })
 	corruptAndExpectErr("trailing_byte", func(b []byte) []byte { return append(b, 0) })
 	corruptAndExpectErr("bad_keyContext", func(b []byte) []byte { b[offKeyCtx] ^= 0x01; return b })
@@ -605,16 +588,16 @@ func TestKeyShareMarshalUnmarshal_AllOriginsAndValidation(t *testing.T) {
 	// Derived child with illegal hasRootSeed=1 must fail.
 	childRaw, _ := childShares[0].MarshalBinary()
 	childRawBadSeed := append(append([]byte(nil), childRaw...), make([]byte, 32)...)
-	childRawBadSeed[12] = 0x01
+	childRawBadSeed[76] = 0x01
 	if _, err := UnmarshalKeyShare(childRawBadSeed); err == nil {
 		t.Fatalf("expected UnmarshalKeyShare to reject child share with hasRootSeed=1")
 	}
 
 	// Corrupt child Rho must fail.
-	wLenC := int(binary.BigEndian.Uint32(childRaw[17:21]))
-	pLenC := int(binary.BigEndian.Uint32(childRaw[21+wLenC : 21+wLenC+4]))
+	wLenC := int(binary.BigEndian.Uint32(childRaw[81:85]))
+	pLenC := int(binary.BigEndian.Uint32(childRaw[85+wLenC : 85+wLenC+4]))
 	childBadRho := append([]byte(nil), childRaw...)
-	childBadRho[21+wLenC+4+pLenC] ^= 0x01
+	childBadRho[85+wLenC+4+pLenC] ^= 0x01
 	if _, err := UnmarshalKeyShare(childBadRho); err == nil {
 		t.Fatalf("expected UnmarshalKeyShare to reject child share with bad rho")
 	}
@@ -656,7 +639,7 @@ func TestExportAndExtendedRecoveryKey_StrictValidation(t *testing.T) {
 		t.Fatalf("ext.MarshalBinary: %v", err)
 	}
 
-	pLenOff := len(extendedKeyMagic) + 1 + 32
+	pLenOff := len(extendedKeyMagic) + 65 + 1 + 32
 	pLen := int(binary.BigEndian.Uint32(extBytes[pLenOff : pLenOff+4]))
 	offRho := pLenOff + 4 + pLen
 	offTR := offRho + 64
@@ -961,7 +944,7 @@ func TestCombineExport_RecoveryBoundariesAndZeroize(t *testing.T) {
 	}
 
 	// Tampered child rho, t0, tr, out-of-range coeff, and trailing byte must fail.
-	pLenOff := len(extendedKeyMagic) + 1 + 32
+	pLenOff := len(extendedKeyMagic) + 65 + 1 + 32
 	pLen := int(binary.BigEndian.Uint32(extBytes[pLenOff : pLenOff+4]))
 	offRho := pLenOff + 4 + pLen
 	offTR := offRho + 64

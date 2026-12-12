@@ -20,13 +20,13 @@
 
 | ID | 当前源码依据 | 闭合所需证据 |
 | --- | --- | --- |
-| G-01 | [Newton 误差界与分段提议](audit/G01_SAMPLER.zh-CN.md)通过项目复核，定宽 Go 仅供测试 | 生产移植选用分段提议和直接 `crypto/rand`。先完成 G-04、G-05 与 G-07，再接入、回归并验证真实硬件计时。 |
+| G-01 | [定宽分段采样](../g01_mask.go)直接使用 `crypto/rand`，[sign.go](../sign.go) 执行精确整数拒采 | 待复核[混合引理](audit/G01_SAMPLER.zh-CN.md)、机器码、清零和硬件时序。 |
 | G-02 | [分层归约与分档预算](SECURITY_PROOF.zh-CN.md)已修订 | 复核延迟承诺、按开启计数与迁移顺序。补齐理想 transcript 模拟、拒绝与未开启承诺、旧钥损失、底层假设和 ROM/QROM 边界。 |
 | G-03 | [两组标准对照和 12 个场景](audit/G03_ESTIMATES.zh-CN.md)已获准进入 Phase A | **开放问题：同一路径的三方共享 A，预处理能在多个目标间分摊多少？** 跨路径按各自派生的 ρ 另审。顺序重复的 +1、+1.585 bit 不能计作安全增益。复核公开表差异、条件化、聚合近似和伪造假设。 |
 | G-04 | `sign.go` 先预留和消费再返回 Round 2 | **库内实现复核通过** 核对 [G04 用例](audit/BATCH3_TEST_PLAN.zh-CN.md)及 fuzz 中的实际提交记录，持久账本与重启证据待宿主提供。 |
 | G-05 | `guard.go` 单调代次、原子校验与到期，`sign.go` 条件释放及独立清理诊断 | **库内实现复核通过** [迁移说明](../CHANGELOG.md)列出宿主事务和发送要求。防回滚与实际发送隔离待 G-08 验证。 |
 | G-06 | `modeb_disabled.go`、`modeb_testing.go`、`errors.go`、`keyshare.go` | **已实现，待审计方确认。** 默认构建已将 Mode B 构造函数隔离在 `//go:build mldsa_testing` 后，并在加载／序列化／签名／派生／导出路径拒绝 `KeyOriginModeBImport`（返回包装 `ErrModeBDisabled` 的 `ErrInvalidMessage`；无 `rootSeed` 的合法 Mode B 派生返回 `ErrMissingRootSeed`；`TestModeB_RejectedInDefaultBuild`）作为防止误用的 API／格式策略（明文防篡改仍依赖宿主 AEAD）。`-tags mldsa_testing` 保留 Mode B + CIRCL 交叉验证，并已核查工作区 `go-mpc-sdk` 与 `mpc-node-api` 尚未导入 `threshold-mldsa`。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race`）；后续 `ErrModeBDisabled` 细分已在本地 Windows Go 1.25.0 复测。 |
-| G-07 | `params.go` 冻结 v1，`suite.go` 注册 KS2/XK2，`sign_suite.go` 分离签名域 | **待复核。** 同账本升级与旧批重放已测试。默认建钥和签名待 G-01 同步切换，正式向量及宿主证据待补。 |
+| G-07 | 冻结 v1 映射，支持 KS2/XK2，新建钥默认 KS2，两代密钥均使用 v5 签名 | G-08 联验宿主迁移和防回滚，保留历史公开量及配额记录。 |
 | G-08 | 纯库把认证传输、AEAD 和持久状态交给宿主 | [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md) 记录必要契约；后续验证身份绑定、需要时的全帧签名、防回滚及运行告警／隔离。 |
 | G-09 | `fuzz_test.go`、`sign.go`、`.github/workflows/ci.yml` | **已实现，待审计方确认。** 已补建 5 个有界原生 fuzz 目标（`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`），含 ML-DSA-44/65 确定性种子（直接调用生产 `startBatch`/`sampleDrop2MaskFrom`）、规范往返与中止／租约释放／原始缓冲区清零不变量，及 CI 5s 冒烟步骤。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race` 与 5 个 fuzz 冒烟）；后续 `startBatch` 去重重构已在本地 Windows Go 1.25.0 复测。 |
 | G-10 | 未形成最终审计发行版或可复现交付清单 | 冻结准确 commit／tag、选定的受跟踪文件清单和哈希；真实命令输出／工具版本；排除审查归档与生产秘密。 |
@@ -80,10 +80,10 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | G-11 私钥导出安全边界 | 已实现，待审计确认 | 核对离线恢复限制 |
 | **G-04 Round 2 配额前移** | **库内实现复核通过** | 公开前记账、重传、提交回执丢失与同 ID 重启回归 |
 | **G-05 SessionGuard 租约** | **库内实现复核通过** | 代次、TTL、并发争用及 G05-06 清理诊断回归 |
-| **G-07 新旧密钥套件兼容** | **库内兼容已实现，v5 仅测试** | [样本清单](../testdata/legacy_v1/manifest.json)和[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)，待生产采样器联验 |
+| **G-07 新旧密钥套件兼容** | **v5 已激活，待复核本轮修订** | [旧样本清单](../testdata/legacy_v1/manifest.json)、[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)、[签名向量](../testdata/sign_v5.json) |
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
-| G-01 V-01 定点采样器 | [分段提议与直接随机源](audit/G01_SAMPLER.zh-CN.md)已选定，未接入签名 | 裸机 x86-64 和真实 ARM64 上验收生产实现 |
+| G-01 V-01 定点采样器 | [分段采样](audit/G01_SAMPLER.zh-CN.md)已接入 v5 | 待裸机 x86-64 和实体 ARM64 验收 |
 | G-02 完整安全归约 | [分档预算与分层框架](SECURITY_PROOF.zh-CN.md)，证明未闭合 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
@@ -103,7 +103,9 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `0273266` 通过 [CI 48977792054](https://github.com/C18519898242/threshold-mldsa/actions/runs/48977792054)，该运行只覆盖本次 Go API 变更之前的版本。随后实现 G-04/G-05，测试见 [guard_test.go](../guard_test.go)、[sign_guard_test.go](../sign_guard_test.go)、[sign_test.go](../sign_test.go) 和 [fuzz_test.go](../fuzz_test.go)。本地 Windows/amd64、Go 1.25.0 已验证三档配置的公开前记账、同 ID 换主、重传和清理异常，以及 ML-DSA-44 第 32 批成功与全拒绝。故障注入使用内存账本，不覆盖真实数据库重开、快照回滚和网络准入。
 
-`bba2c99` 通过 [CI 48979986092](https://github.com/C18519898242/threshold-mldsa/actions/runs/48979986092) 及项目复审。补测 Round 3 可重试外层错误后的 Round 2 原样重传。`3b5f096` 单独冻结三档 27 份公开合成样本。G-07 的签名测试专用 `test-only-g07-f64` 标签，不作 G-01 证据。默认签名仍为 v4。
+`bba2c99` 通过 [CI 48979986092](https://github.com/C18519898242/threshold-mldsa/actions/runs/48979986092) 及项目复审。补测 Round 3 可重试外层错误后的 Round 2 原样重传。`3b5f096` 单独冻结三档 27 份公开合成样本。
+
+`982bbcc` 通过 [CI 48982159417](https://github.com/C18519898242/threshold-mldsa/actions/runs/48982159417)。G-07 项目复审提出的反向帧分类问题已在 `aff5774` 修正。`TestG07FrameBoundary` 覆盖两个方向，`TestG07SignBothGenerations` 使用当前套件覆盖两种消息模式和两代根、子密钥。`TestG01SignV5Golden` 冻结六组公开签名向量。G-08 宿主证据与外审仍待完成。
 
 ### 阶段 1 第 2 批验证记录
 

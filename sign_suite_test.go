@@ -24,12 +24,12 @@ func TestG07SuiteSeparation(t *testing.T) {
 		if p.KeySuiteID() != g07ID(wantKey[profile]) {
 			t.Fatal("unregistered key suite")
 		}
-		unknown := previewV5
+		unknown := activeProtocol()
 		unknown.samplerTag += "-unknown"
 		if _, _, err := unknown.bind(p); !errors.Is(err, ErrSuiteMismatch) {
 			t.Fatal("unregistered signing suite")
 		}
-		tag := previewV5.samplerTag
+		tag := activeProtocol().samplerTag
 		_, id := signHashesV5(p, tag)
 		_, other := signHashesV5(p, tag+"-other")
 		if id == other || p.key == keySuiteV2(p, screeningID+"-other") {
@@ -57,7 +57,7 @@ func TestG07SuiteSeparation(t *testing.T) {
 			case "version":
 				q.key.format = 3
 			}
-			if _, _, err := previewV5.bind(q); !errors.Is(err, ErrSuiteMismatch) {
+			if _, _, err := activeProtocol().bind(q); !errors.Is(err, ErrSuiteMismatch) {
 				t.Fatalf("accepted %s", field)
 			}
 			_, changed := signHashesV5(q, tag)
@@ -73,10 +73,10 @@ func TestG07SuiteSeparation(t *testing.T) {
 		}
 		k := g07Roots(profile)[0]
 		g := NewInMemoryGuard().(*inMemoryGuard)
-		if _, err := NewPureSignSession(k, [32]byte{}, nil, nil, g); !errors.Is(err, ErrSuiteMismatch) || len(g.leases) != 0 {
+		if _, err := (protocol{}).newPureSignSession(k, [32]byte{}, nil, nil, g); !errors.Is(err, ErrSuiteMismatch) || len(g.leases) != 0 {
 			t.Fatal("v4 silently accepted KS2")
 		}
-		prefix, h, err := previewV5.bind(p)
+		prefix, h, err := activeProtocol().bind(p)
 		want := append([]byte("mldsa-tss/sign-ctx/v5"), 2, 0, 0, 0, 32)
 		want = append(want, k.key.id[:]...)
 		want = append(want, id[:]...)
@@ -84,7 +84,7 @@ func TestG07SuiteSeparation(t *testing.T) {
 			t.Fatal("v5 prefix")
 		}
 		legacy, _ := GetParams(profile)
-		lp, lh, err := previewV5.bind(legacy)
+		lp, lh, err := activeProtocol().bind(legacy)
 		want = append([]byte("mldsa-tss/sign-ctx/v5"), 1, 0, 0, 0, 59)
 		want = append(want, legacy.SuiteID[:]...)
 		want = append(want, id[:]...)
@@ -150,7 +150,7 @@ func TestG07FrameBoundary(t *testing.T) {
 		for _, bad := range []string{"v4", "short", "version", "suite", "v5-to-v4"} {
 			t.Run(fmt.Sprintf("%d/%s", phase, bad), func(t *testing.T) {
 				g := NewInMemoryGuard().(*inMemoryGuard)
-				receiver := previewV5
+				receiver := activeProtocol()
 				if bad == "v5-to-v4" {
 					receiver = protocol{}
 				}
@@ -163,7 +163,7 @@ func TestG07FrameBoundary(t *testing.T) {
 				p := peers[1].Payload
 				switch bad {
 				case "v5-to-v4":
-					senders := g07Sessions(t, previewV5, keys, [32]byte{7}, NewInMemoryGuard(), false)
+					senders := g07Sessions(t, activeProtocol(), keys, [32]byte{7}, NewInMemoryGuard(), false)
 					var foreign [3]RoundMessage
 					for n := uint8(31); n <= phase; n++ {
 						foreign = g07Round(t, senders, n, foreign)
@@ -208,12 +208,12 @@ func TestG07FrameBoundary(t *testing.T) {
 	for _, swap := range []string{"mode", "context"} {
 		t.Run(swap, func(t *testing.T) {
 			sid := [32]byte{8}
-			s := g07Sessions(t, previewV5, keys, sid, NewInMemoryGuard(), false)
+			s := g07Sessions(t, activeProtocol(), keys, sid, NewInMemoryGuard(), false)
 			other := keys
 			if swap == "context" {
 				other = g07Roots(MLDSA44)
 			}
-			s[1] = g07Sessions(t, previewV5, other, sid, NewInMemoryGuard(), swap == "mode")[1]
+			s[1] = g07Sessions(t, activeProtocol(), other, sid, NewInMemoryGuard(), swap == "mode")[1]
 			r1 := g07Round(t, s, 31, [3]RoundMessage{})
 			r2 := g07Round(t, s, 32, r1)
 			if m, err := s[0].AdvanceRound3([2]RoundMessage{r2[1], r2[2]}); !errors.Is(err, ErrEquivocationDetected) || m.Payload != nil {
@@ -237,7 +237,7 @@ func TestG07QuotaContinuity(t *testing.T) {
 					want error
 					used uint64
 				}{
-					{protocol{}, 1, nil, 1}, {previewV5, 1, ErrSlotAlreadyConsumed, 1}, {previewV5, 2, nil, 2}, {previewV5, 3, ErrQuotaExhausted, 2},
+					{protocol{}, 1, nil, 1}, {activeProtocol(), 1, ErrSlotAlreadyConsumed, 1}, {activeProtocol(), 2, nil, 2}, {activeProtocol(), 3, ErrQuotaExhausted, 2},
 				} {
 					sid := [32]byte{tc.sid}
 					s := g07Sessions(t, tc.v, keys, sid, guard, false)
@@ -280,7 +280,7 @@ func TestG07SignBothGenerations(t *testing.T) {
 		for _, set := range [][3]*KeyShare{legacyShares(t, p, "root"), legacyShares(t, p, "child"), roots, child} {
 			for _, external := range []bool{false, true} {
 				t.Run(fmt.Sprintf("p%d/v%d/origin%d/external=%t", p, set[0].FormatVersion(), set[0].Origin(), external), func(t *testing.T) {
-					s := g07Sessions(t, previewV5, set, [32]byte{9}, NewInMemoryGuard(), external)
+					s := g07Sessions(t, activeProtocol(), set, [32]byte{9}, NewInMemoryGuard(), external)
 					sig := driveSignSessionsToCompletion(t, s)
 					if !s[0].(*signSession).selfVerify(sig) {
 						t.Fatal("verification failed")

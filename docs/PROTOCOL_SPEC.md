@@ -3,7 +3,7 @@
 **English** | [简体中文](PROTOCOL_SPEC.zh-CN.md)
 
 - **Document Status**: `v0.5-proto-ready` (extending the `v0.4.4-proto-ready` protocol specification to enable **ML-DSA-44** (`profileID = 3`) for Solana `PQ Key Registry` and Tron `TIP-899` compatibility alongside existing **ML-DSA-65** profiles, while keeping `ML-DSA-87` disabled; NOT approved for production—open pre-production obligations remain tracked in §9)
-- **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library) · [Go API v0.6.0 migration](../CHANGELOG.md), wire v4 unchanged.
+- **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library) · [Go API v0.6.0 migration](../CHANGELOG.md), wire v5.
 - **Integration Target**: Planned for `mpc-node-api` and `go-mpc-sdk`, with unmodified `github.com/cloudflare/circl/sign/mldsa` (`mldsa44` & `mldsa65`) as the reference verification oracle
 
 ---
@@ -50,12 +50,12 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 | **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000` for ML-DSA-65; `165,000 / 82,500` for ML-DSA-44) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000` for ML-DSA-65; `<= 520,000 / 260,000` for ML-DSA-44) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Round 3 Non-Echo Asymmetry**: Round 3 does not perform an echo-hash round, so a malicious party can send distinct Round 3 responses causing one honest party to finish with a valid signature while another honest party retries (drawing fresh masks without nonce reuse) or hits `IdentifiableAbort`. **Inherent Residual DoS Risk**: because $\gamma_1 - \beta \approx 9.7\sigma_1$ and honest $E[h]$ sits near $\omega$ (`53.3` vs. `55` on ML-DSA-65; `80.8` vs. `80` on ML-DSA-44), compliant responses cannot guarantee DoS attribution: `z1` spike attacks within the $\ell_\infty$ cap cause **near-100% `ErrMaxBatchesExhausted`**; for 2 colluding parties aligning `z2` signs within the component-$L_2$ cap, slot acceptance drops substantially on ML-DSA-65 (e.g., from ~61% to ~10–20% per slot) and collapses hint acceptance on ML-DSA-44 (e.g., with shared constant bias `y2 = 8094*1`, `||y2||_2 = 259,008`, $E[h] \approx 101.7$ and hint acceptance drops from `~49%` to **`~1.15%`**, raising ideal 32-batch failure to **`~3.9%`** since only the single honest party performs $1/M$ local rejection) without triggering `IdentifiableAbort`. Defense relies on `SuspectEvidence` telemetry (`"z1_inf"` and `"z2_corr"`) and concrete host failure-rate alerting/quarantine (§7.4, §9). Crucially, absence of both `"z1_inf"` and `"z2_corr"` still does NOT rule out all hint-inflation DoS (centered Pearson misses shared constant bias—addressed in `v0.5` via uncentered cosine—while orthogonal-support `z2` inflation remains unflagged), telemetry anomalies MUST NOT automatically trigger `IdentifiableAbort` or tighten honest rejection, and host failure-rate alerting/quarantine remains mandatory. Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
 | **Concurrency** | **Strict per-key sequential signing** | Each party holds one exclusive finite lease per `(keyContext, pathBytes)`, even for the same `sessionID`. Hosts must serialize original-generation checks and prevent rollback. |
 | **Query budget** | **Per-key session cap $Q_{\text{sign}} \le 2^{30}$** | Reserve the session and consume the batch before assembling Round 2, including openings followed by abort or rejection. With a durable ledger the number of distinct opened slots satisfies $L \le K \cdot \text{MaxBatches}\cdot Q_{\text{sign}}$. Account for commitment-only attempts separately. |
-| **Side-Channel / Timing** | **Non-constant-time floating-point sampling caveat** | `float64` Box-Muller / division sampling in `v0.5` is **NOT constant-time**; fixed-point / constant-time hardening is required before production. |
+| **Side-channel / timing** | **Platform validation pending** | Fixed-width sampling and integer rejection are active. Review generated code and measure timing on supported hardware. |
 | **Static vs Adaptive** | **Static corruption assumed** | General adaptive security reductions are not claimed in `v0.5`. |
 
 ### 2.2 State, Quota & Nonce Safety Boundaries
 
-> The library implements G-04/G-05 from the [batch 3 design §§1–2](audit/STAGE1_BATCH3.md). The Go API changes incompatibly. Generations remain local. The v4 domains, frames and legacy key identities are unchanged.
+> [Batch 3 §§1–2](audit/STAGE1_BATCH3.md) specifies the G-04/G-05 breaking Go API changes. Generations stay local. The signing suite changes separately in §2.4.
 
 - Each batch follows these local states. The durable consumption precedes `Opened`.
   $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{Opened} \longrightarrow \texttt{Responded}$$
@@ -75,7 +75,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 
 ### 2.4 Transport, Commitment Size & Canonical `suiteID` / `signCtx` Framing
 
-> **Version boundary**. Default DKG emits KS1 and signing uses the v4 rules below. Both generations can be loaded and recovered per [versioned encodings §3](audit/STAGE1_BATCH3.md). Only tests exercise the new DKG and v5 frames under an isolated identifier. Until coordinated G-01 activation, the default signing constructors reject KS2 with `ErrSuiteMismatch` without downgrade.
+> **Version boundary**. New DKG emits KS2. Both generations sign only with v5. Keep KS1 identity and derivation unchanged. See [versioned encodings §3](audit/STAGE1_BATCH3.md) and [signing vectors](../testdata/sign_v5.json).
 
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
@@ -86,15 +86,15 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 - **Canonical Wire & Context Serialization**:
   - Lengths, counters, batch/slot indices, and path elements use `uint32BE` (`uint32BE(len(walletInstanceID)) || walletInstanceID`); `profileID`, `partyID`, `round`, `phase`, and `msgMode` use `uint8`; all party indices in DKG, Derive, and Sign hashes are encoded as `uint8(i)`; all commitment salts (`salt_seed^(i)`, `salt_T^(i)`, `salt^(i,m)`) are **32 bytes**; wire signed polynomial coefficients in `Round3Msg` use canonical `int32LE`; **`PackModQ(VecK)` encodes $k \cdot n$ canonical integers in $[0, q)$ as `uint32BE` (`4` bytes each: `4096` bytes total for ML-DSA-44 with $k=4$, `6144` bytes total for ML-DSA-65 with $k=6$)**.
   - **Layer Separation & Overflow Guards**: FIPS 204 `MPrime` strictly uses single-byte `uint8(len(ctx))` (with `len(ctx) <= 255`), NEVER general wire `uint32BE` length prefixes. Any `uint32` length or `ctr` overflow MUST return an error (`ErrCounterOverflow`), never truncate or wrap around.
-- **Canonical `suiteID` & `parameterHash` Encoding (41-Byte Preimage -> 32-Byte Hash)**:
+- **Frozen KS1 `suiteID` & `parameterHash` Encoding (41-Byte Preimage -> 32-Byte Hash)**:
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
   $$\text{suiteID} = \text{uint8}(\text{len}(\text{ver})) \parallel \text{"mldsa-tss/v4"} \parallel \text{uint8}(\text{profileID}) \parallel \text{uint8}(\text{len}(\text{samp})) \parallel \text{"drop2-f64-v1"} \parallel \text{parameterHash}$$
   where `"mldsa-tss/v4"` preserves 100% domain backward compatibility for `ML-DSA-65` profiles (`profileID` `1` and `2`), and `profileID = 3` (`MLDSA44`) completes the set. Each row starts with the 32-byte `parameterHash`. The [legacy public vectors](audit/LEGACY_V1_VECTORS.json) give all three complete 59-byte `suiteID` values.
   - `MLDSA65Default` (`profileID = 1`): `572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54`
   - `MLDSA65ExportCompat` (`profileID = 2`): `021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e`
   - `MLDSA44` (`profileID = 3`): `b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f` (59B `suiteID`: `0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`)
-- **Canonical `signCtx` Encoding**:
-  $$\text{signCtx} = \text{suiteID} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{pkHash} \parallel \text{orderedPartyIDs} \parallel \text{uint8}(\text{msgMode}) \parallel \mu \parallel \text{sessionID}$$
+- **Canonical v5 signing context**. Use the frozen 59-byte suite for KS1 or the 32-byte `KeySuiteID` for KS2 as `keyID`. Use [§3.2](audit/STAGE1_BATCH3.md) with `samplerTag = "drop2-fx-strip-v1"` for `SignSuiteID`.
+  `signCtx = "mldsa-tss/sign-ctx/v5" || uint8(format) || uint32BE(len(keyID)) || keyID || SignSuiteID || keyContext || pathBytes || pkHash || orderedPartyIDs || uint8(msgMode) || mu || sessionID`
   where `pkHash = SHAKE256(pk, 64)` and `msgMode` distinguishes pure ML-DSA (`0x00`) vs external-$\mu$ (`0x01`). Every batch/slot commitment additionally binds `uint32BE(batch) || uint32BE(slot) || uint8(round) || uint8(fromParty)`.
 
 ---
@@ -295,7 +295,7 @@ Given a root `KeyShare` and `path []uint32`:
 
 ## 7. 3-of-3 Threshold Signing (`Sign`)
 
-The [G-07 §3.4](audit/STAGE1_BATCH3.md) v5 path binds both generations to `sign-ctx/v5`. Prefix phase 31–33 bodies with `0x05 || SignSuiteID[32]`. Validate both envelopes, then both headers, then bodies. A mismatch terminates without refund. Neither signing suite nor lease generation enters the quota key. Final sampler identity, signing vectors and activation await G-01.
+For phases 31–33 the wire payload is `0x05 || SignSuiteID[32] || Body`. Add 33 bytes to each body length in §7.4. Check both envelopes, then headers, then bodies. A suite mismatch terminates with `ErrSuiteMismatch` without blaming a party. Round 1 mismatch incurs no charge. Later charges stand. Neither suite nor lease generation enters the quota key.
 
 ### 7.1 Inputs, Pre-Protocol Domain Checks & Message Representative (`R3-01` Fix)
 - **Mandatory Pre-Protocol Validation (Before `StartBatch()` / Nonce Sampling)**:
@@ -329,34 +329,29 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
   - Shift $\tilde{z} = \tilde{y} + v$ by exact integer $v = (c s_1^{(i)}, c s_2^{(i)}) \in \mathbb{Z}^D$; accept iff $\|\tilde{z}\|_{\nu,2} \le r$ (else emit `ABORT`).
   - Release deterministic rounded integer $z = \lfloor \tilde{z} + 0.5 \rfloor = \lfloor \tilde{y} + 0.5 \rfloor + v$. By the Data Processing Inequality, local $(z, \text{ABORT})$ satisfies the Table §3.3 Rényi composition bound.
 
-- **Layer B — Executable `float64` Experimental Prototype (What the Go Code Runs)**
-  1. **Round 1**: Draw $g_0, \dots, g_{D+1} \sim \mathcal{N}(0, 1)$ in `float64` via `crypto/rand` Box-Muller (rejecting $u_1 = 0$), normalize $x = g_{0:D} / \|g\|_2$, scale $\tilde{y}_1 = \nu r' x_{0:d_1}$, $\tilde{y}_2 = r' x_{d_1:D}$.
-  2. **Round 1 Integer Split**: Compute exact integer mask via half-up floor rounding (`math.Floor(val + 0.5)`, never `RoundToEven`):
-     $$y_j = \lfloor \tilde{y}_j + 0.5 \rfloor \in \mathbb{Z},\qquad \delta_{\text{frac}, j} = \tilde{y}_j - \text{float64}(y_j)$$
-     Compute $w^{(i,m)} = A y_1^{(i,m)} + y_2^{(i,m)} \pmod q$ using integer $y^{(i,m)}$.
-  3. **Round 3 Exact Integer Release & Finite-Precision Norm Check**:
-     - After checking the lease for the already consumed batch, compute the **exact integer response directly**:
-       $$z^{(i,m)} := y^{(i,m)} + v^{(i,m)} \in \mathbb{Z}^D$$
-       *(The prototype **ALWAYS outputs $z^{(i,m)} = y^{(i,m)} + v^{(i,m)}$ directly and NEVER re-rounds `float64(z) + delta_frac`**; `v0.2`'s claim that `floor(float64(z) + delta_frac + 0.5) == y + v` was refuted in IEEE-754 at `y_tilde = nextafter(1.5, -inf)`.)*
-     - Compute the finite-precision latent approximation $\tilde{z}_{\text{approx}}^{(i,m)} = \text{float64}(z^{(i,m)}) + \delta_{\text{frac}}^{(i,m)}$ solely for evaluating the norm test $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$, then **immediately zeroize** $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$.
+- **Layer B — v5 fixed-width implementation**
+  1. **Round 1**. Use [G-01 §§2–3](audit/G01_SAMPLER.md), route B with strips, direct `crypto/rand` and F = 256 (44) or 320 (65). Abort with `ErrSamplerExhausted` after 4096 failed trials on one coordinate. Never fall back.
+  2. Normalize once per slot with 12 Newton steps. Quantize N to residue 1 mod 4 for the first coordinate and 2 for all others. Set `y = floor(N/2^F + 1/2)`. Compute w with integer y.
+  3. **Round 3**. Release only the exact integer `z = y + c*s` on acceptance. Use the following integer predicate with r = `ProfileParams.R`.
+     $$T=N+2^F(z-y),\quad \sum_j T_{1,j}^2+\nu^2\sum_j T_{2,j}^2\le(\nu r)^2\,2^{2F}.$$
   4. **Receiver Bound**: Receivers check canonical integer weighted $L_2$ norm $\|z^{(j,m)}\|_{\nu, 2} \le R$ ($R = r + 20$), component $L_2$ concentration bounds (`Z1L2Cap`, `Z2L2Cap`), and overflow/sanity $\ell_\infty$ bounds (`Z1InfCap`, `Z2InfCap`: `650,000 / 110,000` & `2,280,000 / 400,000` for ML-DSA-65; `165,000 / 82,500` & `520,000 / 260,000` for ML-DSA-44) without altering honest parties' Round 3 hyperball rejection domain.
 
-> **Open `V-01` Proof Status**: **Layer A (ideal real-number flow) is aligned; `V-01` remains OPEN at the finite-precision and full-transcript level.** Specifically, before any production claim: (1) PRNG discretization, Box-Muller `float64` approximation, and `float64` norm/sum rounding error must be formally bounded inside the total query budget; (2) full-transcript simulation must compose opened/rejected commitments $w^{(i)}$ (distinguishing rejected-commitment indistinguishability from posterior share Hint-MLWE) rather than citing only the local $z$/ABORT Rényi bound.
+> **V-01** remains open for proof review, supported-platform timing, erasure and composition with the full transcript including rejected openings.
 
 > **G-02 proof obligation**. The proposed batch 3 budget `L` counts distinct opened slots. For attempts ending at Round 1, separately establish ROM hiding of unopened commitments and account for independent 32-byte salts per slot, commitment and oracle query counts, and the associated loss. QROM requires a separate argument.
 
-> [G-02 budget](SECURITY_PROOF.md) and [G-01 sampler criteria](audit/G01_SAMPLER.md) are Phase A proposals. The floating-point sampler and in-memory ledger are insufficient for their premises.
+> [G-02](SECURITY_PROOF.md) depends on [G-01](audit/G01_SAMPLER.md) and durable host accounting. The in-memory ledger alone cannot establish these premises.
 
 ### 7.4 Complete 3-Round Signing Flow
 
 1. **Round 1 (`Phase 31`: `CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, sample 32-byte $\text{salt}^{(i,m)}$, and broadcast 64-byte commitments:
-   $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{uint32BE}(m) \parallel \text{uint8}(1) \parallel \text{uint8}(i) \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
-   Wire `Payload` (`4 + 64K B`): `uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`.
+   $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v5"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{uint32BE}(m) \parallel \text{uint8}(1) \parallel \text{uint8}(i) \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
+   Body (`4 + 64K B`): `uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`.
 2. **Round 2 (`Phase 32`: `RevealW + EchoComHash`)**: Validate both commitment frames and compute the echo. Reserve and consume under §2.2 before entering `Opened` and returning the opening with this 64-byte echo.
-   $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
-   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party). Wire `Payload` (`68 + K*(32 + 4*k*n) B` — `68 + 4128K B` for ML-DSA-44, `68 + 6176K B` for ML-DSA-65): `uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 $|\tilde{c}|$-byte challenge seed** (`32 B` / $\tau=39$ for ML-DSA-44; `48 B` / $\tau=49$ for ML-DSA-65; no custom fields appended!):
+   $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v5"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
+   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party). Body (`68 + K*(32 + 4*k*n) B` — `68 + 4128K B` for ML-DSA-44, `68 + 6176K B` for ML-DSA-65): `uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 $|\tilde{c}|$-byte challenge seed** (`32 B` / $\tau=39$ for ML-DSA-44; `48 B` / $\tau=49$ for ML-DSA-65; no custom fields appended!):
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; |\tilde{c}|\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, \tau)$$
-3. **Round 3 (`Phase 33`: `Respond & Reject`)**: Recheck the original lease without charging again. Compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast wire `Payload`: `uint32BE(b) || slot[0..K-1]: (uint8(0) if rejected, OR uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B) if accepted)` (`4096B + 4096B = 8192B` for ML-DSA-44; `5120B + 6144B = 11264B` for ML-DSA-65).
+3. **Round 3 (`Phase 33`: `Respond & Reject`)**: Recheck the original lease without charging again. Compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, apply §7.3 step 3, erase N and y, and broadcast Body: `uint32BE(b) || slot[0..K-1]: (uint8(0) if rejected, OR uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B) if accepted)` (`4096B + 4096B = 8192B` for ML-DSA-44; `5120B + 6144B = 11264B` for ML-DSA-65).
    - *Round 3 Non-Echo Note (`P2-H`)*: Round 3 has no echo round; a malicious peer may send differing Round 3 frames so one honest peer finishes with a valid signature while another honest peer retries (re-sampling fresh masks—no nonce reuse) or triggers `IdentifiableAbort`. Hosts should either share the completed public signature or terminate/call `Zeroize()` on the lagging session.
 4. **Finalize / Combine (`R3-02` & Overflow-Safe `int64` Norm Check)**:
    Iterate deterministically over **all** slots `m = 0 .. K-1`:
@@ -544,7 +539,7 @@ The source-based [threat model](THREAT_MODEL.md) and [pre-audit scope/evidence l
 Building on the accepted `v0.4.4-proto-ready` `ML-DSA-65` implementation, `v0.5-proto-ready` extends the specification to **`ML-DSA-44`** (`MLDSA44`, targeting Solana `PQ Key Registry` and Tron `TIP-899`) with verified spectral screening, Rényi budgets, receiver norm bounds, exhaustive `MakeHint` contracts, and multi-profile wire/persistence layouts, ready for spec review and multi-profile Go implementation.
 
 **Open Pre-Production Obligations** (must close before any production security claim):
-1. Formal finite-precision `float64` / fixed-point sampling & norm rounding proof + constant-time sampling upgrade (`V-01`);
+1. Validate the fixed-point implementation, finite-precision proof and timing on target platforms (`V-01`).
 2. Full-transcript security composition covering opened/rejected commitments $w$;
 3. Review [G-03](audit/G03_ESTIMATES.md) and justify the transfer of the i.i.d. primal/dual/hybrid estimates to **`ML-DSA-44`** ($\eta_{\text{share}} = 2$, $\widehat{B}_{\text{spec}} \le 580 - 10^{-3}$) and **`ML-DSA-65`** ($\eta_{\text{share}} \in \{1, 2\}$, $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$) spectrally conditioned share distributions;
 4. End-to-end host verification of the durable non-rollbackable `Consumed` & `Q_sign` quota barrier (`ErrQuotaExhausted`, backed by a persistent `SessionGuard`), concrete DoS alerting/quarantine (**alert and isolate the party set on $N = 2$ or $3$ consecutive `ErrMaxBatchesExhausted` sessions** given honest `p_fail_model(32) ≈ 2.89e-5` on ML-DSA-44 and `3.17e-5` on ML-DSA-65-Default, or anomalous `"z1_inf"` / `"z2_corr"` `SuspectEvidence` rates), and Round 1/2/3 frame signing if transferable arbitration evidence is required.

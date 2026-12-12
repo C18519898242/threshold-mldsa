@@ -55,13 +55,13 @@ v1 按 profile 使用冻结映射。v2 校验显式密钥套件与参数哈希�
 
 ## 6. 侧信道与擦除
 
-现有 Box-Muller 采样器和浮点拒采检查不承诺常量时间。定点采样器、秘密环运算、舍入／范数边界和生成的机器码需要按支持平台分析。预期公开的接受／拒绝结果可以控制后续公开行为；在得出该结果前，耗时不能额外泄漏秘密分量。分布统计与 Welch-t 计时检查是诊断工具，不是证明。
+v5 签名使用定宽分段拒采、直接 `crypto/rand` 和整数范数判定。[G-01 的假设](audit/G01_SAMPLER.zh-CN.md)下，单坐标试验次数与接受值独立。耗尽时在输出 Round 1 前终止。其他涉密时序、访存与清零仍需逐平台复核，包括环运算与机器码。计时诊断无法证明常量时间。
 
 `clear()` 和 `Zeroize()` 仅作尽力软件覆盖，不保证清除编译器／运行时副本、崩溃转储、swap、快照、冷启动数据或推测执行泄漏。宿主必须避免把分片和恢复材料写入日志或诊断导出。
 
 ## 7. 实验与恢复接口
 
-Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。Mode B 构造函数已隔离到 `//go:build mldsa_testing`，默认生产构建会拒绝任何序列化或内存中的 `KeyOriginModeBImport` 分片：在加载、序列化、签名与导出路径返回 `ErrInvalidMessage`（包装 `ErrModeBDisabled`），在派生路径对无 `rootSeed` 的合法 Mode B 分片返回 `ErrMissingRootSeed`（若伪造 `rootSeed` 标志则返回 `ErrInvalidMessage` + `ErrModeBDisabled`）。该默认构建拦截属于防止误用的 API 与格式策略，不构成密码学防篡改边界：`MLDSAKS1` v1 未将 `origin` 字节密码学绑定到 `KeyContext` 或代数校验（且允许不含 `rootSeed` 的 Mode A 根分片），因此能够修改明文分片的攻击者可把 `origin=3` 改写为 `origin=1`；防篡改仍然严格依赖宿主 AEAD（同时 `G-07` 已要求在未来 v2 格式中将 `origin` 纳入经认证的套件／元数据绑定）。
+Mode B `SplitFromSeed`／`SplitStandardPrivateKey` 会向分片持有者泄漏条件信息，不得用于迁移真实资产私钥。Mode B 构造函数已隔离到 `//go:build mldsa_testing`，默认生产构建会拒绝任何序列化或内存中的 `KeyOriginModeBImport` 分片：在加载、序列化、签名与导出路径返回 `ErrInvalidMessage`（包装 `ErrModeBDisabled`），在派生路径对无 `rootSeed` 的合法 Mode B 分片返回 `ErrMissingRootSeed`（若伪造 `rootSeed` 标志则返回 `ErrInvalidMessage` + `ErrModeBDisabled`）。该默认构建拦截属于防止误用的 API 与格式策略，不构成密码学防篡改边界：`MLDSAKS1` v1 未将 `origin` 字节密码学绑定到 `KeyContext` 或代数校验（且允许不含 `rootSeed` 的 Mode A 根分片），因此能够修改明文分片的攻击者可把 `origin=3` 改写为 `origin=1`；防篡改仍然严格依赖宿主 AEAD。KS2 在 `KeyContext` 中绑定根来源，并排除 Mode B。
 
 `CombineExportStandardPrivateKey` 与 `CombineExportExtendedKey` 需要全部三份合法分片，且有意在单机内存中重构完整私钥；它们并不证明单份分片可独立恢复完整私钥。按 `G-11` 选型策略，二者保留在默认构建中作为显式 opt-in 3-of-3 离线恢复接口，并强化高危边界注释；在线签名节点严禁调用，调用方必须在用后立即清零明文并在落盘时使用宿主 AEAD 加密（AEAD 不防回滚）。`MLDSA65ExportCompat` 是主动选择的降格强度导出兼容配置（`eta_share=1`），不是默认安全建议（`MLDSA65Default` 为主配置）。
 

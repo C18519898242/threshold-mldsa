@@ -45,8 +45,7 @@ type SignSession interface {
 type slotMask struct {
 	y1     ring.IntVec
 	y2     ring.IntVec
-	delta1 [][ring.N]float64
-	delta2 [][ring.N]float64
+	coords []g01Coordinate
 	w      ring.Vec
 	salt   [32]byte
 }
@@ -55,12 +54,7 @@ func (m *slotMask) zeroizeSecrets() {
 	clear(m.salt[:])
 	ring.ZeroizeIntVec(m.y1)
 	ring.ZeroizeIntVec(m.y2)
-	for i := range m.delta1 {
-		clear(m.delta1[i][:])
-	}
-	for i := range m.delta2 {
-		clear(m.delta2[i][:])
-	}
+	clear(m.coords)
 }
 
 type batchStep uint8
@@ -316,77 +310,6 @@ func (s *signSession) comWForSlot(batch, slot uint32, party PartyID, salt, packe
 	return com
 }
 
-func randUniformOpenZeroOneFrom(r io.Reader) (float64, error) {
-	var b [8]byte
-	for {
-		if _, err := io.ReadFull(r, b[:]); err != nil {
-			return 0, err
-		}
-		v := binary.LittleEndian.Uint64(b[:]) >> 11 // 53 bits in [0, 2^53)
-		if v != 0 {
-			return float64(v) / float64(uint64(1)<<53), nil
-		}
-	}
-}
-
-func sampleDrop2MaskFrom(r io.Reader, k, l int, nu, rPrime uint32) (sm slotMask, err error) {
-	dim := (l + k) * ring.N // 2048 (ML-DSA-44) or 2816 (ML-DSA-65)
-	totalG := dim + 2       // 2050 or 2818 (Drop-2 scaling)
-	g := make([]float64, totalG)
-	defer clear(g)
-	var normSq float64
-
-	for i := 0; i < totalG; i += 2 {
-		u1, err := randUniformOpenZeroOneFrom(r)
-		if err != nil {
-			return slotMask{}, err
-		}
-		u2, err := randUniformOpenZeroOneFrom(r)
-		if err != nil {
-			return slotMask{}, err
-		}
-		mag := math.Sqrt(-2.0 * math.Log(u1))
-		theta := 2.0 * math.Pi * u2
-		g0 := mag * math.Cos(theta)
-		g1 := mag * math.Sin(theta)
-		g[i] = g0
-		g[i+1] = g1
-		normSq += g0*g0 + g1*g1
-	}
-
-	sm = slotMask{
-		y1:     make(ring.IntVec, l),
-		y2:     make(ring.IntVec, k),
-		delta1: make([][ring.N]float64, l),
-		delta2: make([][ring.N]float64, k),
-	}
-
-	invNorm := 1.0 / math.Sqrt(normSq)
-	scale1 := float64(nu) * float64(rPrime) * invNorm
-	scale2 := float64(rPrime) * invNorm
-
-	idx := 0
-	for a := 0; a < l; a++ {
-		for u := 0; u < ring.N; u++ {
-			yTilde := g[idx] * scale1
-			yInt := int32(math.Floor(yTilde + 0.5))
-			sm.y1[a][u] = yInt
-			sm.delta1[a][u] = yTilde - float64(yInt)
-			idx++
-		}
-	}
-	for b := 0; b < k; b++ {
-		for u := 0; u < ring.N; u++ {
-			yTilde := g[idx] * scale2
-			yInt := int32(math.Floor(yTilde + 0.5))
-			sm.y2[b][u] = yInt
-			sm.delta2[b][u] = yTilde - float64(yInt)
-			idx++
-		}
-	}
-	return sm, nil
-}
-
 func (s *signSession) StartBatch() (RoundMessage, error) {
 	return s.startBatch(rand.Reader)
 }
@@ -429,20 +352,18 @@ func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 	wire, payload := s.payload(size, size)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
 
+	if err := s.sampleMasks(r); err != nil {
+		s.abortLocked()
+		return RoundMessage{}, err
+	}
 	selfIdx := int(s.share.PartyID) - 1
 	for m := 0; m < slotsCount; m++ {
-		sm, err := sampleDrop2MaskFrom(r, sc.K, sc.L, s.params.Nu, s.params.RPrime)
-		if err != nil {
-			s.abortLocked()
-			return RoundMessage{}, err
-		}
+		sm := &s.slots[m]
 		if _, err := io.ReadFull(r, sm.salt[:]); err != nil {
-			sm.zeroizeSecrets()
 			s.abortLocked()
 			return RoundMessage{}, err
 		}
 		sm.w = computePublicT(s.matA, sm.y1, sm.y2)
-		s.slots[m] = sm
 		s.peerW[m][selfIdx] = sm.w
 
 		packedW := sc.PackModQ(sm.w)
@@ -656,27 +577,24 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		return RoundMessage{}, err
 	}
 
-	// Compute exact integer z = y + c*s, evaluate ||z_approx||_{nu,2} <= r, and immediately zeroize y/delta.
+	// Form integer z directly and check the exact fixed-point weighted norm.
 	signR3AcceptedBytes := 1 + (sc.L+sc.K)*ring.N*4
 	// Append to the wire slice itself so growth preserves the header.
 	payload, _ := s.payload(0, 4+slotsCount*signR3AcceptedBytes)
 	payload = appendUint32BE(payload, s.batch)
 
-	rSqLimit := float64(s.params.R) * float64(s.params.R)
-	invNuSq := 1.0 / (float64(s.params.Nu) * float64(s.params.Nu))
-
+	p := g01Config(s.params)
 	for m := 0; m < slotsCount; m++ {
 		z1 := ring.NewIntVec(sc.L)
 		z2 := ring.NewIntVec(sc.K)
-		var sum1SqF, sum2SqF float64
+		var sum1, sum2 g01Sum
 
 		for a := 0; a < sc.L; a++ {
 			cs1 := ring.NegacyclicMulInt(s.cBall[m], s.share.s1Share[a])
 			for u := 0; u < ring.N; u++ {
 				zCoeff := s.slots[m].y1[a][u] + cs1[u]
 				z1[a][u] = zCoeff
-				approx := float64(zCoeff) + s.slots[m].delta1[a][u]
-				sum1SqF += approx * approx
+				sum1.add(&s.slots[m].coords[a*ring.N+u], zCoeff, p.f)
 			}
 			clear(cs1[:])
 		}
@@ -685,8 +603,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 			for u := 0; u < ring.N; u++ {
 				zCoeff := s.slots[m].y2[b][u] + cs2[u]
 				z2[b][u] = zCoeff
-				approx := float64(zCoeff) + s.slots[m].delta2[b][u]
-				sum2SqF += approx * approx
+				sum2.add(&s.slots[m].coords[p.split+b*ring.N+u], zCoeff, p.f)
 			}
 			clear(cs2[:])
 		}
@@ -694,7 +611,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		// Immediately zeroize local secret mask and rounding residual.
 		s.slots[m].zeroizeSecrets()
 
-		accepted := sum1SqF*invNuSq+sum2SqF <= rSqLimit
+		accepted := g01Accept(&sum1, &sum2, p.f, p.nu, uint64(s.params.R))
 		s.myAccepted[m] = accepted
 		if accepted {
 			s.myZ1[m] = z1

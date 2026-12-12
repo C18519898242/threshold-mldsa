@@ -11,8 +11,8 @@ Designed as a **pure state-machine library** with no network, database, or files
 > [!WARNING]
 > **Experimental Notice — Not Approved for Production**
 >
-> This repository implements the **Phase 2 prototype (`v0.5-proto-ready`)**. It has **not undergone an independent third-party cryptographic security audit** and **must not be used in production**.
-> Open pre-production obligations tracked in [PROTOCOL_SPEC.md §9](docs/PROTOCOL_SPEC.md#9-v05-prototype-scope--open-pre-production-obligations) include: finite-precision / constant-time sampling upgrade (`V-01`), full-transcript simulation covering rejected commitments, fixed-version `lattice-estimator` hybrid/dual evaluations on spectrally conditioned shares, and durable host ACID `SessionGuard` + Round 1/2/3 frame authentication.
+> This repository implements the **v5 audit-preparation build**. It has **not undergone an independent third-party cryptographic security audit** and **must not be used in production**.
+> Open pre-production obligations tracked in [PROTOCOL_SPEC.md §9](docs/PROTOCOL_SPEC.md#9-v05-prototype-scope--open-pre-production-obligations) include: fixed-point proof and platform timing validation (`V-01`), full-transcript simulation covering rejected commitments, fixed-version `lattice-estimator` hybrid/dual evaluations on spectrally conditioned shares, and durable host ACID `SessionGuard` + Round 1/2/3 frame authentication.
 
 ---
 
@@ -36,8 +36,8 @@ Designed as a **pure state-machine library** with no network, database, or files
   - `SplitFromSeed(profile, seed, walletInstanceID)` and `SplitStandardPrivateKey(profile, skBytes, walletInstanceID)` take an explicit `profile Profile` first argument.
 - **Strict Per-Key Sequential Signing, Non-Aborting Telemetry & Quota Barrier (`SessionGuard`)**:
   - Signing constructors validate full `KeyShare` metadata/bounds and require a non-nil shared `SessionGuard` (`ErrMissingGuard` if `nil`);
-  - See the [breaking Go API v0.6.0 migration](CHANGELOG.md). A fresh generation fences each lease. Round 2 reserves and consumes before exposing `w`. Use `ReplayRound2(batch)` for an open batch on the original live lease and `CleanupErr()` for terminal release diagnostics. Wire v4 is unchanged.
-  - G-07 supports loading, recovering and deriving both key generations. Default DKG and signing remain v4. KS2 signing awaits v5 activation with G-01. See [compatibility notes](CHANGELOG.md).
+  - See the [breaking Go API v0.6.0 migration](CHANGELOG.md). A fresh generation fences each lease. Round 2 reserves and consumes before exposing `w`. Use `ReplayRound2(batch)` for an open batch on the original live lease and `CleanupErr()` for terminal release diagnostics.
+  - New DKG emits KS2. KS1 and KS2 both use the fixed-width v5 signer. Update all three parties together, retain quota history and allow 33 extra bytes per signing frame. See [migration](CHANGELOG.md) and [test vectors](testdata/sign_v5.json).
   - `SuspectEvents()` emits non-aborting `"z1_inf"` and **uncentered cosine similarity** `"z2_corr"` (`> 0.3`, overflow-safe `int64 -> float64`) telemetry;
   - Includes `NewInMemoryGuard()` for unit tests/single-process demos (production hosts MUST inject a durable ACID DB implementation with bounded lease TTL and `(keyContext, pathBytes, sessionID, batch)` uniqueness).
 

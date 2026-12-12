@@ -77,18 +77,14 @@ func IntVecEqual(a, b IntVec) bool {
 // ModQ reduces a signed int32 canonically into [0, Q).
 func ModQ(x int32) uint32 {
 	r := int64(x) % Q
-	if r < 0 {
-		r += Q
-	}
+	r += (r >> 63) & Q
 	return uint32(r)
 }
 
 // ModQ64 reduces a signed int64 canonically into [0, Q).
 func ModQ64(x int64) uint32 {
 	r := x % Q
-	if r < 0 {
-		r += Q
-	}
+	r += (r >> 63) & Q
 	return uint32(r)
 }
 
@@ -102,19 +98,14 @@ func CenterModQ(x uint32) int32 {
 
 // AddModQ computes (a + b) mod Q for canonical a, b < Q.
 func AddModQ(a, b uint32) uint32 {
-	s := a + b
-	if s >= Q {
-		s -= Q
-	}
-	return s
+	s := a + b - Q
+	return s + (0-(s>>31))&Q
 }
 
 // SubModQ computes (a - b) mod Q for canonical a, b < Q.
 func SubModQ(a, b uint32) uint32 {
-	if a >= b {
-		return a - b
-	}
-	return a + Q - b
+	d := a - b
+	return d + (0-(d>>31))&Q
 }
 
 // IntPolyToPoly reduces an exact signed polynomial modulo Q.

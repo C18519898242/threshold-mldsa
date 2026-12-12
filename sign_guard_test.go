@@ -140,21 +140,21 @@ func TestSigningGuard(t *testing.T) {
 					reveals[0].Payload = bytes.Clone(reveals[0].Payload)
 					switch kind {
 					case "length":
-						peers[0].Payload = peers[0].Payload[1:]
+						peers[0].Payload = peers[0].Payload[:len(peers[0].Payload)-1]
 					case "batch":
-						peers[0].Payload[0] ^= 1
+						peers[0].Payload[signHeaderSize+0] ^= 1
 					case "echo":
-						reveals[0].Payload[4] ^= 1
+						reveals[0].Payload[signHeaderSize+4] ^= 1
 					case "commitment":
-						reveals[0].Payload[68] ^= 1
+						reveals[0].Payload[signHeaderSize+68] ^= 1
 					case "encoding":
 						// Bind a non-canonical public coefficient into the peer's commitment.
-						payload := reveals[0].Payload
+						payload := reveals[0].Payload[signHeaderSize:]
 						for i := 100; i < 104; i++ {
 							payload[i] = 0xff
 						}
 						com := s.comWForSlot(s.batch, 0, peers[0].From, payload[68:100], payload[100:100+s.params.scheme.PackedModQSize])
-						copy(peers[0].Payload[4:], com[:])
+						copy(peers[0].Payload[signHeaderSize+4:], com[:])
 					}
 					msg, err := s.AdvanceRound2(peers)
 					count := 0
@@ -162,7 +162,7 @@ func TestSigningGuard(t *testing.T) {
 						requireGuardError(t, err, nil)
 						count = 1
 						if kind == "encoding" {
-							copy(reveals[0].Payload[4:], s.echoComHash[:])
+							copy(reveals[0].Payload[signHeaderSize+4:], s.echoComHash[:])
 						}
 						msg, err = s.AdvanceRound3(reveals)
 					}
@@ -307,7 +307,7 @@ func TestSigningGuard(t *testing.T) {
 						msg, err = s.AdvanceRound3(r2)
 					case "retry", "next-batch":
 						bad := r3
-						bad[0].Payload = append(appendUint32BE(nil, s.batch), make([]byte, s.params.ParallelSlots)...)
+						bad[0].Payload = append(appendUint32BE(bytes.Clone(s.frameHeader), s.batch), make([]byte, s.params.ParallelSlots)...)
 						g.loseAtCheck = 1
 						if stage == "next-batch" {
 							g.loseAtCheck = 2
@@ -413,7 +413,7 @@ func TestSigningGuard(t *testing.T) {
 					peers := r1
 					for i := range peers {
 						peers[i].Payload = bytes.Clone(peers[i].Payload)
-						clear(peers[i].Payload[:4])
+						clear(peers[i].Payload[signHeaderSize : signHeaderSize+4])
 					}
 					_, err = s.AdvanceRound2(peers)
 					requireGuardError(t, err, nil)
@@ -469,7 +469,16 @@ func TestSigningGuardFullTTL(t *testing.T) {
 					if p.batch != b {
 						t.Fatal("wrong batch")
 					}
-					r1[i] = startSignBatchWithDeterministicReader(p, MLDSA44)
+					// Swap streams to put the fixture's known successful draw last.
+					// Batch numbers and commitments still follow the real state machine.
+					stream := b
+					switch b {
+					case batches - 1:
+						stream = f.signStepR3.batch
+					case f.signStepR3.batch:
+						stream = batches - 1
+					}
+					r1[i] = startTestStream(p, MLDSA44, stream)
 				}
 				if prev == s.slots[0].salt || !g.leases[key].expires.Equal(deadline) || s.leaseToken != 1 {
 					t.Fatal("reused salt or changed lease")
@@ -494,7 +503,7 @@ func TestSigningGuardFullTTL(t *testing.T) {
 				}
 				if b+1 < batches || exhaust {
 					for i := range r3 {
-						r3[i].Payload = append(appendUint32BE(nil, b), make([]byte, s.params.ParallelSlots)...)
+						r3[i].Payload = append(appendUint32BE(bytes.Clone(s.frameHeader), b), make([]byte, s.params.ParallelSlots)...)
 					}
 				}
 				var first []byte

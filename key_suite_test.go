@@ -13,14 +13,6 @@ import (
 	"testing"
 )
 
-// The preview exercises framing with a distinct synthetic identifier. It
-// never registers the float sampler as the production G-01 suite.
-var previewV5 = protocol{samplerTag: "test-only-g07-f64", signIDs: [4][32]byte{
-	MLDSA65Default:      g07ID("f860f709dc71002de72d8372ac85ffe4037eeb24b2ffefd0508a9a0a739de173"),
-	MLDSA65ExportCompat: g07ID("a3d15f6381e158ed601e9688303dcb604fa8dfade545215c470269b0dc31ad6c"),
-	MLDSA44:             g07ID("23c49cc03e2f153acadb56851a99c0008e0b21885620eb07064d71d6ee3b5306"),
-}}
-
 // Independent SHAKE256 vectors computed from the byte layouts in design §3.2.
 func g07ID(s string) [32]byte {
 	b, err := hex.DecodeString(s)
@@ -32,7 +24,7 @@ func g07ID(s string) [32]byte {
 
 func g07Roots(p Profile) [3]*KeyShare {
 	seeds := [3][]byte{bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32), bytes.Repeat([]byte{0x33}, 32)}
-	roots, _, _, _, _, _, _, _, _ := runDeterministicDKGForFuzz(previewV5.keyFormat(), p, []byte("batch3"), [32]byte{0xd0}, seeds)
+	roots, _, _, _, _, _, _, _, _ := runDeterministicDKGForFuzz(activeProtocol().keyFormat(), p, []byte("batch3"), [32]byte{0xd0}, seeds)
 	return roots
 }
 
@@ -65,6 +57,9 @@ func legacyShares(t testing.TB, p Profile, kind string) (out [3]*KeyShare) {
 		out[i] = k
 	}
 	return
+}
+func testRecoveryMeta(r *KeyShare) RecoveryContextV2 {
+	return RecoveryContextV2{r.Profile, r.KeySuiteID(), r.Origin(), r.WalletInstanceID, r.Rho, r.ChainCode, r.KeyContext}
 }
 func hx(v []byte) string { return hex.EncodeToString(v) }
 func testHash(parts ...[]byte) [32]byte {
@@ -176,7 +171,7 @@ func g07Recover(t *testing.T, roots, shares [3]*KeyShare) {
 	var restored [3]*KeyShare
 	for i, k := range shares {
 		r := roots[i]
-		meta := RecoveryContextV2{r.Profile, r.KeySuiteID(), r.Origin(), r.WalletInstanceID, r.Rho, r.ChainCode, r.KeyContext}
+		meta := testRecoveryMeta(r)
 		var err error
 		if k.FormatVersion() == 1 {
 			if k.Origin() == KeyOriginModeADKG {
