@@ -191,7 +191,7 @@ func buildFuzzFixtures() *fuzzBundle {
 	}
 	derivePath := []uint32{44, 501, 0}
 
-	for _, prof := range []Profile{MLDSA44, MLDSA65Default} {
+	for _, prof := range []Profile{MLDSA44, MLDSA65Default, MLDSA65ExportCompat} {
 		fix := &fuzzProfileFixture{profile: prof}
 
 		fix.rootShares, fix.dkgP1, fix.dkgP2, fix.dkgP3, fix.dkgP4,
@@ -389,6 +389,12 @@ func cloneDeriveSessionForFuzz(tpl *deriveSession) *deriveSession {
 }
 
 func cloneSignSessionForFuzz(tpl *signSession, g SessionGuard) *signSession {
+	return cloneSigningFixture(tpl, g, 0)
+}
+
+// Tests only. Reconstruct acknowledged batches in an isolated ledger.
+// Fault-injection tests can start at the current batch to isolate one write.
+func cloneSigningFixture(tpl *signSession, g SessionGuard, firstBatch uint32) *signSession {
 	cp := &signSession{
 		share:       tpl.share,
 		params:      tpl.params,
@@ -406,7 +412,9 @@ func cloneSignSessionForFuzz(tpl *signSession, g SessionGuard) *signSession {
 		step:        tpl.step,
 		done:        tpl.done,
 		exhausted:   tpl.exhausted,
-		leaseHeld:   tpl.leaseHeld,
+		keyContext:  tpl.keyContext,
+		pathBytes:   bytes.Clone(tpl.pathBytes),
+		opening:     tpl.opening,
 		echoComHash: tpl.echoComHash,
 	}
 	cp.slots = make([]slotMask, len(tpl.slots))
@@ -465,17 +473,23 @@ func cloneSignSessionForFuzz(tpl *signSession, g SessionGuard) *signSession {
 	}
 	cp.suspects = append([]SuspectEvidence(nil), tpl.suspects...)
 
-	pathBytes := cp.pathBytesOrRoot()
-	if cp.leaseHeld {
-		if err := g.AcquireKeyLease(cp.share.KeyContext, pathBytes, cp.sessionID); err != nil {
+	cp.opening.Payload = bytes.Clone(tpl.opening.Payload)
+	if tpl.leaseToken != 0 {
+		token, err := g.AcquireKeyLease(cp.keyContext, cp.pathBytes, cp.sessionID)
+		if err != nil {
 			panic(err)
 		}
+		cp.leaseToken = token
 	}
-	if cp.step == batchR3Consumed {
-		if err := g.ReserveSession(cp.share.KeyContext, pathBytes, cp.sessionID, cp.params.MaxQSign); err != nil {
+	end := cp.batch
+	if cp.step == batchR2Opened || cp.step == batchResponded {
+		end++
+	}
+	for b := firstBatch; b < end; b++ {
+		if err := g.ReserveSession(cp.keyContext, cp.pathBytes, cp.sessionID, cp.leaseToken, cp.params.MaxQSign); err != nil {
 			panic(err)
 		}
-		if err := g.ConsumeBatch(cp.share.KeyContext, pathBytes, cp.sessionID, cp.batch); err != nil {
+		if err := g.ConsumeBatch(cp.keyContext, cp.pathBytes, cp.sessionID, cp.leaseToken, b); err != nil {
 			panic(err)
 		}
 	}
@@ -734,7 +748,7 @@ func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
 				t.Fatalf("MLDSA65 honest Sign Finalize failed circl Verify")
 			}
 		}
-		if !sr3.done || sr3.leaseHeld {
+		if !sr3.done || sr3.leaseToken != 0 {
 			t.Fatalf("profile=%d honest Sign Finalize did not close/release lease", prof)
 		}
 		assertSignSecretsZeroed(t, sr3, sr3Refs)
@@ -755,9 +769,9 @@ func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
 			t.Fatalf("profile=%d all-rejected Round 3 Finalize got sigNil=%v retry=%v err=%v, want retry=true, err=nil",
 				prof, rejSig == nil, rejRetry, rejErr)
 		}
-		if srAllRej.done || !srAllRej.leaseHeld || srAllRej.step != batchIdle || srAllRej.batch != f1.signStepR3.batch+1 {
+		if srAllRej.done || srAllRej.leaseToken == 0 || srAllRej.step != batchIdle || srAllRej.batch != f1.signStepR3.batch+1 {
 			t.Fatalf("profile=%d all-rejected Round 3 Finalize state: done=%v lease=%v step=%d batch=%d",
-				prof, srAllRej.done, srAllRej.leaseHeld, srAllRej.step, srAllRej.batch)
+				prof, srAllRej.done, srAllRej.leaseToken != 0, srAllRej.step, srAllRej.batch)
 		}
 		assertSignSecretsZeroed(t, srAllRej, srAllRejRefs)
 		srAllRej.Zeroize()
@@ -792,13 +806,13 @@ func TestFuzzFixtures_CrossProcessDeterminismAndHonestPaths(t *testing.T) {
 		if _, err := signRetry.AdvanceRound2([2]RoundMessage{badSignPhase, f1.signR1[2]}); !errors.Is(err, ErrInvalidMessage) {
 			t.Fatalf("expected ErrInvalidMessage on bad Sign phase, got %v", err)
 		}
-		if signRetry.done || !signRetry.leaseHeld {
+		if signRetry.done || signRetry.leaseToken == 0 {
 			t.Fatalf("retryable ErrInvalidMessage unexpectedly closed/released signSession")
 		}
 		signRetry.Zeroize()
 		var otherSID [32]byte
 		otherSID[0] = 0xEE
-		if err := gRetry.AcquireKeyLease(signRetry.share.KeyContext, signRetry.pathBytesOrRoot(), otherSID); err != nil {
+		if _, err := gRetry.AcquireKeyLease(signRetry.share.KeyContext, signRetry.pathBytes, otherSID); err != nil {
 			t.Fatalf("Zeroize after retryable error did not release lease: %v", err)
 		}
 	}
@@ -1213,10 +1227,27 @@ func FuzzSignStateMachine(f *testing.F) {
 			peers := [2]RoundMessage{fix.signR1[1], fix.signR1[2]}
 			peers[peerIdx-1].Payload = payload
 
-			_, err := s.AdvanceRound2(peers)
+			// This ledger is private to one fuzz iteration. Inspect actual
+			// commits immediately before and after the call, including error exits.
+			ledger := g.(*inMemoryGuard)
+			tpl := fix.signStepR1
+			key := consumeKey{reservationKey{quotaKey{tpl.keyContext, string(tpl.pathBytes)}, tpl.sessionID}, tpl.batch}
+			if _, exists := ledger.consumed[key]; exists {
+				t.Fatal("fixture already opened the batch")
+			}
+			opened, err := s.AdvanceRound2(peers)
+			_, charged := ledger.consumed[key]
+			_, reserved := ledger.reserved[key.reservationKey]
+			if err == nil || opened.Payload != nil {
+				if !charged || !reserved || err != nil || len(opened.Payload) < 4 || binary.BigEndian.Uint32(opened.Payload) != key.batch || opened.SessionID != key.sessionID || opened.Phase != signRound2RevealW {
+					t.Fatalf("Round 2 output without matching commits: S=%v B=%v err=%v", reserved, charged, err)
+				}
+			} else if charged {
+				t.Fatal("malformed Round 1 input consumed the batch")
+			}
 			if err == nil {
-				if s.step != batchR2Opened || s.done || !s.leaseHeld {
-					t.Fatalf("unexpected AdvanceRound2 success state: step=%d done=%v lease=%v", s.step, s.done, s.leaseHeld)
+				if s.step != batchR2Opened || s.done || s.leaseToken == 0 {
+					t.Fatalf("unexpected AdvanceRound2 success state: step=%d done=%v lease=%v", s.step, s.done, s.leaseToken != 0)
 				}
 				return
 			}
@@ -1224,11 +1255,11 @@ func FuzzSignStateMachine(f *testing.F) {
 			if !errors.As(err, &abortErr) || abortErr.Party != mutatedPeer {
 				t.Fatalf("unexpected AdvanceRound2 error: got %v, want IdentifiableAbortError(Party=%d)", err, mutatedPeer)
 			}
-			if !s.done || s.leaseHeld {
-				t.Fatalf("AdvanceRound2 abort did not close/release lease: done=%v lease=%v", s.done, s.leaseHeld)
+			if !s.done || s.leaseToken != 0 {
+				t.Fatalf("AdvanceRound2 abort did not close/release lease: done=%v lease=%v", s.done, s.leaseToken != 0)
 			}
 			assertSignSecretsZeroed(t, s, refs)
-			if lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), otherSID); lErr != nil {
+			if _, lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytes, otherSID); lErr != nil {
 				t.Fatalf("lease remained locked after AdvanceRound2 abort: %v", lErr)
 			}
 			if _, rErr := s.AdvanceRound2(peers); !errors.Is(rErr, ErrSessionTerminated) {
@@ -1244,8 +1275,8 @@ func FuzzSignStateMachine(f *testing.F) {
 
 			_, err := s.AdvanceRound3(peers)
 			if err == nil {
-				if s.step != batchR3Consumed || s.done || !s.leaseHeld {
-					t.Fatalf("unexpected AdvanceRound3 success state: step=%d done=%v lease=%v", s.step, s.done, s.leaseHeld)
+				if s.step != batchResponded || s.done || s.leaseToken == 0 {
+					t.Fatalf("unexpected AdvanceRound3 success state: step=%d done=%v lease=%v", s.step, s.done, s.leaseToken != 0)
 				}
 				return
 			}
@@ -1253,11 +1284,11 @@ func FuzzSignStateMachine(f *testing.F) {
 			if !(errors.As(err, &abortErr) && abortErr.Party == mutatedPeer) && !errors.Is(err, ErrEquivocationDetected) {
 				t.Fatalf("unexpected AdvanceRound3 error: got %v, want IdentifiableAbortError(Party=%d) or ErrEquivocationDetected", err, mutatedPeer)
 			}
-			if !s.done || s.leaseHeld {
-				t.Fatalf("AdvanceRound3 abort did not close/release lease: done=%v lease=%v", s.done, s.leaseHeld)
+			if !s.done || s.leaseToken != 0 {
+				t.Fatalf("AdvanceRound3 abort did not close/release lease: done=%v lease=%v", s.done, s.leaseToken != 0)
 			}
 			assertSignSecretsZeroed(t, s, refs)
-			if lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), otherSID); lErr != nil {
+			if _, lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytes, otherSID); lErr != nil {
 				t.Fatalf("lease remained locked after AdvanceRound3 abort: %v", lErr)
 			}
 			if _, rErr := s.AdvanceRound3(peers); !errors.Is(rErr, ErrSessionTerminated) {
@@ -1288,11 +1319,11 @@ func FuzzSignStateMachine(f *testing.F) {
 					!isExhausted {
 					t.Fatalf("unexpected Finalize error: got %v", err)
 				}
-				if !s.done || s.leaseHeld {
-					t.Fatalf("Finalize abort did not close/release lease: done=%v lease=%v", s.done, s.leaseHeld)
+				if !s.done || s.leaseToken != 0 {
+					t.Fatalf("Finalize abort did not close/release lease: done=%v lease=%v", s.done, s.leaseToken != 0)
 				}
 				assertSignSecretsZeroed(t, s, refs)
-				if lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), otherSID); lErr != nil {
+				if _, lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytes, otherSID); lErr != nil {
 					t.Fatalf("lease remained locked after Finalize abort: %v", lErr)
 				}
 				_, _, rErr := s.Finalize(peers)
@@ -1307,16 +1338,16 @@ func FuzzSignStateMachine(f *testing.F) {
 			}
 
 			if retry {
-				if sig != nil || s.done || !s.leaseHeld || s.step != batchIdle || s.batch != fix.signStepR3.batch+1 {
+				if sig != nil || s.done || s.leaseToken == 0 || s.step != batchIdle || s.batch != fix.signStepR3.batch+1 {
 					t.Fatalf("unexpected Finalize retry state: sigNil=%v done=%v lease=%v step=%d batch=%d",
-						sig == nil, s.done, s.leaseHeld, s.step, s.batch)
+						sig == nil, s.done, s.leaseToken != 0, s.step, s.batch)
 				}
 				assertSignSecretsZeroed(t, s, refs)
 				return
 			}
 
-			if !s.done || s.leaseHeld {
-				t.Fatalf("Finalize success did not close/release lease: done=%v lease=%v", s.done, s.leaseHeld)
+			if !s.done || s.leaseToken != 0 {
+				t.Fatalf("Finalize success did not close/release lease: done=%v lease=%v", s.done, s.leaseToken != 0)
 			}
 			assertSignSecretsZeroed(t, s, refs)
 			if !s.params.scheme.VerifyMu(s.share.PK, s.mu, sig) {
@@ -1335,7 +1366,7 @@ func FuzzSignStateMachine(f *testing.F) {
 					t.Fatalf("Finalize signature failed circl mldsa65.Verify")
 				}
 			}
-			if lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), otherSID); lErr != nil {
+			if _, lErr := g.AcquireKeyLease(s.share.KeyContext, s.pathBytes, otherSID); lErr != nil {
 				t.Fatalf("lease remained locked after Finalize success: %v", lErr)
 			}
 		}

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](BATCH3_TEST_PLAN.zh-CN.md) · [Design](STAGE1_BATCH3.md) · [Evidence ledger](../AUDIT_SCOPE.md)
 
-2026-12-12 · compared with `4154e3e` · **30 planned cases awaiting implementation and execution**. Case IDs can serve as Go subtest names or host report references. Expectations follow the batch 3 proposal. Review the observability of each precondition and failure result now. Collect execution evidence after implementation.
+2026-12-12 · Baseline `4154e3e` · **30 planned cases**. See §5 for G-04/G-05 library regressions. Host evidence, independent confirmation and G-07 remain pending.
 
 ## 1. Harness and evaluation
 
@@ -60,8 +60,8 @@ Before implementation obtain synthetic fixtures from an isolated copy of `27d005
 
 ## 5. Test locations and acceptance criteria
 
-1. In [params_test.go](../../params_test.go), acquire before the `TestInMemoryGuard*` quota and consumption races. Distinguish concurrent lease losers from serialized holders hitting quota. Update `maxQCappedGuard`, `TestSignPreProtocolValidationAndQuota` and `TestSignPerKeySequentialLease` in [sign_test.go](../../sign_test.go). Move exhaustion assertions to Round 2. Retain duplicate Round 3 and deterministic slot selection regressions.
-2. In [fuzz_test.go](../../fuzz_test.go) make `cloneSignSessionForFuzz` obtain a fresh token in a separate test ledger. Rebuild current and previous consumption at both `Opened` and `Responded`. Adapt frame offsets and seeds. Preserve body decoder fuzzing. Cloning is test-only. Extend [dkg_derive_test.go](../../dkg_derive_test.go) for recovery, export and format coverage.
+1. [guard_test.go](../../guard_test.go) covers generations, controlled time, contention and quota. [sign_test.go](../../sign_test.go) checks Round 2 exhaustion and identity snapshots. [sign_guard_test.go](../../sign_guard_test.go) covers three-profile fault injection, replay, cleanup, root and child signing in both modes and the 32-batch TTL.
+2. [fuzz_test.go](../../fuzz_test.go) acquires a fresh token in a separate ledger for `cloneSignSessionForFuzz` and reconstructs prior and current charges by step. Cloning is test-only. G-07 still requires frame and seed migration and format/recovery tests in [dkg_derive_test.go](../../dkg_derive_test.go).
 
    **Required `FuzzSignStateMachine` invariant (G04-02)**. Immediately after every successful `AdvanceRound2` returning `w`, inspect that party's test guard before the next event. Require committed `B = (kc, pathBytes, sid, batch)`, an existing `S`, and a consumption commit for this call preceding frame return. Include subsequent aborts, retries and fresh sessions. Aggregate counts alone are insufficient. Observe actual guard commits and never backfill records in the assertion.
 3. Follow [ledger §5](../AUDIT_SCOPE.md#5-reproduction-commands-and-missing-targets) on isolated Linux for formatting, vet and full race runs of both builds, five fuzz smoke targets and benchmark smoke. Host persistence, outbound isolation and rollback protection require additional host evidence for G04-08, G05-02, G05-04, G05-06, G05-08, G07-03, G07-04, G07-10 and G07-11.

@@ -2,9 +2,9 @@
 
 **English** | [简体中文](STAGE1_BATCH3.zh-CN.md) · [Progress and evidence](../AUDIT_SCOPE.md) · [Current specification](../PROTOCOL_SPEC.md) · [Acceptance cases](BATCH3_TEST_PLAN.md)
 
-2026-12-12 · `audit-prep` · source snapshot `4154e3e` · **Design reviewed. Implementation pending.** The new interfaces, error names, byte layouts and state changes below are proposals. The library still follows v0.5. The v2 stored key format and v5 protocol domains and signing frames have independent version numbers. G-04, G-05 and G-07 remain open.
+2026-12-12 · `audit-prep` · This design compares proposals against `4154e3e`. The library now implements G-04/G-05 with an additional read-only `ReplayRound2(batch)` cache accessor. See the [current specification §§2.2 and 8](../PROTOCOL_SPEC.md). G-07 v2 storage and v5 signing frames remain proposals.
 
-| Decision | Current behavior | Proposed rule |
+| Decision | Behavior at `4154e3e` | Design rule |
 | --- | --- | --- |
 | G-05 option A | [guard.go](../../guard.go) identifies holders by session ID | Issue a fresh generation on acquisition. Validate it on reserve, consume and release. Recheck ownership across rounds. |
 | G-04 choice 2 | [sign.go](../../sign.go) opens `w` in Round 2 and accounts in Round 3 | Validate both Round 1 inputs, durably reserve and consume, then return the frame containing `w`. |

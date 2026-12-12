@@ -36,7 +36,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
   - `SplitFromSeed(profile, seed, walletInstanceID)` 与 `SplitStandardPrivateKey(profile, skBytes, walletInstanceID)` 新增前置 `profile Profile` 参数。
 - **同密钥严格串行、非中止遥测与配额屏障（`SessionGuard`）**：
   - 签名构造器全量校验 `KeyShare` 元信息与参数边界，并强制要求共享非空 `SessionGuard`（传入 `nil` 返回 `ErrMissingGuard`）；
-  - 通过排他租约（`ErrConcurrentSessionActive`）、会话幂等配额预留（`ReserveSession`）与读取秘密前的原子批次消费（`ConsumeBatch`）防止并发或重放；
+  - [Go API v0.6.0 迁移说明](CHANGELOG.md)涵盖破坏性变更。每次租约带独立代次，Round 2 在公开 `w` 前预留会话并消费批次。原租约下通过 `ReplayRound2(batch)` 读取已开启帧副本，终止后通过 `CleanupErr()` 查询释放异常。保持线上 v4。
   - `SuspectEvents()` 对 `z1` 超界或**未中心化余弦相似度** `z2_corr > 0.3`（`int64` 累加转 `float64` 防溢出）触发非中止遥测记录；
   - 提供单进程测试用 `NewInMemoryGuard()`（生产宿主必须在 ACID 数据库中落实租约 TTL 与 `(keyContext, pathBytes, sessionID, batch)` 唯一去重）。
 

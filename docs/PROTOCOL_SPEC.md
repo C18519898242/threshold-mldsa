@@ -3,7 +3,7 @@
 **English** | [简体中文](PROTOCOL_SPEC.zh-CN.md)
 
 - **Document Status**: `v0.5-proto-ready` (extending the `v0.4.4-proto-ready` protocol specification to enable **ML-DSA-44** (`profileID = 3`) for Solana `PQ Key Registry` and Tron `TIP-899` compatibility alongside existing **ML-DSA-65** profiles, while keeping `ML-DSA-87` disabled; NOT approved for production—open pre-production obligations remain tracked in §9)
-- **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library)
+- **Target Module**: `github.com/C18519898242/threshold-mldsa` (Standalone, pure I/O-free Go state-machine library) · [Go API v0.6.0 migration](../CHANGELOG.md), wire v4 unchanged.
 - **Integration Target**: Planned for `mpc-node-api` and `go-mpc-sdk`, with unmodified `github.com/cloudflare/circl/sign/mldsa` (`mldsa44` & `mldsa65`) as the reference verification oracle
 
 ---
@@ -42,29 +42,29 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 
 ## 2. Security Model, Matrix & Trust Boundaries
 
-### 2.1 Explicit Security Matrix (`v0.5`)
+### 2.1 Explicit Security Matrix (`Go API v0.6.0`)
 
 | Phase / Aspect | Security Model in `v0.5` | Explicit Scope & Caveats |
 | :--- | :--- | :--- |
 | **DKG (`Mode A`)** | **Semi-honest / trusted norm compliance** with Commit-Reveal + Echo rogue-key protection | Does **NOT** include lattice ZK range proofs for $\|s^{(i)}\|_\infty \le \eta_{\text{share}}$ or spectral compliance, and does **NOT** claim covert detection probability. Malicious DKG defense is deferred beyond `v0.5`. |
 | **Signing (`Sign`)** | **Dishonest majority ($t_{\text{corrupt}} \le 2$)** active adversary (given valid `KeyShare` setup) | Combines 64-byte `EchoComHash` agreement-before-Round-3 (prevents false blame on equivocation between honest peers) with algebraic, component-$L_2$, and weighted-$L_2$ **Identifiable Abort** in Round 3. Per-party $\ell_\infty$ bounds (`650,000 / 110,000` for ML-DSA-65; `165,000 / 82,500` for ML-DSA-44) serve strictly as **overflow guards and malformed-response sanity bounds (NOT DoS protection)**; component-$L_2$ concentration bounds (`||z1^(j)||_2 <= 2,280,000`, `||z2^(j)||_2 <= 400,000` for ML-DSA-65; `<= 520,000 / 260,000` for ML-DSA-44) catch full-budget `flat-z2` norm-stuffing attacks (`IdentifiableAbort(j)`). **Round 3 Non-Echo Asymmetry**: Round 3 does not perform an echo-hash round, so a malicious party can send distinct Round 3 responses causing one honest party to finish with a valid signature while another honest party retries (drawing fresh masks without nonce reuse) or hits `IdentifiableAbort`. **Inherent Residual DoS Risk**: because $\gamma_1 - \beta \approx 9.7\sigma_1$ and honest $E[h]$ sits near $\omega$ (`53.3` vs. `55` on ML-DSA-65; `80.8` vs. `80` on ML-DSA-44), compliant responses cannot guarantee DoS attribution: `z1` spike attacks within the $\ell_\infty$ cap cause **near-100% `ErrMaxBatchesExhausted`**; for 2 colluding parties aligning `z2` signs within the component-$L_2$ cap, slot acceptance drops substantially on ML-DSA-65 (e.g., from ~61% to ~10–20% per slot) and collapses hint acceptance on ML-DSA-44 (e.g., with shared constant bias `y2 = 8094*1`, `||y2||_2 = 259,008`, $E[h] \approx 101.7$ and hint acceptance drops from `~49%` to **`~1.15%`**, raising ideal 32-batch failure to **`~3.9%`** since only the single honest party performs $1/M$ local rejection) without triggering `IdentifiableAbort`. Defense relies on `SuspectEvidence` telemetry (`"z1_inf"` and `"z2_corr"`) and concrete host failure-rate alerting/quarantine (§7.4, §9). Crucially, absence of both `"z1_inf"` and `"z2_corr"` still does NOT rule out all hint-inflation DoS (centered Pearson misses shared constant bias—addressed in `v0.5` via uncentered cosine—while orthogonal-support `z2` inflation remains unflagged), telemetry anomalies MUST NOT automatically trigger `IdentifiableAbort` or tighten honest rejection, and host failure-rate alerting/quarantine remains mandatory. Host-signed Round 1 frames provide Round 1 provenance/equivocation evidence only; if third-party arbitration verifiability of `(w^(j), z^(j))` is required, hosts MUST sign **Round 1, Round 2, and Round 3** frames (still NOT a reliable broadcast protocol). |
-| **Concurrency** | **Strict per-key sequential signing** | Concurrent signing sessions on the same `KeyShare` (or child `chainPath` share) are **disallowed in `v0.5`**. This restriction is enforced for **nonce / `Consumed` / quota state safety** (Commit-Reveal, `EchoComHash`, and self-computed $c$ already prevent ROS-style concurrency attacks). Same-process atomic `Consumed` state guards duplicate calls; rollback/snapshot/clone safety is conditional on a host-persisted non-rollbackable barrier. |
-| **Query Budget** | **Per-key limit $Q_{\text{sign}} \le 2^{30}$ (Session-Reservation Model)** | Keyed by `(keyContext, pathBytes)` with `pathBytes = uint32BE(0)` for the root key. Before computing a Round 3 response, a new signing session reserves one non-refundable quota unit (`ErrQuotaExhausted` if exhausted). Each reserved session covers up to `MaxBatches * K` Round 3 slots, including local rejections, without another session charge. $L \le \text{MaxBatches} \cdot K \cdot Q_{\text{sign}}$ bounds only these slots. Round 2 releases $w$ before this barrier and can open slots that are never counted (G-04 in [audit scope](AUDIT_SCOPE.md)). |
+| **Concurrency** | **Strict per-key sequential signing** | Each party holds one exclusive finite lease per `(keyContext, pathBytes)`, even for the same `sessionID`. Hosts must serialize original-generation checks and prevent rollback. |
+| **Query budget** | **Per-key session cap $Q_{\text{sign}} \le 2^{30}$** | Reserve the session and consume the batch before assembling Round 2, including openings followed by abort or rejection. With a durable ledger the number of distinct opened slots satisfies $L \le K \cdot \text{MaxBatches}\cdot Q_{\text{sign}}$. Account for commitment-only attempts separately. |
 | **Side-Channel / Timing** | **Non-constant-time floating-point sampling caveat** | `float64` Box-Muller / division sampling in `v0.5` is **NOT constant-time**; fixed-point / constant-time hardening is required before production. |
 | **Static vs Adaptive** | **Static corruption assumed** | General adaptive security reductions are not claimed in `v0.5`. |
 
 ### 2.2 State, Quota & Nonce Safety Boundaries
 
-> **v0.5 behavior and proposal**. This section, §7.4 and §8 describe the existing flow. The [batch 3 proposal, §§1–2](audit/STAGE1_BATCH3.md) moves reservation and consumption before Round 2 returns `w`, checks a monotonic lease token on writes and release, and rechecks ownership in Round 3. The revised design reports post-verification release failures separately and preserves the valid signature from `Finalize`. Current code still accounts in Round 3.
+> The library implements G-04/G-05 from the [batch 3 design §§1–2](audit/STAGE1_BATCH3.md). The Go API changes incompatibly. Generations remain local. The v4 domains, frames and legacy key identities are unchanged.
 
-- Every signing slot maintains a strict monotonic state machine:
-  $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{R2Opened} \longrightarrow \texttt{Consumed}$$
+- Each batch follows these local states. The durable consumption precedes `Opened`.
+  $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{Opened} \longrightarrow \texttt{Responded}$$
 - **Atomic Consumption, Quota & Rollback Boundary**:
-  1. Each signing key identity `(keyContext, pathBytes)` (with `pathBytes = uint32BE(0)` for the root key) maintains its own non-rollbackable session counter capped at $Q_{\text{sign}} = 2^{30}$. Before emitting any Round 3 response in a session, the host **must reserve 1 unit of $Q_{\text{sign}}$** (`ErrQuotaExhausted` if exhausted; non-refundable across failures, disconnects, or new `sessionID` restarts).
-  2. In addition, before reading $(s_1^{(i)}, s_2^{(i)})$ or computing $(z_1^{(i,m)}, z_2^{(i,m)})$ in Round 3 of any slot/batch inside that session, the slot state **must be atomically transitioned to `Consumed`**—session reservation NEVER permits reusing a consumed slot.
-  3. **Idempotency vs. Batch Deduplication & Lease TTL**: `ReserveSession` is idempotent for the same `(keyContext, pathBytes, sessionID)` so retry batches within a session do not re-charge $Q_{\text{sign}}$; consequently, durable `SessionGuard` implementations **MUST** enforce uniqueness of `(keyContext, pathBytes, sessionID, batch)` inside `ConsumeBatch` (`ErrSlotAlreadyConsumed` on duplicates) and reject unreserved sessions—otherwise reusing a `sessionID` across sessions would bypass $Q_{\text{sign}}$. Moreover, retryable peer-validation failures leave an in-progress session open and its lease held; hosts **MUST** call `Zeroize()` on abandoned sessions and durable `SessionGuard` implementations **MUST** enforce a bounded lease TTL to avoid permanent key lockout after crashes.
-  4. In-memory CAS/locks guard same-process reuse only; **preventing rollback, VM snapshot replay, process cloning, or alias/copy quota reset requires the host to commit durable non-rollbackable consumption and quota records keyed by `(keyContext, pathBytes)` before releasing Round 3 responses**.
-- **Zeroizing $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$ is mandatory, NOT a substitute for `Consumed` state**.
+  1. Snapshot `D = (keyContext, pathBytes)`, `sessionID` and parameters at construction. The root uses `uint32BE(0)`. `StartBatch` checks the cap and first acquires a nonzero increasing token (`ErrCounterOverflow` on overflow). Only contention permits another acquisition attempt. Retry batches check the original lease. Draw fresh entropy each batch and recheck before returning commitments.
+  2. `AdvanceRound2` checks ownership, validates both commitment frames and computes the echo. `ReserveSession` idempotently inserts `(D, sessionID)` with its counter increment (`ErrQuotaExhausted` at the cap). `ConsumeBatch` requires that reservation and uniquely commits `(D, sessionID, batch)` (`ErrSlotAlreadyConsumed` on duplicates). Only then assemble salts and `w` and recheck before return. Neither key includes the token.
+  3. Every write transaction checks the owner, generation and `now < expiresAt` using storage time, else `ErrLeaseLost`. Set a nonrenewable TTL of at least `MaxBatches × (T1 + T2 + T3) + Δ` for round timeouts and positive slack. Check at Round 3 entry, before secret computation and response return, and before permitting retry. Failed or uncertain authorization or accounting terminates without refunds.
+  4. `ReplayRound2(batch)` returns a copy only in the original `Opened` state under the same live lease. Duplicate advances return `ErrSlotAlreadyConsumed`. Hosts must fence outbound admission with the original token, deduplicate identical frames and reject conflicts and live snapshot restores. Share durable rollback-resistant state per party. `NewInMemoryGuard` is a single-process demo with a ten-minute TTL.
+  5. Wipe masks, residuals and local responses. Call `Zeroize()` on abandonment. Attempt one bounded conditional release on termination, retaining the generation high-water mark. `CleanupErr()` reports `ErrLeaseReleaseFailed` and its cause separately. Preserve verified signatures and original protocol errors. Never re-sign due to cleanup failure.
 
 ### 2.3 Trusted Dealer Splitting & External Key Import Boundary (`Mode B`)
 - Splitting a standard FIPS 204 private key $(s_1, s_2) \in [-\eta, \eta]^D$ by drawing each coefficient triple uniformly from $\{(a, b, c) \in [-2, 2]^3 : a + b + c = s\}$ leaks conditional secret information **even to a single party**:
@@ -327,7 +327,7 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
      $$y_j = \lfloor \tilde{y}_j + 0.5 \rfloor \in \mathbb{Z},\qquad \delta_{\text{frac}, j} = \tilde{y}_j - \text{float64}(y_j)$$
      Compute $w^{(i,m)} = A y_1^{(i,m)} + y_2^{(i,m)} \pmod q$ using integer $y^{(i,m)}$.
   3. **Round 3 Exact Integer Release & Finite-Precision Norm Check**:
-     - After atomically marking the slot `Consumed`, compute the **exact integer response directly**:
+     - After checking the lease for the already consumed batch, compute the **exact integer response directly**:
        $$z^{(i,m)} := y^{(i,m)} + v^{(i,m)} \in \mathbb{Z}^D$$
        *(The prototype **ALWAYS outputs $z^{(i,m)} = y^{(i,m)} + v^{(i,m)}$ directly and NEVER re-rounds `float64(z) + delta_frac`**; `v0.2`'s claim that `floor(float64(z) + delta_frac + 0.5) == y + v` was refuted in IEEE-754 at `y_tilde = nextafter(1.5, -inf)`.)*
      - Compute the finite-precision latent approximation $\tilde{z}_{\text{approx}}^{(i,m)} = \text{float64}(z^{(i,m)}) + \delta_{\text{frac}}^{(i,m)}$ solely for evaluating the norm test $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu, 2} \le r$, then **immediately zeroize** $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$.
@@ -337,18 +337,18 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
 
 > **G-02 proof obligation**. The proposed batch 3 budget `L` counts distinct opened slots. For attempts ending at Round 1, separately establish ROM hiding of unopened commitments and account for independent 32-byte salts per slot, commitment and oracle query counts, and the associated loss. QROM requires a separate argument.
 
-> [G-02 budget](SECURITY_PROOF.md) and [G-01 sampler criteria](audit/G01_SAMPLER.md) are Phase A proposals. The current Round 3 ledger and floating-point sampler do not meet their premises.
+> [G-02 budget](SECURITY_PROOF.md) and [G-01 sampler criteria](audit/G01_SAMPLER.md) are Phase A proposals. The floating-point sampler and in-memory ledger are insufficient for their premises.
 
 ### 7.4 Complete 3-Round Signing Flow
 
 1. **Round 1 (`Phase 31`: `CommitW`)**: Run Layer B Steps 1–2 for all $K$ slots, transition slots to `R1Committed`, sample 32-byte $\text{salt}^{(i,m)}$, and broadcast 64-byte commitments:
    $$\text{com}^{(i,m)} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-r1/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{uint32BE}(m) \parallel \text{uint8}(1) \parallel \text{uint8}(i) \parallel \text{salt}^{(i,m)} \parallel \text{PackModQ}(w^{(i,m)}),\; 64\big)$$
    Wire `Payload` (`4 + 64K B`): `uint32BE(b) || com^(i,0) || ... || com^(i,K-1)`.
-2. **Round 2 (`Phase 32`: `RevealW + EchoComHash`)**: Compute and broadcast 64-byte echo:
+2. **Round 2 (`Phase 32`: `RevealW + EchoComHash`)**: Validate both commitment frames and compute the echo. Reserve and consume under §2.2 before entering `Opened` and returning the opening with this 64-byte echo.
    $$\text{EchoComHash} = \text{SHAKE256}\big(\text{"mldsa-tss/sign-echo/v4"} \parallel \text{signCtx} \parallel \text{uint32BE}(b) \parallel \text{Commitments}^{(1)} \parallel \text{Commitments}^{(2)} \parallel \text{Commitments}^{(3)},\; 64\big)$$
-   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party). Wire `Payload` (`68 + K*(32 + 4*k*n) B` — `68 + 4128K B` for ML-DSA-44, `68 + 6176K B` for ML-DSA-65): `uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), transition slots to `R2Opened`, aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 $|\tilde{c}|$-byte challenge seed** (`32 B` / $\tau=39$ for ML-DSA-44; `48 B` / $\tau=49$ for ML-DSA-65; no custom fields appended!):
+   where $\text{Commitments}^{(j)} = \text{com}^{(j,0)} \parallel \dots \parallel \text{com}^{(j,K-1)}$ (exact concatenation of $K$ 64-byte commitments in ascending slot order, $64K$ bytes per party). Wire `Payload` (`68 + K*(32 + 4*k*n) B` — `68 + 4128K B` for ML-DSA-44, `68 + 6176K B` for ML-DSA-65): `uint32BE(b) || EchoComHash (64B) || slot[0..K-1]: (salt^(i,m) (32B) || PackModQ(w^(i,m)) (4*k*n B))`. Upon receiving peers' Round 2 messages: verify `EchoComHash` agreement (`ErrEquivocationDetected`), verify all $\text{com}^{(j,m)}$ (`IdentifiableAbort(j)`), aggregate $w^{(m)} = \sum w^{(j,m)} \pmod q$, compute $(w_1^{(m)}, w_0^{(m)}) = \text{DecomposeFIPS}(w^{(m)}, \gamma_2)$, and derive the **exact FIPS 204 $|\tilde{c}|$-byte challenge seed** (`32 B` / $\tau=39$ for ML-DSA-44; `48 B` / $\tau=49$ for ML-DSA-65; no custom fields appended!):
    $$\tilde{c}^{(m)} = \text{SHAKE256}\big(\mu \parallel \text{PackW1}(w_1^{(m)}),\; |\tilde{c}|\big),\qquad c^{(m)} = \text{SampleInBall}(\tilde{c}^{(m)}, \tau)$$
-3. **Round 3 (`Phase 33`: `Respond & Reject`)**: Atomically transition batch slots to `Consumed` before reading secrets; compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast wire `Payload`: `uint32BE(b) || slot[0..K-1]: (uint8(0) if rejected, OR uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B) if accepted)` (`4096B + 4096B = 8192B` for ML-DSA-44; `5120B + 6144B = 11264B` for ML-DSA-65).
+3. **Round 3 (`Phase 33`: `Respond & Reject`)**: Recheck the original lease without charging again. Compute exact integer $z^{(i,m)} = y^{(i,m)} + c^{(m)} s^{(i)}$, evaluate $\|\tilde{z}_{\text{approx}}^{(i,m)}\|_{\nu,2} \le r$, zeroize $(y^{(i,m)}, \delta_{\text{frac}}^{(i,m)})$, and broadcast wire `Payload`: `uint32BE(b) || slot[0..K-1]: (uint8(0) if rejected, OR uint8(1) || int32LE(z1^(i,m)) (4*l*n B) || int32LE(z2^(i,m)) (4*k*n B) if accepted)` (`4096B + 4096B = 8192B` for ML-DSA-44; `5120B + 6144B = 11264B` for ML-DSA-65).
    - *Round 3 Non-Echo Note (`P2-H`)*: Round 3 has no echo round; a malicious peer may send differing Round 3 frames so one honest peer finishes with a valid signature while another honest peer retries (re-sampling fresh masks—no nonce reuse) or triggers `IdentifiableAbort`. Hosts should either share the completed public signature or terminate/call `Zeroize()` on the lagging session.
 4. **Finalize / Combine (`R3-02` & Overflow-Safe `int64` Norm Check)**:
    Iterate deterministically over **all** slots `m = 0 .. K-1`:
@@ -433,7 +433,9 @@ var (
 	ErrInternalSelfVerifyFailed  = errors.New("mldsa: internal self-verify failed")
 	ErrMissingRootSeed           = errors.New("mldsa: deterministic path derivation requires root seed")
 	ErrEmptyPath                 = errors.New("mldsa: derivation path must not be empty")
-	ErrCounterOverflow           = errors.New("mldsa: uint32 counter or length overflow")
+	ErrCounterOverflow           = errors.New("mldsa: counter or length overflow")
+	ErrLeaseLost = errors.New("mldsa: key lease lost or expired")
+	ErrLeaseReleaseFailed = errors.New("mldsa: key lease release failed")
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")
 	ErrMissingGuard              = errors.New("mldsa: non-nil shared SessionGuard is required")
 	ErrConcurrentSessionActive   = errors.New("mldsa: another signing session is already active for this key")
@@ -469,10 +471,11 @@ func SplitStandardPrivateKey(profile Profile, skBytes []byte, walletInstanceID [
 // ReserveSession is idempotent per sessionID, so durable guards MUST enforce unique (keyContext, pathBytes, sessionID, batch)
 // deduplication inside ConsumeBatch. batch < MaxBatches bounds are enforced by SignSession.
 type SessionGuard interface {
-	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error
-	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte)
-	ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, maxQ uint64) error
-	ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error
+	AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) (uint64, error)
+	CheckKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, token uint64) error
+	ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, token, maxQ uint64) error
+	ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, token uint64, batch uint32) error
+	ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, token uint64) error
 }
 
 func NewInMemoryGuard() SessionGuard
@@ -511,8 +514,10 @@ type DKGSession interface {
 // SignSession drives strict per-key sequential 3-of-3 signing with atomic Consumed state.
 type SignSession interface {
 	StartBatch() (RoundMessage, error)                               // Round 1: CommitW
-	AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error)          // Round 2: RevealW + EchoComHash
-	AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error)          // Verify echo & coms, mark Consumed, zeroize y/delta, local check
+	AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error)
+	ReplayRound2(batch uint32) (RoundMessage, error)
+	AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error)
+	CleanupErr() error
 	Finalize(r3 [2]RoundMessage) (sig []byte, retry bool, err error) // Per-party verify + global check + fail-closed Verify
 	SuspectEvents() []SuspectEvidence                                // Non-aborting host telemetry emitted on z1_inf or z2_corr > 0.3
 	Zeroize()
@@ -523,7 +528,7 @@ type SignSession interface {
 
 ## 9. `v0.5` Prototype Scope & Open Pre-Production Obligations
 
-The source-based [threat model](THREAT_MODEL.md) and [pre-audit scope/evidence ledger](AUDIT_SCOPE.md) distinguish the current implementation from planned hardening. In particular, `PartyPublicT` is public for security analysis; the aggregate-only row in §3.3 does not establish zero-collusion strength when individual $T^{(i)}$ are available. The single-share estimates are attack-workload references, not proven security lower bounds. Round 2 quota coverage, lease fencing and native fuzz targets remain open; these documents do not implement them.
+The source-based [threat model](THREAT_MODEL.md) and [pre-audit scope/evidence ledger](AUDIT_SCOPE.md) distinguish the current implementation from planned hardening. In particular, `PartyPublicT` is public for security analysis; the aggregate-only row in §3.3 does not establish zero-collusion strength when individual $T^{(i)}$ are available. The single-share estimates are attack-workload references, not proven security lower bounds. The library implements Round 2 accounting, lease fencing and native fuzz targets. Host evidence and audit confirmation remain open.
 
 Building on the accepted `v0.4.4-proto-ready` `ML-DSA-65` implementation, `v0.5-proto-ready` extends the specification to **`ML-DSA-44`** (`MLDSA44`, targeting Solana `PQ Key Registry` and Tron `TIP-899`) with verified spectral screening, Rényi budgets, receiver norm bounds, exhaustive `MakeHint` contracts, and multi-profile wire/persistence layouts, ready for spec review and multi-profile Go implementation.
 

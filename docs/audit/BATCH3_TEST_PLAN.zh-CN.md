@@ -2,7 +2,7 @@
 
 [English](BATCH3_TEST_PLAN.md) | **简体中文** · [详细设计](STAGE1_BATCH3.zh-CN.md) · [证据台账](../AUDIT_SCOPE.zh-CN.md)
 
-2026-12-12 · 对照 `4154e3e` · **30 项计划用例，均待实现与执行**。用例编号可作 Go 子测试名或宿主报告索引。以下预期以第 3 批提案为准。评审时检查能否观测每项条件和失败结果，运行证据在实现后补录。
+2026-12-12 · 基线 `4154e3e` · **30 项验收计划**。G-04/G-05 的库内回归见 §5。宿主证据、独立确认及 G-07 仍待完成。
 
 ## 1. 测试环境与判定方法
 
@@ -60,8 +60,8 @@
 
 ## 5. 测试落点与放行条件
 
-1. [params_test.go](../../params_test.go) 的 `TestInMemoryGuard*` 先取租约，再测试配额与消费并发。区分“并发输掉租约”和“串行拿到租约但配额已用尽”。[sign_test.go](../../sign_test.go) 更新 `maxQCappedGuard`、`TestSignPreProtocolValidationAndQuota` 及 `TestSignPerKeySequentialLease`。将配额耗尽断言移至 Round 2，保留重复 Round 3 和确定性选槽回归。
-2. [fuzz_test.go](../../fuzz_test.go) 的 `cloneSignSessionForFuzz` 需在隔离的测试账本获取新 token，在 `Opened` 和 `Responded` 两个阶段都重建本批消费及既往批次记录。按新帧头调整偏移和种子，保留正文解码 fuzz。该克隆仅限测试。扩展 [dkg_derive_test.go](../../dkg_derive_test.go) 的恢复、导出与格式覆盖。
+1. [guard_test.go](../../guard_test.go) 覆盖代次、可控时钟、并发与配额。[sign_test.go](../../sign_test.go) 在 Round 2 检查耗尽并验证身份快照。[sign_guard_test.go](../../sign_guard_test.go) 覆盖三档故障注入、重传、清理、根与子路径双模式签名和 32 批 TTL。
+2. [fuzz_test.go](../../fuzz_test.go) 的 `cloneSignSessionForFuzz` 在独立账本领取新 token，按步骤重建先前和本批消费。仅测试允许克隆。G-07 切换时再迁移帧偏移、种子及 [dkg_derive_test.go](../../dkg_derive_test.go) 的格式与恢复用例。
 
    **`FuzzSignStateMachine` 必检不变量（G04-02）**　每次 `AdvanceRound2` 成功返回 `w`，在处理下一事件前立即查询同方测试 guard。要求精确的 `B = (kc, pathBytes, sid, batch)` 已提交且对应 `S` 存在，当前调用的消费提交先于帧返回。覆盖后续中止、重试和新会话，不能仅比较总计数。记录按守卫实际提交事件生成，断言不得自行补写。
 3. 按[台账 §5](../AUDIT_SCOPE.zh-CN.md#5-复现命令与缺失目标)在隔离 Linux 环境跑格式化、双构建 vet 与全量 race、五个 fuzz 冒烟和 benchmark。CI 的 Go 测试不能证明宿主持久化、发送隔离或防回滚，需为 G04-08、G05-02、G05-04、G05-06、G05-08、G07-03、G07-04、G07-10、G07-11 另附相应的宿主证据。

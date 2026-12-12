@@ -1,8 +1,10 @@
 package mldsa
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -28,8 +30,14 @@ const (
 type SignSession interface {
 	StartBatch() (RoundMessage, error)
 	AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error)
+	// ReplayRound2 copies the exact opening for the specified batch while
+	// still Opened under the original lease. Hosts must fence actual sends.
+	ReplayRound2(batch uint32) (RoundMessage, error)
 	AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error)
 	Finalize(r3 [2]RoundMessage) (sig []byte, retry bool, err error)
+	// CleanupErr reports a failed terminal release independently of Finalize.
+	// It is stable after termination. Do not re-sign on a cleanup error.
+	CleanupErr() error
 	SuspectEvents() []SuspectEvidence
 	Zeroize()
 }
@@ -44,6 +52,7 @@ type slotMask struct {
 }
 
 func (m *slotMask) zeroizeSecrets() {
+	clear(m.salt[:])
 	ring.ZeroizeIntVec(m.y1)
 	ring.ZeroizeIntVec(m.y2)
 	for i := range m.delta1 {
@@ -60,7 +69,7 @@ const (
 	batchIdle batchStep = iota
 	batchR1Committed
 	batchR2Opened
-	batchR3Consumed
+	batchResponded
 )
 
 type signSession struct {
@@ -80,11 +89,15 @@ type signSession struct {
 	mu        [64]byte
 	signCtx   []byte
 
-	batch     uint32
-	step      batchStep
-	done      bool
-	exhausted bool
-	leaseHeld bool
+	batch      uint32
+	step       batchStep
+	done       bool
+	exhausted  bool
+	keyContext [32]byte
+	pathBytes  []byte
+	leaseToken uint64 // zero means no locally held lease
+	cleanupErr error
+	opening    RoundMessage
 
 	slots       []slotMask     // length = ParallelSlots
 	comW        [][3][64]byte  // [slot][partyIdx]
@@ -187,6 +200,8 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 		share:      share,
 		params:     params,
 		guard:      guard,
+		keyContext: share.KeyContext,
+		pathBytes:  bytes.Clone(pathBytes),
 		matA:       sc.ExpandA(share.Rho),
 		sessionID:  sessionID,
 		msgMode:    msgMode,
@@ -209,23 +224,37 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 func (s *signSession) Zeroize() {
 	s.muLock.Lock()
 	defer s.muLock.Unlock()
-	s.zeroizeBatchLocked()
-	s.releaseLeaseLocked()
-	s.done = true
+	s.abortLocked()
 }
 
-func (s *signSession) pathBytesOrRoot() []byte {
-	if len(s.share.PathBytes) == 0 {
-		return rootPathBytes
+func (s *signSession) CleanupErr() error {
+	s.muLock.Lock()
+	defer s.muLock.Unlock()
+	return s.cleanupErr
+}
+
+func (s *signSession) checkLeaseLocked() error {
+	if err := s.guard.CheckKeyLease(s.keyContext, s.pathBytes, s.sessionID, s.leaseToken); err != nil {
+		s.abortLocked()
+		return err
 	}
-	return s.share.PathBytes
+	return nil
 }
 
 func (s *signSession) releaseLeaseLocked() {
-	if s.leaseHeld {
-		s.guard.ReleaseKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), s.sessionID)
-		s.leaseHeld = false
+	if s.leaseToken == 0 {
+		return
 	}
+	err := s.guard.ReleaseKeyLease(s.keyContext, s.pathBytes, s.sessionID, s.leaseToken)
+	s.leaseToken = 0
+	if err != nil {
+		s.cleanupErr = fmt.Errorf("%w: %w", ErrLeaseReleaseFailed, err)
+	}
+}
+
+func (s *signSession) clearOpeningLocked() {
+	clear(s.opening.Payload)
+	s.opening = RoundMessage{}
 }
 
 func (s *signSession) abortLocked() {
@@ -242,6 +271,7 @@ func (s *signSession) doneErr() error {
 }
 
 func (s *signSession) zeroizeBatchLocked() {
+	s.clearOpeningLocked()
 	for i := range s.slots {
 		s.slots[i].zeroizeSecrets()
 		ring.ZeroizeIntVec(s.myZ1[i])
@@ -365,11 +395,21 @@ func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 		s.abortLocked()
 		return RoundMessage{}, ErrMaxBatchesExhausted
 	}
-	if !s.leaseHeld {
-		if err := s.guard.AcquireKeyLease(s.share.KeyContext, s.pathBytesOrRoot(), s.sessionID); err != nil {
+	if s.leaseToken == 0 {
+		token, err := s.guard.AcquireKeyLease(s.keyContext, s.pathBytes, s.sessionID)
+		if err != nil {
+			if !errors.Is(err, ErrConcurrentSessionActive) {
+				s.abortLocked()
+			}
 			return RoundMessage{}, err
 		}
-		s.leaseHeld = true
+		if token == 0 {
+			s.abortLocked()
+			return RoundMessage{}, ErrLeaseLost
+		}
+		s.leaseToken = token
+	} else if err := s.checkLeaseLocked(); err != nil {
+		return RoundMessage{}, err
 	}
 
 	sc := s.params.scheme
@@ -399,6 +439,9 @@ func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 		copy(payload[4+m*64:4+(m+1)*64], com[:])
 	}
 
+	if err := s.checkLeaseLocked(); err != nil {
+		return RoundMessage{}, err
+	}
 	s.step = batchR1Committed
 	return RoundMessage{
 		SessionID: s.sessionID,
@@ -415,10 +458,16 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	if s.done {
 		return RoundMessage{}, s.doneErr()
 	}
+	if s.step == batchR2Opened || s.step == batchResponded {
+		return RoundMessage{}, ErrSlotAlreadyConsumed
+	}
 	if s.step != batchR1Committed {
 		return RoundMessage{}, fmt.Errorf("%w: AdvanceRound2 called in step %d", ErrInvalidMessage, s.step)
 	}
 
+	if err := s.checkLeaseLocked(); err != nil {
+		return RoundMessage{}, err
+	}
 	ordered, err := validatePeerMessages(s.sessionID, s.share.PartyID, signRound1CommitW, r1)
 	if err != nil {
 		return RoundMessage{}, err
@@ -454,6 +503,17 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	}
 	shake256Fixed(s.echoComHash[:], parts...)
 
+	// Both commits must be acknowledged before constructing any opening.
+	// If either result is uncertain, abort without undoing earlier commits.
+	if err := s.guard.ReserveSession(s.keyContext, s.pathBytes, s.sessionID, s.leaseToken, s.params.MaxQSign); err != nil {
+		s.abortLocked()
+		return RoundMessage{}, err
+	}
+	if err := s.guard.ConsumeBatch(s.keyContext, s.pathBytes, s.sessionID, s.leaseToken, s.batch); err != nil {
+		s.abortLocked()
+		return RoundMessage{}, err
+	}
+
 	slotRevealSize := 32 + sc.PackedModQSize
 	payload := make([]byte, 4+64+slotsCount*slotRevealSize)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
@@ -467,13 +527,31 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 		off += sc.PackedModQSize
 	}
 
+	s.opening = RoundMessage{SessionID: s.sessionID, From: s.share.PartyID, Phase: signRound2RevealW, Payload: payload}
 	s.step = batchR2Opened
-	return RoundMessage{
-		SessionID: s.sessionID,
-		From:      s.share.PartyID,
-		Phase:     signRound2RevealW,
-		Payload:   payload,
-	}, nil
+	return s.copyOpeningLocked()
+}
+
+func (s *signSession) ReplayRound2(batch uint32) (RoundMessage, error) {
+	s.muLock.Lock()
+	defer s.muLock.Unlock()
+	if s.done {
+		return RoundMessage{}, s.doneErr()
+	}
+	if s.step != batchR2Opened || batch != s.batch {
+		return RoundMessage{}, ErrInvalidMessage
+	}
+	return s.copyOpeningLocked()
+}
+
+func (s *signSession) copyOpeningLocked() (RoundMessage, error) {
+	msg := s.opening
+	msg.Payload = bytes.Clone(msg.Payload)
+	if err := s.checkLeaseLocked(); err != nil {
+		clear(msg.Payload)
+		return RoundMessage{}, err
+	}
+	return msg, nil
 }
 
 func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
@@ -483,13 +561,16 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	if s.done {
 		return RoundMessage{}, s.doneErr()
 	}
-	if s.step == batchR3Consumed {
+	if s.step == batchResponded {
 		return RoundMessage{}, ErrSlotAlreadyConsumed
 	}
 	if s.step != batchR2Opened {
 		return RoundMessage{}, fmt.Errorf("%w: AdvanceRound3 called in step %d", ErrInvalidMessage, s.step)
 	}
 
+	if err := s.checkLeaseLocked(); err != nil {
+		return RoundMessage{}, err
+	}
 	ordered, err := validatePeerMessages(s.sessionID, s.share.PartyID, signRound2RevealW, r2)
 	if err != nil {
 		return RoundMessage{}, err
@@ -538,7 +619,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		}
 	}
 
-	// Derive FIPS 204 challenges before consuming slots.
+	// Derive public challenges before accessing secret shares.
 	for m := 0; m < slotsCount; m++ {
 		wSum := ring.NewVec(sc.K)
 		for pIdx := 0; pIdx < 3; pIdx++ {
@@ -557,17 +638,10 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		s.cBall[m] = sc.SampleInBall(s.cTilde[m])
 	}
 
-	// §2.2 Atomic consumption & quota reservation barrier BEFORE reading s1Share/s2Share.
-	pathBytes := s.pathBytesOrRoot()
-	if err := s.guard.ReserveSession(s.share.KeyContext, pathBytes, s.sessionID, s.params.MaxQSign); err != nil {
-		s.abortLocked()
+	s.clearOpeningLocked()
+	if err := s.checkLeaseLocked(); err != nil {
 		return RoundMessage{}, err
 	}
-	if err := s.guard.ConsumeBatch(s.share.KeyContext, pathBytes, s.sessionID, s.batch); err != nil {
-		s.abortLocked()
-		return RoundMessage{}, err
-	}
-	s.step = batchR3Consumed
 
 	// Compute exact integer z = y + c*s, evaluate ||z_approx||_{nu,2} <= r, and immediately zeroize y/delta.
 	signR3AcceptedBytes := 1 + (sc.L+sc.K)*ring.N*4
@@ -621,6 +695,11 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		}
 	}
 
+	if err := s.checkLeaseLocked(); err != nil {
+		clear(payload)
+		return RoundMessage{}, err
+	}
+	s.step = batchResponded
 	return RoundMessage{
 		SessionID: s.sessionID,
 		From:      s.share.PartyID,
@@ -786,7 +865,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 	if s.done {
 		return nil, false, s.doneErr()
 	}
-	if s.step != batchR3Consumed {
+	if s.step != batchResponded {
 		return nil, false, fmt.Errorf("%w: Finalize called in step %d", ErrInvalidMessage, s.step)
 	}
 
@@ -920,12 +999,17 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 			return nil, false, ErrInternalSelfVerifyFailed
 		}
 
-		s.abortLocked() // frees key lease & clears batch secrets
+		// The responses already determine the signature. Report release
+		// errors separately, even if the lease expired after Round 3.
+		s.abortLocked()
 		return sig, false, nil
 	}
 
 	s.zeroizeBatchLocked()
 	if s.batch+1 < s.params.MaxBatches {
+		if err := s.checkLeaseLocked(); err != nil {
+			return nil, false, err
+		}
 		s.batch++
 		s.step = batchIdle
 		return nil, true, nil

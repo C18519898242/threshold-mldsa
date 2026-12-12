@@ -2,7 +2,7 @@
 
 [简体中文](SECURITY_PROOF.zh-CN.md) · [Specification §§2.1 and 7.3](PROTOCOL_SPEC.md) · [G-01 design](audit/G01_SAMPLER.md) · [Recompute the budget](../scripts/audit/phase_a_budget.py)
 
-**Phase A revision · reviewed baseline `4d09f81`.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses floating-point masks and charges in Round 3. The full threshold EUF-CMA reduction remains open.
+**Phase A revision · reviewed baseline `4d09f81`.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses floating-point masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
 
 ## 1. Allocate the total loss first
 
@@ -66,7 +66,7 @@ $\epsilon_{\rm pre}$ includes external losses for delaying commitments and repla
 
 Each honest party starts every batch with a fresh buffer of directly read bytes. Never derive coins from a session ID or reuse them across batches, restarts or purposes. Sample salts independently. Cover all starts, prefetches, retries, aborts and Round 1-only attempts in the entropy assumption. L cannot bound those calls. Returnable read errors abort and clear buffers and partial masks without fallback. Platform failure behavior, compiler copies and erasure still need verification.
 
-**Applicability.** Do not apply the L bound to deployed signing until G-04 and G-05 enforce pre-disclosure accounting and lease checks. G-07 must bind `samplerTag`, `SignSuiteID` and `sign-ctx/v5` before activation together with G-01. Legacy floating-point sampling and historical losses still require separate treatment.
+**Applicability.** Do not apply the L bound to deployed signing until the G-04/G-05 library checks are backed by durable host accounting, rollback protection and fenced outbound admission. G-07 must bind `samplerTag`, `SignSuiteID` and `sign-ctx/v5` before activation together with G-01. Legacy floating-point sampling and historical losses still require separate treatment.
 
 **Two kinds of prior queries.** Salt guessing concerns unopened `comWForSlot` inputs. [Signing](../sign.go) hashes `mu || PackW1(HighBits(sum w))` and derives the challenge with `SampleInBall`. That input omits the salt and may be queried early or repeated. Exact challenge uniformity is unnecessary here. If simulation requires freshness, charge prior hits, intra-batch repeats and programming conflicts separately in $\epsilon_{\rm oracle}$. G-01 §4 permits y-dependent challenges without treating those events as covered by the salt.
 

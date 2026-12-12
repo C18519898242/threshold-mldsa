@@ -36,7 +36,7 @@ Designed as a **pure state-machine library** with no network, database, or files
   - `SplitFromSeed(profile, seed, walletInstanceID)` and `SplitStandardPrivateKey(profile, skBytes, walletInstanceID)` take an explicit `profile Profile` first argument.
 - **Strict Per-Key Sequential Signing, Non-Aborting Telemetry & Quota Barrier (`SessionGuard`)**:
   - Signing constructors validate full `KeyShare` metadata/bounds and require a non-nil shared `SessionGuard` (`ErrMissingGuard` if `nil`);
-  - Enforces exclusive per-key active lease (`ErrConcurrentSessionActive`), idempotent per-session `Q_sign` reservation (`ReserveSession`), and atomic per-batch `ConsumeBatch` prior to reading secrets;
+  - See the [breaking Go API v0.6.0 migration](CHANGELOG.md). A fresh generation fences each lease. Round 2 reserves and consumes before exposing `w`. Use `ReplayRound2(batch)` for an open batch on the original live lease and `CleanupErr()` for terminal release diagnostics. Wire v4 is unchanged.
   - `SuspectEvents()` emits non-aborting `"z1_inf"` and **uncentered cosine similarity** `"z2_corr"` (`> 0.3`, overflow-safe `int64 -> float64`) telemetry;
   - Includes `NewInMemoryGuard()` for unit tests/single-process demos (production hosts MUST inject a durable ACID DB implementation with bounded lease TTL and `(keyContext, pathBytes, sessionID, batch)` uniqueness).
 

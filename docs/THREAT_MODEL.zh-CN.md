@@ -45,11 +45,11 @@
 
 同一参与方／密钥身份 `(keyContext, pathBytes)` 的所有别名与会话必须共享持久化配额、预留和批次唯一性记录。同一 session 的预留幂等，消费键 `(keyContext, pathBytes, sessionID, batch)` 唯一。库的 `SignSession` 在启动每批前检查 `batch < MaxBatches`。`NewInMemoryGuard` 检查预留和唯一性，但不检查批次上界。持有对应 profile 上界的持久化 guard 也应拒绝越界批次，作为纵深防御。替换进程或 guard、恢复快照及迁移套件时都必须保留配额记录。
 
-**当前行为：**`ReserveSession` 和 `ConsumeBatch` 在 `AdvanceRound3` 执行，此时 Round 2 已公开 `w`，所以现有 `MaxQSign` 不覆盖全部仅进行到 Round 2 的尝试。**计划行为：**在 `AdvanceRound2` 释放 `w` 前预留并消费，guard 错误时 fail closed，后续出错也不撤销消费。本文档不代表该改动已经实现。
+**当前行为**　`AdvanceRound2` 验完两份承诺帧并计算回显后，先幂等预留会话，再唯一消费整批，确认两次提交后才组装 `w`。检查或提交结果不明时终止，保留已提交记录。Round 3 不重复扣费。历史上未记账的开启仍须单独分析。
 
-[第 3 批设计](audit/STAGE1_BATCH3.zh-CN.md)选择显式单调递增租约 token。计划在共享持久状态中对预留、消费和释放分别做事务内校验。即使会话 ID 相同，换主也必须阻止旧持有者继续操作。Round 3 秘密响应前和返回前复核租约。库的检查与网络发送之间仍可能暂停，宿主必须在发送准入时校验原代次，禁止继续使用运行中会话的快照。相关[验收用例](audit/BATCH3_TEST_PLAN.zh-CN.md)区分库内检查和 G-08 宿主证据。`NewInMemoryGuard` 仅供测试／演示，不提供持久化防回滚或租约过期保证。
+库按[第 3 批设计](audit/STAGE1_BATCH3.zh-CN.md)固定密钥和路径，使用非零单调代次。guard 在每次写入和释放的同一事务中校验会话、代次与期限。Round 3 读秘密前及返回前复核。宿主须将原代次绑定到发送句柄，在发送准入时串行复查，并禁止恢复运行中快照。`NewInMemoryGuard` 有 10 分钟 TTL，重启后丢失账本。持久化和发送隔离仍需 [G-08 联验](audit/BATCH3_TEST_PLAN.zh-CN.md)。
 
-拟议 TTL 覆盖完整的 `MaxBatches` 轮次预算和正余量。只有同一有效租约的在途批次可原样重传已缓存的 Round 2 帧，接收端去重，禁止跨进程重启重放。新帧仍须通过发送准入。自验成功后的条件释放失败只产生本地运维诊断 `ErrLeaseReleaseFailed`，拟通过 `CleanupErr()` 供两类 guard 查询，不能撤销签名、触发重签或作为对端恶意证据。
+宿主 TTL 覆盖完整 `MaxBatches` 轮次预算和正余量。`ReplayRound2(batch)` 仅在原有效租约下为当前已开启批次返回相同副本。宿主对每次重传复查准入，接收方去重并拒绝冲突。终止释放失败通过 `CleanupErr()` 报告 `ErrLeaseReleaseFailed` 和原始原因，不撤销已自验签名，不触发重签或对端归责。
 
 每批掩码必须新鲜，包括复用 session 标识或重启的情况；当前实现使用 `crypto/rand`。不得仅从可复用的 `(key, sessionID)` 派生掩码。配额预留不授权掩码复用。跨采样器版本保持配额连续，也不能追溯证明旧浮点 transcript 的泄漏预算。
 

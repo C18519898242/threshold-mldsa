@@ -270,16 +270,18 @@ func TestSignPreProtocolValidationAndQuota(t *testing.T) {
 	}
 
 	// Quota exhaustion via injected custom guard at MaxQSign=1:
-	// First reserve session 1 on shared guard (maxQ=1), then launch a new SignSession whose AdvanceRound3 must hit ErrQuotaExhausted.
+	// First reserve session 1 on shared guard (maxQ=1), then launch a new SignSession whose AdvanceRound2 must hit ErrQuotaExhausted.
 	sharedG := NewInMemoryGuard()
 	var consumedSID [32]byte
 	consumedSID[0] = 0xAA
 	p := shares[0].PathBytes
-	if err := sharedG.ReserveSession(shares[0].KeyContext, p, consumedSID, 1<<30); err != nil {
+	tok := mustAcquire(t, sharedG, shares[0].KeyContext, p, consumedSID)
+	if err := sharedG.ReserveSession(shares[0].KeyContext, p, consumedSID, tok, 1); err != nil {
 		t.Fatalf("seed reserve: %v", err)
 	}
+	requireGuardError(t, sharedG.ReleaseKeyLease(shares[0].KeyContext, p, consumedSID, tok), nil)
 	// Wrap sharedG with maxQ capped to 1 for test.
-	cappedGuard := &maxQCappedGuard{inner: sharedG, capQ: 1}
+	cappedGuard := &maxQCappedGuard{SessionGuard: sharedG, capQ: 1}
 	sCapped, err := NewPureSignSession(shares[0], sid, []byte("m"), nil, cappedGuard)
 	if err != nil {
 		t.Fatalf("NewPureSignSession capped: %v", err)
@@ -292,36 +294,31 @@ func TestSignPreProtocolValidationAndQuota(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPureSignSession p3: %v", err)
 	}
-	m1_0, _ := sCapped.StartBatch()
-	m1_1, _ := s1.StartBatch()
-	m1_2, _ := s2.StartBatch()
-	_, _ = sCapped.AdvanceRound2([2]RoundMessage{m1_1, m1_2})
-	m2_1, _ := s1.AdvanceRound2([2]RoundMessage{m1_0, m1_2})
-	m2_2, _ := s2.AdvanceRound2([2]RoundMessage{m1_0, m1_1})
-	if _, err := sCapped.AdvanceRound3([2]RoundMessage{m2_1, m2_2}); !errors.Is(err, ErrQuotaExhausted) {
-		t.Fatalf("capped guard AdvanceRound3 err = %v, want ErrQuotaExhausted", err)
+	defer s1.Zeroize()
+	defer s2.Zeroize()
+	if _, err := sCapped.StartBatch(); err != nil {
+		t.Fatal(err)
+	}
+	m1_1, err := s1.StartBatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1_2, err := s2.StartBatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := sCapped.AdvanceRound2([2]RoundMessage{m1_1, m1_2}); !errors.Is(err, ErrQuotaExhausted) || msg.Payload != nil {
+		t.Fatalf("capped guard AdvanceRound2 err = %v, want ErrQuotaExhausted without opening", err)
 	}
 }
 
 type maxQCappedGuard struct {
-	inner SessionGuard
-	capQ  uint64
+	SessionGuard
+	capQ uint64
 }
 
-func (g *maxQCappedGuard) AcquireKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) error {
-	return g.inner.AcquireKeyLease(keyContext, pathBytes, sessionID)
-}
-
-func (g *maxQCappedGuard) ReleaseKeyLease(keyContext [32]byte, pathBytes []byte, sessionID [32]byte) {
-	g.inner.ReleaseKeyLease(keyContext, pathBytes, sessionID)
-}
-
-func (g *maxQCappedGuard) ReserveSession(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, _ uint64) error {
-	return g.inner.ReserveSession(keyContext, pathBytes, sessionID, g.capQ)
-}
-
-func (g *maxQCappedGuard) ConsumeBatch(keyContext [32]byte, pathBytes []byte, sessionID [32]byte, batch uint32) error {
-	return g.inner.ConsumeBatch(keyContext, pathBytes, sessionID, batch)
+func (g *maxQCappedGuard) ReserveSession(kc [32]byte, path []byte, sid [32]byte, token, _ uint64) error {
+	return g.SessionGuard.ReserveSession(kc, path, sid, token, g.capQ)
 }
 
 func TestSignR202_DirectIntegerReleaseAtNextafter15(t *testing.T) {
@@ -924,7 +921,16 @@ func TestSignPerKeySequentialLease(t *testing.T) {
 	if _, err := sessChild.StartBatch(); err != nil {
 		t.Fatalf("child StartBatch() blocked by root key: %v", err)
 	}
+	child := sessChild.(*signSession)
+	original := bytes.Clone(child.pathBytes)
+	childShares[0].PathBytes[4] ^= 1
+	requireGuardError(t, sharedGuard.CheckKeyLease(child.keyContext, original, childSignSID, child.leaseToken), nil)
 	sessChild.Zeroize()
+	requireGuardError(t, sessChild.CleanupErr(), nil)
+	childShares[0].PathBytes[4] ^= 1
+	// The original path must be free despite mutation of the caller's slice.
+	tok := mustAcquire(t, sharedGuard, child.keyContext, original, childSignSID)
+	requireGuardError(t, sharedGuard.ReleaseKeyLease(child.keyContext, original, childSignSID, tok), nil)
 
 	// 5. After A.Zeroize(), new session B succeeds end-to-end and frees lease upon Finalize completion (before B.Zeroize()).
 	sessA.Zeroize()
