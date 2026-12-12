@@ -1,0 +1,43 @@
+{
+  "source_commit": "27d0057c597eab54f4fc7abf6b7e587a762fc6e3",
+  "scope": "Public v1 context vectors only. No keys, signatures or serialized share fixtures.",
+  "wallet_hex": "626174636833",
+  "ordered_party_ids_hex": "010203",
+  "root_rho_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "chain_code_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "root_path_hex": "00000000",
+  "child_path": [
+    7,
+    42
+  ],
+  "child_path_hex": "00000002000000070000002a",
+  "profiles": [
+    {
+      "profile": "MLDSA65Default",
+      "profile_id": 1,
+      "parameter_preimage_hex": "01000000060000000500000002000002b20000000600075300000753c300000010000000200000001e",
+      "parameter_hash_hex": "572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54",
+      "suite_id_hex": "0c6d6c6473612d7473732f7634010c64726f70322d6636342d7631572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54",
+      "root_key_context_hex": "901d3a1422fae9b58ea4642ceabb076183988aaebf72d24f100c660f124a7b1f",
+      "child_rho_hex": "7581867a09ef3b42e89e02118f9c315611f9d47a4d37247096aa5061e7fa3d41"
+    },
+    {
+      "profile": "MLDSA65ExportCompat",
+      "profile_id": 2,
+      "parameter_preimage_hex": "02000000060000000500000001000001950000000600072bf000072c630000000a000000100000001e",
+      "parameter_hash_hex": "021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e",
+      "suite_id_hex": "0c6d6c6473612d7473732f7634020c64726f70322d6636342d7631021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e",
+      "root_key_context_hex": "34b6d5fdd3bfe30cc5dc5d661d710591cf558c05ee5e4f1728060eedce1150ee",
+      "child_rho_hex": "cb6d85e68ebd8bdf24cce8876640b6193b7e94e3a50a0884283f60463bbdf5be"
+    },
+    {
+      "profile": "MLDSA44",
+      "profile_id": 3,
+      "parameter_preimage_hex": "0300000004000000040000000200000244000000020004a7680004a82800000020000000200000001e",
+      "parameter_hash_hex": "b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f",
+      "suite_id_hex": "0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f",
+      "root_key_context_hex": "57f3687e11ab5195ac9155313d62f8bcc76808468380ea0dc8c94f282d515e33",
+      "child_rho_hex": "8b2f460a5970837fb0b1390b4f3964079cb970fbb41bbf436b70d538693edc02"
+    }
+  ]
+}

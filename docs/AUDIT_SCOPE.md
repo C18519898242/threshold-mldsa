@@ -4,7 +4,7 @@
 
 ## 1. Identity and status
 
-Recorded date: 2026-12-09. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
+First recorded on 2026-12-09. Progress updated on 2026-12-12. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
 
 [audit/BASELINE.json](audit/BASELINE.json) records SHA-256 hashes of Git blob bytes and source-inventory counts. Use `code_baseline` for `files` and `memo.commit` for the historical input memo. From a byte-preserving shell such as Bash, run `git cat-file blob "$revision:$path" | sha256sum` with the recorded revision and path. This uses the same bytes on all platforms regardless of checkout line endings. Historical test results refer to earlier runs.
 
@@ -24,7 +24,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | G-02 | `PROTOCOL_SPEC` §7.3 and §9 leave full transcript open | Bilingual proof covering all public rounds, rejected slots, retries, slot selection, aborts, static corruption and exact ROM/QROM scope; explicit adaptive composition and event-probability conversion. |
 | G-03 | §3.3 uses simplified unconditioned primal-uSVP/GSA estimates | Pinned estimator/Sage versions; complete model inputs and raw outputs for primal/dual/hybrid and zero/one/two corruption; conditioned-distribution argument with empirical and formal bounds separated; SelfTargetMSIS/MSIS assumptions. |
 | G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
-| G-05 | `guard.go`: no explicit lease token or persistent implementation | Select the guard API, test stale-holder reserve/consume/release and new-owner isolation; shared durable transaction contract; eventual host restore/rollback evidence. |
+| G-05 | `guard.go`: no explicit lease token or persistent implementation | [Option A](audit/STAGE1_BATCH3.md) selects explicit tokens pending review. Test stale-holder reserve, consume, release and response checks and new-owner isolation. Document shared durable transactions and obtain host restore and rollback evidence. |
 | G-06 | `modeb_disabled.go`, `modeb_testing.go`, `errors.go`, `keyshare.go` | **Implemented; pending auditor sign-off.** Default build isolates Mode B constructors behind `//go:build mldsa_testing` and rejects `KeyOriginModeBImport` across unmarshal/marshal/sign/derive/export (`ErrModeBDisabled` wrapping `ErrInvalidMessage`; `ErrMissingRootSeed` for valid Mode B derivation without `rootSeed`; `TestModeB_RejectedInDefaultBuild`) as an API/format misuse policy (plaintext tamper protection relies on host AEAD). `-tags mldsa_testing` preserves Mode B + CIRCL cross-checks. Workspace check confirmed `go-mpc-sdk` and `mpc-node-api` do not yet import `threshold-mldsa`. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race`); follow-up `ErrModeBDisabled` refinement verified locally on Windows Go 1.25.0. |
 | G-07 | `params.go`: key/sign parameter coupling; `keyshare.go`: v1 profile lookup and saved `KeyContext` | Freeze legacy bytes and fixtures; explicit new suite format (binding `origin` into authenticated suite/metadata in v2); root/child/recovery validation boundary; same-key quota continuity and cumulative cross-version loss policy; overlapping `nu`/screening binding and mixed-version policy/tests specified below. `MLDSAXK1` lacks wallet/chain code needed to recompute root context. |
 | G-08 | Pure library delegates authenticated transport, AEAD and persistent state to hosts | [THREAT_MODEL.md](THREAT_MODEL.md) records required contracts; later integration evidence for identity binding, full-frame signatures where needed, anti-rollback and operational alert/quarantine. |
@@ -40,7 +40,7 @@ G-07 additionally requires `nu` in both `KeyParameterHash` and `SignParameterHas
 
 1. Establish this source/evidence baseline and bilingual threat/scope documents; correct misleading exposure-dependent table labels without changing numerical estimates.
 2. Produce and review a concrete isolation/fuzz patch plan. Preserve default DKG/signing coverage and tagged Mode B CIRCL coverage; keep full-key export policy separate from a claim that one party can reconstruct a key.
-3. Resolve explicit-token guard design, pre-Round-2 consumption state transitions and legacy format design before changing these security-sensitive APIs. These are not implemented in batch 1.
+3. [Stage 1 batch 3](audit/STAGE1_BATCH3.md) proposes explicit lease tokens, accounting before Round 2 disclosure and legacy key compatibility. Review against the [acceptance plan](audit/BATCH3_TEST_PLAN.md). See §6 for progress.
 4. Build the reproducible estimator models and sampler/proof design for Phase A cryptographic review. Do not label unavailable runs or unresolved lemmas as complete.
 5. Implement the reviewed design, verify the complete enabled-build matrix, and freeze the Phase B package only after open obligations have closure evidence.
 
@@ -67,7 +67,31 @@ Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `Fuz
 
 ## 6. Execution status
 
-Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor sign-off**, with Linux CI verification recorded in GitHub Actions run `48820473874` (`6b5c351` on `ubuntu-latest`: `gofmt`, default & `mldsa_testing` `go vet` + `-race`, 5 bounded fuzz smoke runs, and benchmark smoke passed). Follow-up hardening (`startBatch` deduplication and `ErrModeBDisabled`) is verified locally on Windows Go 1.25.0 (`go vet`, default & tagged `go test`, and 5s fuzz smoke; `-race` rerun on CI upon next push). Open items `G-04`, `G-05`, `G-07`, `V-01` sampler/proof work, and `lattice-estimator` runs remain pending.
+### Progress on 2026-12-12
+
+At the start of this batch the working tree was clean on `audit-prep` at `4154e3e`, six commits ahead of local `main` and `dev` at `27d0057`. This table reflects that source snapshot and the batch 3 documents. Formal closure still requires the evidence and review decisions in §3.
+
+| Work item | Status | Next step or acceptance evidence |
+| --- | --- | --- |
+| Bilingual threat model, scope and baseline | Established | Preserve historical inputs and evidence |
+| Security estimate wording in §3.3 | Revised | G-03 covers new estimates |
+| G-06 Mode B isolation | Implemented, awaiting auditor review | Default rejection and tagged interoperability |
+| G-09 Five native fuzz targets and CI | Implemented, awaiting auditor review | Rerun after signing state changes |
+| G-11 Private key export boundary | Implemented, awaiting auditor review | Check offline recovery restrictions |
+| **G-04 Round 2 accounting** | **Design awaiting review, unimplemented** | Check accounting before disclosure, no refunds and restart deduplication |
+| **G-05 SessionGuard leases** | **Design awaiting review, unimplemented** | Check stale generations, expiry, concurrency and persistence |
+| **G-07 Key suite compatibility** | **Design awaiting review, unimplemented** | Public vectors recorded. v0.5 binary fixtures and migration checks pending |
+| G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
+| G-03 Lattice modeling | Full estimation pending | Pin estimator and Sage, retain inputs and raw outputs |
+| G-01 V-01 fixed-point sampler | Unimplemented | Phase A review of distribution, precision and constant-time design |
+| G-02 Full security reduction | Incomplete | Bilingual transcript proof and cross-version loss analysis |
+| G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
+
+Batch 3 delivers the [review brief](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review the interface, accounting order and format before proceeding to stage 2. Batch 3 leaves Go behavior unchanged. The results below cover only the respective earlier code.
+
+### Stage 1 batch 2 verification record
+
+Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor sign-off**, with Linux CI verification recorded in GitHub Actions run `48820473874` (`6b5c351` on `ubuntu-latest`: `gofmt`, default & `mldsa_testing` `go vet` + `-race`, 5 bounded fuzz smoke runs, and benchmark smoke passed). Follow-up hardening (`startBatch` deduplication and `ErrModeBDisabled`) is verified locally on Windows Go 1.25.0 (`go vet`, default & tagged `go test`, and 5s fuzz smoke; `-race` rerun on CI upon next push).
 
 ## 7. Freeze checklist
 

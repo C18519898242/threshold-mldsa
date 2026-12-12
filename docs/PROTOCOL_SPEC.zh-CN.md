@@ -54,6 +54,9 @@
 | **静态 vs 自适应** | **基于静态腐败模型** | `v0.5` 不宣称一般自适应安全归约。 |
 
 ### 2.2 状态、配额与 Nonce 一次性安全边界
+
+> **v0.5 现状与变更提案**　下文及 §7.4、§8 描述现有流程。待评审的[第 3 批设计 §1–2](audit/STAGE1_BATCH3.zh-CN.md)拟在 Round 2 返回 `w` 前完成预留和消费，以单调租约代次校验每次写入及释放，并在 Round 3 复核所有权。当前实现仍在 Round 3 记账。
+
 - 每个槽位严格遵循单调状态机：
   $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{R2Opened} \longrightarrow \texttt{Consumed}$$
 - **原子消费、配额计费与防回滚边界**：
@@ -71,6 +74,9 @@
 - 因此，**严禁将模式 B 用于导入或迁移真实生产资产私钥**；在 `v0.5` 中模式 B（`SplitFromSeed` / `SplitStandardPrivateKey`）已隔离在 `//go:build mldsa_testing` 编译标签下，严格限用于**功能测试与原生 `circl` 交叉验证**；默认生产构建不导出模式 B 拆片接口，且在加载、签名、派生与导出路径拒绝任何 `KeyOriginModeBImport` 分片（真实密钥须通过模式 A DKG 生成，除非后续引入宽范围掩码 profile）。
 
 ### 2.4 传输、承诺长度与规范 `suiteID` / `signCtx` 编码
+
+> **版本边界**　下列 59 字节套件、§4–6 的旧格式与现有签名帧继续作为 v0.5 基线。[G-07 设计 §3](audit/STAGE1_BATCH3.zh-CN.md)另列 v1 冻结映射、仅用于新建钥的 v2 格式和 v5 签名域。提案尚未启用，[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)包含旧钥配额连续性和混跑拒绝。
+
 - **承诺输出长度**：所有承诺与回显摘要统一使用 **`SHAKE256(..., 64)`**（64 字节 / 512 bit）。
 - **`RoundMessage.Phase` 分段编号**：
   - 硬化路径派生（`DeriveSession`）：`11`（`CommitT`）、`12`（`RevealT`）；
@@ -82,7 +88,7 @@
 - **规范 `suiteID` 与 `parameterHash` 编码（41 字节输入 -> 32 字节哈希）**：
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
   $$\text{suiteID} = \text{uint8}(\text{len}(\text{ver})) \parallel \text{"mldsa-tss/v4"} \parallel \text{uint8}(\text{profileID}) \parallel \text{uint8}(\text{len}(\text{samp})) \parallel \text{"drop2-f64-v1"} \parallel \text{parameterHash}$$
-  其中 `"mldsa-tss/v4"` 保持对 `ML-DSA-65`（`profileID` `1`、`2`）100% 向后兼容，`profileID = 3` 对应 `MLDSA44`，59 字节 `suiteID` 的已验算黄金向量如下：
+  其中 `"mldsa-tss/v4"` 保持对 `ML-DSA-65`（`profileID` `1`、`2`）100% 向后兼容，`profileID = 3` 对应 `MLDSA44`，下列各行先列出 32 字节 `parameterHash`。三档完整的 59 字节 `suiteID` 见[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。
   - `MLDSA65Default`（`profileID = 1`）：`572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54`
   - `MLDSA65ExportCompat`（`profileID = 2`）：`021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e`
   - `MLDSA44`（`profileID = 3`）：`b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`（59B `suiteID`：`0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`）

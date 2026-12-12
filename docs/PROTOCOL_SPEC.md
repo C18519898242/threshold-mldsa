@@ -54,6 +54,9 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 | **Static vs Adaptive** | **Static corruption assumed** | General adaptive security reductions are not claimed in `v0.5`. |
 
 ### 2.2 State, Quota & Nonce Safety Boundaries
+
+> **v0.5 behavior and proposal**. This section, §7.4 and §8 describe the existing flow. The [batch 3 proposal, §§1–2](audit/STAGE1_BATCH3.md) moves reservation and consumption before Round 2 returns `w`, checks a monotonic lease token on writes and release, and rechecks ownership in Round 3. Current code still accounts in Round 3.
+
 - Every signing slot maintains a strict monotonic state machine:
   $$\texttt{Idle} \longrightarrow \texttt{R1Committed} \longrightarrow \texttt{R2Opened} \longrightarrow \texttt{Consumed}$$
 - **Atomic Consumption, Quota & Rollback Boundary**:
@@ -71,6 +74,9 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 - Therefore, **`Mode B` MUST NOT be used to import or migrate real production asset keys**. In `v0.5`, `Mode B` (`SplitFromSeed` / `SplitStandardPrivateKey`) is strictly scoped to **functional testing and native `circl` cross-verification** under the `//go:build mldsa_testing` build tag; default production builds neither export Mode B splitters nor accept `KeyOriginModeBImport` shares during unmarshal, signing, derivation, or export (real keys MUST be generated via `Mode A` DKG unless a future wide-smudging profile is introduced).
 
 ### 2.4 Transport, Commitment Size & Canonical `suiteID` / `signCtx` Framing
+
+> **Version boundary**. The 59-byte suite below, legacy formats in §§4–6 and current signing frames remain the v0.5 baseline. The [G-07 proposal, §3](audit/STAGE1_BATCH3.md) specifies frozen v1 mappings, v2 for fresh keys and v5 signing domains. These changes are pending. The [acceptance matrix](audit/BATCH3_TEST_PLAN.md) covers quota continuity and mixed-version rejection.
+
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
 - **Segregated `RoundMessage.Phase` Values**:
@@ -83,7 +89,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 - **Canonical `suiteID` & `parameterHash` Encoding (41-Byte Preimage -> 32-Byte Hash)**:
   $$\text{parameterHash} = \text{SHAKE256}\big(\text{uint8}(\text{profileID}) \parallel \text{uint32BE}(k) \parallel \text{uint32BE}(\ell) \parallel \text{uint32BE}(\eta_{\text{share}}) \parallel \text{uint32BE}(B_{\max}) \parallel \text{uint32BE}(\nu) \parallel \text{uint32BE}(r) \parallel \text{uint32BE}(r') \parallel \text{uint32BE}(K) \parallel \text{uint32BE}(\text{MaxBatches}) \parallel \text{uint32BE}(\log_2 Q_{\text{sign}}),\; 32\big)$$
   $$\text{suiteID} = \text{uint8}(\text{len}(\text{ver})) \parallel \text{"mldsa-tss/v4"} \parallel \text{uint8}(\text{profileID}) \parallel \text{uint8}(\text{len}(\text{samp})) \parallel \text{"drop2-f64-v1"} \parallel \text{parameterHash}$$
-  where `"mldsa-tss/v4"` preserves 100% domain backward compatibility for `ML-DSA-65` profiles (`profileID` `1` and `2`), and `profileID = 3` (`MLDSA44`) produces verified 59-byte `suiteID`s:
+  where `"mldsa-tss/v4"` preserves 100% domain backward compatibility for `ML-DSA-65` profiles (`profileID` `1` and `2`), and `profileID = 3` (`MLDSA44`) completes the set. Each row starts with the 32-byte `parameterHash`. The [legacy public vectors](audit/LEGACY_V1_VECTORS.json) give all three complete 59-byte `suiteID` values.
   - `MLDSA65Default` (`profileID = 1`): `572fe8b3ebc13752cd8c07329d3945d7dcc2187544088f5114b77407198a6b54`
   - `MLDSA65ExportCompat` (`profileID = 2`): `021bbaeafdbcd2cbdf997353d71879ae1af10e78132456e4ed0ddb80a067be0e`
   - `MLDSA44` (`profileID = 3`): `b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f` (59B `suiteID`: `0c6d6c6473612d7473732f7634030c64726f70322d6636342d7631b335773f5fe5d6e72b8b56773d3808db5163c7d0470edda9aaf04dfae7fddf7f`)

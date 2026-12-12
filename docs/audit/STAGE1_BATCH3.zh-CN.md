@@ -1,0 +1,148 @@
+# 阶段 1 第 3 批 · 签名配额、租约与密钥兼容设计
+
+[English](STAGE1_BATCH3.md) | **简体中文** · [进度与证据](../AUDIT_SCOPE.zh-CN.md) · [现行规格](../PROTOCOL_SPEC.zh-CN.md) · [验收用例](BATCH3_TEST_PLAN.zh-CN.md)
+
+2026-12-12 · `audit-prep` · 源码快照 `4154e3e` · **设计待评审，尚未实现**。本文中的新接口、错误名、字节布局与状态转换是评审提案。当前库仍执行 v0.5 流程。文中 v2 表示持久化密钥格式，v5 表示协议域与签名帧版本，两者独立编号。G-04、G-05、G-07 均保持开放。
+
+| 决策 | 当前行为 | 拟采用的规则 |
+| --- | --- | --- |
+| G-05 方案 A | [guard.go](../../guard.go) 用会话 ID 标识持有者 | 每次取得租约返回新代次。预留、消费、释放都校验代次，跨轮再查有效性。 |
+| G-04 选择 2 | [sign.go](../../sign.go) 在 Round 2 公开 `w`，到 Round 3 才记账 | 验完两份 Round 1 输入后，先持久化预留和消费，再返回含 `w` 的帧。 |
+| G-07 方案 A | [params.go](../../params.go) 的 59 字节 `SuiteID` 同时决定根身份和签名域 | 固定旧套件，旧钥保留身份和配额。新 DKG 生成 v2，签名套件独立版本化。 |
+
+## 1. G-05 · 谁可以更新账本
+
+### 1.1 接口与所有权
+
+以下签名替换现有 `SessionGuard`，会破坏现有 Go 实现的源码兼容性。两个签名构造函数仍要求非空共享 guard。每个 guard 绑定一个参与方的可信存储域，同一方的进程、副本和别名共用同一账本。
+
+```go
+type SessionGuard interface {
+    AcquireKeyLease(kc [32]byte, path []byte, sid [32]byte) (leaseToken uint64, err error)
+    CheckKeyLease(kc [32]byte, path []byte, sid [32]byte, leaseToken uint64) error
+    ReserveSession(kc [32]byte, path []byte, sid [32]byte, leaseToken, maxQ uint64) error
+    ConsumeBatch(kc [32]byte, path []byte, sid [32]byte, leaseToken uint64, batch uint32) error
+    ReleaseKeyLease(kc [32]byte, path []byte, sid [32]byte, leaseToken uint64) error
+}
+```
+
+构造时复制 `kc = KeyContext`、规范 `pathBytes`、`sid = sessionID` 及选定的套件参数。根路径固定为 `00000000`，子路径使用 §6 的 `EncodePathBytes`。每次调用和清理都使用同一份快照，禁止从可变的 `share.PathBytes` 重新取值。宿主在会话存续期间不得修改或清零分片。guard 保存路径时拥有自己的副本。
+
+`signSession` 私有保存非零 token。它只标识本地租约，不参与分片、签名上下文、网络帧或计数键。宿主在本地 guard 适配器中把成功获取的代次绑定到**该次调用的发送句柄**，不得在发送时通过 `sid` 查找并代入最新代次。
+
+### 1.2 持久化约束
+
+同一参与方内设 `D = (kc, pathBytes)`、`S = (D, sid)`、`B = (S, batch)`。同一 `D` 的操作按可串行化事务或等价的条件写入排序。下表每行独立提交，只有确认持久提交后才能报告写入成功。
+
+| 操作 | 事务内的前置条件和效果 |
+| --- | --- |
+| `AcquireKeyLease` | 锁定 `D` 的计数与租约行。存在有效持有者时返回 `ErrConcurrentSessionActive`，即使 `sid` 相同。否则递增持久高水位 `lastToken`，从 1 起，记录 `(sid, token, expiresAt)`。达到 uint64 上限时返回 `ErrCounterOverflow`，禁止回绕。 |
+| `CheckKeyLease` | 读权威状态，要求 `token != 0`、持有者的 `sid` 和 token 均匹配、`now < expiresAt`。缺失、到期或错配返回拟新增 `ErrLeaseLost`。时间取存储侧在取得行锁后的有效时间，不能使用请求开始时的旧时间。 |
+| `ReserveSession` | 在同一事务内先做上述校验，再查 `S`。已有预留则成功且不重扣。新预留要求 `used[D] < maxQ`，否则 `ErrQuotaExhausted`。唯一插入 `S` 与 `used[D]++` 一起提交。上限来自已核准的配置，禁止调用方通过切换套件提高上限。 |
+| `ConsumeBatch` | 同事务重验租约，要求 `S` 存在，否则 `ErrInvalidMessage`。唯一插入 `B`，冲突报 `ErrSlotAlreadyConsumed`。一条记录消费全批。库强制 `batch < MaxBatches`，掌握可信 profile 的宿主也要检查。 |
+| `ReleaseKeyLease` | 同事务校验并条件清除当前持有者。错代、过期或重复释放返回 `ErrLeaseLost` 且零写入。永久保留高水位、计数、预留及消费记录。 |
+
+租约设有限 TTL。本方案不提供会话内自动续租或重新获取，超时后清理并由新会话重试。独立的 `CheckKeyLease` 只能检查当时的所有权，不能代替写事务内校验。存储不可达、提交结果不明或时钟可信性丢失时停止输出，保留底层错误，不将超时当成回滚。恢复前核对外部防回滚锚点，高水位或消费历史无法确认时隔离该密钥。`NewInMemoryGuard` 仅模拟单进程语义，测试使用可控时钟。
+
+### 1.3 发送和清理边界
+
+库可检查到方法返回前。进程仍可能在检查后、网络发送前暂停。宿主须在受控发送端将原始租约校验和消息准入排在与换主相同的串行顺序中，丢弃尚未获准的旧代次消息。已获准的在途包仍需按会话、轮次和批次去重。禁止克隆或从快照继续运行中的签名状态。该边界由 G-08 验证，参见 [Kleppmann 对暂停与 fencing 的说明](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)。
+
+终止时清除本批掩码、残差和私有响应缓冲区，用原 token 尝试一次条件释放，清空本地持有标记。若获取租约的确认丢失，调用方没有可用 token，不得猜测 token 或按 `sid` 强制释放。释放失败不能撤销账本、删除新租约或覆盖首个业务错误。成功签名须在确认释放后才返回，释放不确定时丢弃结果并报错。`Zeroize()` 保持无返回值且可重复调用，宿主适配器记录清理失败并依赖 TTL 回收。禁止用旧客户端适配器忽略 token。
+
+## 2. G-04 · 何时允许公开签名数据
+
+### 2.1 状态转换
+
+沿用会话互斥锁。`Opened` 表示已消费并生成 Round 2，`Responded` 表示已生成 Round 3，取代把消费和响应合在一起的 `batchR3Consumed`。`Reserved`、`Consumed` 是持久化检查点，不提供从任意检查点恢复签名状态的入口。
+
+| 入口与起点 | 成功路径，按执行顺序 | 返回值及下一状态 |
+| --- | --- | --- |
+| 构造 | 本地校验消息、`mu`、分片结构与范数、套件和 guard，固定身份 | 无帧，`Idle(0)` |
+| `StartBatch` 从 `Idle(b)` | 检查上界。首次获取租约，重试批复核原租约。用 `crypto/rand` 重新采样各槽掩码及盐，生成承诺，返回前复核租约 | 仅 Round 1 承诺，`Committed(b)` |
+| `AdvanceRound2` 从 `Committed(b)` | 检查双方 session、phase、身份、版本、长度、批号，计算回显。依次调用 `ReserveSession`、`ConsumeBatch`，再组装盐和 `w`，返回前复核租约 | Round 2，`Opened(b)` |
+| `AdvanceRound3` 从 `Opened(b)` | 校验对端开启值、回显、承诺与编码，求挑战。读秘密做响应前复核租约，计算后清理掩码，返回前再查租约。不得再次预留或消费 | Round 3，`Responded(b)` |
+| `Finalize` 从 `Responded(b)` | 校验对端输出，沿用 §7.4 确定性选槽与自验。成功时清理、条件释放。无槽可用时清理本批，检查上界及原租约 | 签名并终止，或 `retry=true` 转 `Idle(b+1)`。达到上限返回 `ErrMaxBatchesExhausted` 并终止 |
+
+本地构造校验可读取分片，不发送任何帧。消费前禁止产生基于秘密分片的签名响应或向对端透露秘密相关信息。每次重启都从批 0 和新掩码开始。禁止用 `(key, sid)` 确定性生成掩码，禁止通过跳过重复批恢复会话。
+
+### 2.2 失败、重放与预算
+
+| 发生点 | 调用方可观察结果 | 账本与会话 |
+| --- | --- | --- |
+| 未取得租约、输入不合法 | 构造失败或租约忙均无帧。忙时可重试 `StartBatch` | 未取得租约不得释放他人租约 |
+| 可重试的 `validatePeerMessages` 错误或调用乱序 | `ErrInvalidMessage`，不输出新帧。若重复调用已成功的本批 Round 2 或 Round 3，返回 `ErrSlotAlreadyConsumed` | 保持原步骤与已有记录。放弃须 `Zeroize()` |
+| 双方版本冲突、错误长度或批号、回显不符、承诺校验失败 | 终止且无新输出。分别使用新 `ErrSuiteMismatch`、现有可归责错误或 `ErrEquivocationDetected`，不把版本错配或本地存储错误归责为作弊 | Round 2 记账前无新消费，之后不退还 |
+| 预留失败、消费失败、丢失租约或提交结果不明 | 本次返回空帧或空签名、`retry=false`（如适用），清理并终止。废弃未返回的临时帧 | 已提交的预留和消费都保留。确认只有预留成功时，同 `sid` 新会话可幂等预留，仍须消费成功才能公开 `w` |
+| Round 2 后断连、拒绝、中止、自验失败或同 ID 重启 | 不补发旧开启值，不回退。重复消费由 guard 拒绝 | `S` 和 `B` 继续有效，换 token 不改变唯一键。新签名请求使用新 `sid` |
+
+对固定的参与方和 `D`，记 `K = ParallelSlots`。每次新的 `w` 向量公开都需要一条唯一的已消费记录，每条记录覆盖至多 `K` 个槽。于是新流程有 `公开槽数 ≤ K × 已消费批数 ≤ K × MaxBatches × 已预留会话数 ≤ K × MaxBatches × MaxQSign`。该计数包括只进行到 Round 2 的中止和拒绝槽，允许已消费但没有输出的批次。它不覆盖仅有 Round 1 承诺的尝试、旧流程漏记的开启或完整 transcript 的安全证明，后两类分析交给 G-01、G-02。
+
+## 3. G-07 · 旧钥继续使用原身份，新钥使用独立套件
+
+### 3.1 v1 的兼容边界
+
+冻结 `27d0057` 的配置 1、2、3。`MLDSAKS1` 后的版本字节为 1，再按 profile 查表。`MLDSAXK1` 的魔数后直接是 profile，**没有独立版本字节**。两者均未序列化旧 `SuiteID`、`ParameterHash`，禁止用活动签名参数重建它们。保留 §2.4 的 41 字节参数输入、32 字节哈希、59 字节套件及所有原始 v4 域。升级后字符串 `drop2-f64-v1` 只标识历史密钥套件。
+
+[公开测试向量](LEGACY_V1_VECTORS.json) 固定钱包字节 `batch3`、根 rho `00…1f`、chain code `20…3f`、参与方 `010203` 和子路径 `[7,42]`。字段为十六进制的原始字节，路径按 §6 编码。参数哈希和套件可与 [params_test.go](../../params_test.go) 的 `TestGetParamsAndGoldenVectors` 核对。根上下文和子 rho 是合成输入的预期值，完整分片与恢复文件另见验收方案。
+
+| 输入 | 加载和恢复检查 | 不能独立证明的内容 |
+| --- | --- | --- |
+| v1 根分片 | 用旧 `SuiteID`、长度前缀钱包、`010203`、根 rho、chain code 按 `computeKeyContext` 重算 `wantKC`。核对本方 T、PK、TR 及存在时的种子与 `ShareCtr` | 未经外部认证的来源、其他方 T 的全部低位 |
+| v1 子分片 | 保留继承的 `KeyContext`，校验规范路径、`computeDerivedRho(kc,pathBytes) == rho`、本方 T、PK、TR | 文件没有根 rho，不能独立重算根上下文。子 rho 关系不认证 profile 或套件 |
+| `MLDSAXK1` 根或子 | 校验长度、系数范围、路径、适用时的子 rho，重构 T 并核对 T0 和 TR。只限离线恢复 | 没有钱包与 chain code，无法从文件独立重算根上下文，也无法仅凭代数关系认证 K |
+
+所有格式拒绝未知版本、未知 profile、非法长度、非规范路径和尾随字节。旧记录读写保持原字节，旧根继续派生 v1 子分片。恢复按已保存的根或路径计数器重算并核对本方 T，不重新搜索 FFT 筛选边界。`RecoverRootShare`、`RecoverDerivedShare` 原入口固定解析 v1，新入口 `RecoverRootShareV2`、`RecoverDerivedShareV2` 要求明确的 v2 套件及可信恢复元信息。禁止试错式回退。
+
+### 3.2 拟议编码
+
+以下输入顺序固定。`H` 为 SHAKE256 输出 32 字节，`U` 为 uint32BE，`u` 为 uint8，`LP(x) = U(len(x)) || x`。字符串用无终止符的 ASCII，`||` 为拼接。`p` 是 profile ID，`k,l` 是环向量维度。`U(a,b,…)` 表示逐项编码再拼接，溢出即拒绝。
+
+```text
+KeyParameterHash = H("mldsa-tss/key-params/v2" || u(p) || U(k,l,EtaShare,BMax,Nu,Tau)
+                     || LP("fft-negacyclic-v1") || U(1,1000))
+KeySuiteID       = H("mldsa-tss/key-suite/v2" || u(p) || KeyParameterHash)
+SignParameterHash = H("mldsa-tss/sign-params/v5" || u(p) || U(k,l,Nu,R,RPrime,
+                      ParallelSlots,MaxBatches,Log2QSign) || LP(samplerTag))
+SignSuiteID       = H("mldsa-tss/sign-suite/v5" || u(p) || SignParameterHash)
+keyContextV2      = H("mldsa-tss/key-ctx/v5" || KeySuiteID || LP(wallet) || 0x010203
+                      || rootRho || chainCode)
+```
+
+- `fft-negacyclic-v1` 固定 [fft.go](../../internal/ring/fft.go) 在 `27d0057` 的方法，`s1` 权重为 `1/Nu²`，`s2` 权重为 1，`sqrt(Tau × max S_j) ≤ BMax − 1/1000`。`Tau` 对 65 为 49、44 为 39。`U(1,1000)` 编码余量的分子与分母。新筛选算法需新标识。
+- v2 DKG 在 `dkg-p1`、`dkg-echo1` 中用 `KeySuiteID` 取代旧套件。v2 的 DKG、`rho`、`cc`、`share`、`hd-*`、`export-K` 域后缀统一改为 `/v5`，其余输入顺序沿用 §4–6。根建钥、加载与恢复共用一个上下文函数。子分片继承根身份，子 rho 使用对应版本的 `hd-rho`。混合版本禁止合并导出。
+- 版本化配置表按白名单给出套件组合、完整验证参数和上限。签名构造检查 `p,k,l,Nu` 相等、筛选规则匹配、`MaxQSign = 2^Log2QSign`。本次升级对每个既有 `D` 固定 `Log2QSign`、`MaxBatches` 和 `ParallelSlots`，不得按新套件重算旧账。未来若要改变这些上限，须先评审分版本计数与累计损失。v1 使用冻结映射检验兼容性。仅换签名算法不会改变 `KeySuiteID` 或既有 `kc`。签名行为或验收阈值如需改变必须分配新签名套件版本。`samplerTag` 的正式字节和签名黄金向量等 V-01 评审后确定，未登记组合拒绝启动。
+
+### 3.3 持久化与 API
+
+```text
+KS2 = "MLDSAKS1" || u(2) || u(p) || u(origin) || KeySuiteID || KeyParameterHash
+      || KS1_body_from_partyID
+XK2 = "MLDSAXK2" || u(p) || u(origin) || KeySuiteID || KeyParameterHash
+      || XK1_body_from_keyContext
+```
+
+这里两个 ID／哈希字段各 32 字节。后缀沿用 [keyshare.go](../../keyshare.go) 规定的顺序、长度和字节序。KS2 相对同内容 KS1 增加 64 字节，XK2 相对 XK1 增加 65 字节。`origin` 从三份一致的分片传给 XK2，v2 只允许根 `1` 与子 `2`，Mode B 保持测试标签下的 v1 路径。默认构建继续拒绝 Mode B 分片。拒绝未知标志、未登记套件、哈希不符、来源与路径或种子状态冲突的输入。
+
+新增只读格式和密钥套件访问器，内部按格式分派。`KeyShare` 与 `ProfileParams` 旧 `SuiteID`、`ParameterHash` 字段只用于 v1，v2 不截断、不填入新套件，旧字段置零且不得参与校验决策。`GetParams` 保留 v1 映射，新 DKG 默认走单独的 v2 注册表。`NewDKGSession` 输出变化、恢复接口、guard 实现及宿主帧解析都须列入升级说明。签名构造函数保持参数列表，按受信任的活动配置选签名套件，不接受对端协商降级。
+
+宿主对完整记录执行 AEAD，按固定顺序用 `LP` 分隔预期租户、钱包、记录 ID、类型、版本、profile、来源、参与方（恢复记录用独立标记）、密钥套件、`kc`、规范路径。预期值来自可信索引，先认证再解析，核对正文和索引。旧封装按原认证契约核验后再绑定新元数据，缺少可信来源则隔离。公开哈希不能认证 `origin`，旧有效密文的回滚由 G-08 独立处理。参见 [RFC 5116 §3.3](https://www.rfc-editor.org/rfc/rfc5116.html#section-3.3) 和 [§1.2](https://www.rfc-editor.org/rfc/rfc5116.html#section-1.2)。
+
+### 3.4 签名帧与切换
+
+```text
+keyRef     = u(keyFormat) || LP(legacySuiteID[59] or KeySuiteID[32])
+signCtxV5  = "mldsa-tss/sign-ctx/v5" || keyRef || SignSuiteID || kc || pathBytes
+             || pkHash || 0x010203 || u(msgMode) || mu || sid
+PayloadV5  = u(5) || SignSuiteID[32] || PayloadV4
+```
+
+保留 `RoundMessage` 的四字段以及 phase 31、32、33，三轮 payload 都增加 33 字节，原批号从偏移 33 开始。`sign-r1`、`sign-echo` 使用 `/v5` 和 `signCtxV5`。各轮在校验外层身份后、解析正文前检查帧头。`AdvanceRound2` 必须先验完两份 Round 1 帧头再记账，后续轮次发现错配不退款。缺失、未知或不匹配时终止，不回退 v4。版本头只检查签名套件，密钥身份还由承诺和回显绑定。宿主认证整帧。最终 FIPS 204 签名、`mu` 与验证关系不变。
+
+1. 停止接收新请求，结束或清零在途会话，阻断旧进程写入及发送。三方同步部署，校验套件清单和授权记录后再开放。
+2. 按原 `D` 迁移 `used`、`S`、`B` 和租约高水位。初次从无 token 的版本升级须先证明旧写入端已全部隔离。禁止把 `SignSuiteID`、版本、token 或存储别名加入计数键。迁移前后核对每个根及子路径的计数、唯一记录与身份。禁止同一私钥换 `kc` 重新配额。
+3. 历史浮点 transcript 与未计数的旧 Round 2 开启单独登记。保留计数不能推导历史总损失。缺少可信账本时停签，缺少历史误差论证时不得宣称满足新界。若要求无浮点历史，重新 DKG 并使用新公钥。回退部署也必须保留最新账本并隔离不识别新记录的旧进程。
+
+## 4. 评审与后续
+
+评审需逐项确认接口与发送边界、两笔持久写入的失败语义、格式与域分离、历史预算处理，以及[验收矩阵](BATCH3_TEST_PLAN.zh-CN.md)的证据要求。记录评审人、结论、日期、对应提交与未决事项。阶段 2 将上述预算与签名域交给 G-01、G-02，并推进 G-03 格估值。Phase A 评审通过后再实现，届时同步两种语言的规格 §2.2、§2.4、§4–8、威胁模型及审计台账。
