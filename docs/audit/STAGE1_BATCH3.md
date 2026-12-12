@@ -2,7 +2,7 @@
 
 **English** | [简体中文](STAGE1_BATCH3.zh-CN.md) · [Progress and evidence](../AUDIT_SCOPE.md) · [Current specification](../PROTOCOL_SPEC.md) · [Acceptance cases](BATCH3_TEST_PLAN.md)
 
-2026-12-12 · `audit-prep` · This design compares proposals against `4154e3e`. The library now implements G-04/G-05 with an additional read-only `ReplayRound2(batch)` cache accessor. See the [current specification §§2.2 and 8](../PROTOCOL_SPEC.md). G-07 v2 storage and v5 signing frames remain proposals.
+2026-12-12 · `audit-prep` · Baseline `4154e3e`. G-04/G-05 library changes passed project review. G-07 implements both formats, recovery and signing dispatch. V5 runs only in tests pending coordinated G-01 activation. See the [current specification](../PROTOCOL_SPEC.md).
 
 | Decision | Behavior at `4154e3e` | Design rule |
 | --- | --- | --- |
@@ -165,4 +165,4 @@ Keep all four `RoundMessage` fields and phases 31, 32 and 33. Add 33 bytes to ea
 
 ## 4. Review and follow-up
 
-The [batch 3 review record](BATCH3_REVIEW.md) covers `4154e3e..7a79762` and the second review of `7a79762..4b8137e`. Stage 2 can use the G-04 budget and G-07 signing context for G-01, G-02 and G-03. The G-05 revision for P2-1 passed re-review and awaits verification against the [acceptance matrix](BATCH3_TEST_PLAN.md). Implement after Phase A review and synchronize §§2.2, 2.4 and 4–8 of both specifications, threat models and the evidence ledger.
+After the [design reviews](BATCH3_REVIEW.md), G-04/G-05 at `bba2c99` passed project review. The [acceptance matrix](BATCH3_TEST_PLAN.md) distinguishes G-07 library checks, G-01 activation and G-08 evidence.

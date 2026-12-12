@@ -62,7 +62,7 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 	if !isRoot || root.origin != KeyOriginModeADKG {
 		return nil, fmt.Errorf("%w: derivation requires a Mode A DKG root KeyShare", ErrInvalidMessage)
 	}
-	wantKC, err := computeKeyContext(params.SuiteID, root.WalletInstanceID, root.Rho, root.ChainCode)
+	wantKC, err := params.rootContext(root.origin, root.WalletInstanceID, root.Rho, root.ChainCode)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func NewDeriveSession(root *KeyShare, path []uint32, sessionID [32]byte) (Derive
 		return nil, err
 	}
 
-	rhoPath := computeDerivedRho(root.KeyContext, pathBytes)
+	rhoPath := params.derivedRho(root.KeyContext, pathBytes)
 
 	ds := &deriveSession{
 		root:      root,
@@ -116,7 +116,7 @@ func (d *deriveSession) sampleChildShare() error {
 		binary.BigEndian.PutUint32(ctrBE[:], uint32(ctr))
 
 		xof := sha3.NewSHAKE256()
-		_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+		_, _ = xof.Write(d.params.keyDomain("share"))
 		_, _ = xof.Write(d.root.rootSeed[:])
 		_, _ = xof.Write(pByte[:])
 		_, _ = xof.Write(d.root.KeyContext[:])
@@ -150,7 +150,7 @@ func (d *deriveSession) comTForParty(party PartyID, salt, packedT []byte) (com [
 	pByte := [1]byte{byte(party)}
 	shake256Fixed(
 		com[:],
-		[]byte("mldsa-tss/hd-p1/v4"),
+		d.params.keyDomain("hd-p1"),
 		d.root.KeyContext[:],
 		d.pathBytes,
 		d.sessionID[:],
@@ -208,7 +208,7 @@ func (d *deriveSession) Phase2RevealT(p1 [2]RoundMessage) (RoundMessage, error) 
 
 	shake256Fixed(
 		d.echoTCom[:],
-		[]byte("mldsa-tss/hd-echo/v4"),
+		d.params.keyDomain("hd-echo"),
 		d.root.KeyContext[:],
 		d.pathBytes,
 		d.sessionID[:],
@@ -298,7 +298,7 @@ func (d *deriveSession) Finalize(p2 [2]RoundMessage) (*KeyShare, error) {
 	return ks, err
 }
 
-// RecoverDerivedShare deterministically recovers a child KeyShare directly from the persisted
+// RecoverDerivedShare deterministically recovers a v1 child KeyShare directly from the persisted
 // ShareCtr (pathCtr) without relying on re-running float64 FFT screening (§3.3, §6).
 func RecoverDerivedShare(
 	profile Profile,
@@ -319,6 +319,21 @@ func RecoverDerivedShare(
 	if err != nil {
 		return nil, err
 	}
+	return recoverDerivedShare(params, walletInstanceID, partyID, rootSeed, rootKeyContext, chainCode, path, pathCtr, partyPublicT)
+}
+
+// RecoverDerivedShareV2 verifies the root identity and restores the saved child counter.
+func RecoverDerivedShareV2(meta RecoveryContextV2, partyID PartyID, rootSeed [32]byte, path []uint32, pathCtr uint32, partyPublicT [3]ring.Vec) (*KeyShare, error) {
+	defer clear(rootSeed[:])
+	p, err := meta.params()
+	if err != nil {
+		return nil, err
+	}
+	return recoverDerivedShare(p, meta.WalletInstanceID, partyID, rootSeed, meta.KeyContext, meta.ChainCode, path, pathCtr, partyPublicT)
+}
+
+func recoverDerivedShare(params ProfileParams, walletInstanceID []byte, partyID PartyID, rootSeed, rootKeyContext, chainCode [32]byte, path []uint32, pathCtr uint32, partyPublicT [3]ring.Vec) (*KeyShare, error) {
+	defer clear(rootSeed[:])
 	sc := params.scheme
 	if !partyID.Valid() {
 		return nil, fmt.Errorf("%w: invalid partyID %d", ErrInvalidMessage, partyID)
@@ -331,14 +346,14 @@ func RecoverDerivedShare(
 		return nil, err
 	}
 
-	rhoPath := computeDerivedRho(rootKeyContext, pathBytes)
+	rhoPath := params.derivedRho(rootKeyContext, pathBytes)
 
 	pByte := [1]byte{byte(partyID)}
 	var ctrBE [4]byte
 	binary.BigEndian.PutUint32(ctrBE[:], pathCtr)
 
 	xof := sha3.NewSHAKE256()
-	_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+	_, _ = xof.Write(params.keyDomain("share"))
 	_, _ = xof.Write(rootSeed[:])
 	_, _ = xof.Write(pByte[:])
 	_, _ = xof.Write(rootKeyContext[:])

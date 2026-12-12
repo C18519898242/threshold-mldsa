@@ -93,6 +93,7 @@ func startSignBatchWithDeterministicReader(s *signSession, prof Profile) RoundMe
 }
 
 func runDeterministicDKGForFuzz(
+	format uint8,
 	prof Profile,
 	walletID []byte,
 	dkgSID [32]byte,
@@ -104,7 +105,7 @@ func runDeterministicDKGForFuzz(
 ) {
 	var dkgSess [3]*dkgSession
 	for i := 0; i < 3; i++ {
-		s, err := NewDKGSession(prof, walletID, dkgSID, PartyID(i+1), seeds[i])
+		s, err := newDKGSession(format, prof, walletID, dkgSID, PartyID(i+1), seeds[i])
 		if err != nil {
 			panic(err)
 		}
@@ -196,7 +197,7 @@ func buildFuzzFixtures() *fuzzBundle {
 
 		fix.rootShares, fix.dkgP1, fix.dkgP2, fix.dkgP3, fix.dkgP4,
 			fix.dkgStep1, fix.dkgStep2, fix.dkgStep3, fix.dkgStep4 =
-			runDeterministicDKGForFuzz(prof, walletID, dkgSID, seeds)
+			runDeterministicDKGForFuzz(KeyFormatV1, prof, walletID, dkgSID, seeds)
 
 		var err error
 		fix.rootBytes, err = fix.rootShares[0].MarshalBinary()
@@ -346,7 +347,7 @@ func buildFuzzFixtures() *fuzzBundle {
 
 	var expSID [32]byte
 	expSID[0] = 0xD3
-	expShares, _, _, _, _, _, _, _, _ := runDeterministicDKGForFuzz(MLDSA65ExportCompat, walletID, expSID, seeds)
+	expShares, _, _, _, _, _, _, _, _ := runDeterministicDKGForFuzz(KeyFormatV1, MLDSA65ExportCompat, walletID, expSID, seeds)
 	var err error
 	bundle.exportBytes, err = expShares[0].MarshalBinary()
 	if err != nil {
@@ -408,6 +409,7 @@ func cloneSigningFixture(tpl *signSession, g SessionGuard, firstBatch uint32) *s
 		ctx:         tpl.ctx,
 		mu:          tpl.mu,
 		signCtx:     tpl.signCtx,
+		frameHeader: bytes.Clone(tpl.frameHeader),
 		batch:       tpl.batch,
 		step:        tpl.step,
 		done:        tpl.done,
@@ -829,6 +831,8 @@ func FuzzUnmarshalKeyShare(f *testing.F) {
 	f.Add(f44.childBytes)
 	f.Add(f65.rootBytes)
 	f.Add(bundle.exportBytes)
+	v2 := g07Roots(MLDSA44)
+	f.Add(g07Marshal(f, v2[0]))
 	if len(f44.rootBytes) > 20 {
 		badVer := append([]byte(nil), f44.rootBytes...)
 		badVer[8] = 2
@@ -868,7 +872,7 @@ func FuzzUnmarshalKeyShare(f *testing.F) {
 		}
 		defer ks2.Zeroize()
 
-		if ks2.Profile != ks.Profile || ks2.Origin() != ks.Origin() || ks2.HasRootSeed() != ks.HasRootSeed() ||
+		if ks2.key != ks.key || ks2.Profile != ks.Profile || ks2.Origin() != ks.Origin() || ks2.HasRootSeed() != ks.HasRootSeed() ||
 			ks2.KeyContext != ks.KeyContext || !bytes.Equal(ks2.PK, ks.PK) || ks2.TR != ks.TR {
 			t.Fatalf("re-unmarshaled KeyShare metadata diverged")
 		}
@@ -886,6 +890,12 @@ func FuzzUnmarshalExtendedRecoveryKey(f *testing.F) {
 	f.Add(f44.extChildBytes)
 	f.Add(f65.extRootBytes)
 	f.Add(bundle.extExportBytes)
+	v2, err := CombineExportExtendedKey(g07Roots(MLDSA44))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(g07Marshal(f, v2))
+	v2.Zeroize()
 	if len(f44.extRootBytes) > 10 {
 		f.Add(f44.extRootBytes[:len(f44.extRootBytes)-1])
 		f.Add(append(append([]byte(nil), f44.extRootBytes...), 0))

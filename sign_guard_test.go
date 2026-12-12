@@ -209,6 +209,14 @@ func TestSigningGuard(t *testing.T) {
 				requireGuardError(t, err, ErrSlotAlreadyConsumed)
 				_, err = s.ReplayRound2(s.batch + 1)
 				requireGuardError(t, err, ErrInvalidMessage)
+				badRound := r2
+				badRound[0].Phase = signRound1CommitW
+				rejected, err := s.AdvanceRound3(badRound)
+				requireGuardError(t, err, ErrInvalidMessage)
+				if rejected.Payload != nil || s.done || s.step != batchR2Opened {
+					t.Fatal("retryable envelope error lost the open batch")
+				}
+				// The original opening remains available until a successful advance.
 				for range 2 {
 					msg, err := s.ReplayRound2(s.batch)
 					requireGuardError(t, err, nil)

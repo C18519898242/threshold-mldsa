@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	keyShareMagic         = "MLDSAKS1"
-	keyShareFormatVersion = uint8(1)
-	extendedKeyMagic      = "MLDSAXK1"
+	keyShareMagic      = "MLDSAKS1"
+	extendedKeyMagicV2 = "MLDSAXK2"
+	extendedKeyMagic   = "MLDSAXK1"
 )
 
 // KeyOrigin identifies how a KeyShare was created.
@@ -41,6 +41,7 @@ func allowsModeB(p Profile) bool {
 // it by value (*share); callers needing an independent copy must use MarshalBinary
 // and UnmarshalKeyShare.
 type KeyShare struct {
+	key keySuite
 	// Secret fields (encrypted at rest by host via MarshalBinary; cleared via Zeroize).
 	s1Share     ring.IntVec
 	s2Share     ring.IntVec
@@ -116,7 +117,7 @@ func regenerateRootShareFromSeed(params ProfileParams, partyID PartyID, keyConte
 	binary.BigEndian.PutUint32(ctrBE[:], shareCtr)
 
 	xof := sha3.NewSHAKE256()
-	_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+	_, _ = xof.Write(params.keyDomain("share"))
 	_, _ = xof.Write(rootSeed[:])
 	_, _ = xof.Write(pByte[:])
 	_, _ = xof.Write(keyContext[:])
@@ -141,11 +142,6 @@ func computeKeyContext(suiteID [59]byte, walletID []byte, rho, chainCode [32]byt
 		chainCode[:],
 	)
 	return kc, nil
-}
-
-func computeDerivedRho(keyContext [32]byte, pathBytes []byte) (rho [32]byte) {
-	shake256Fixed(rho[:], []byte("mldsa-tss/hd-rho/v4"), keyContext[:], pathBytes)
-	return rho
 }
 
 func validateCanonicalPathBytes(pathBytes []byte) (path []uint32, isRoot bool, err error) {
@@ -183,7 +179,7 @@ func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (Profile
 	if k == nil {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: nil KeyShare", ErrInvalidMessage)
 	}
-	params, err := GetParams(k.Profile)
+	params, err := paramsForFormat(k.Profile, k.key.format)
 	if err != nil {
 		return ProfileParams{}, nil, false, err
 	}
@@ -194,7 +190,7 @@ func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (Profile
 	if k.origin == KeyOriginModeBImport && !modeBEnabled {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
 	}
-	if k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
+	if k.key != params.key || (k.key.format == KeyFormatV2 && k.origin == KeyOriginModeBImport) || k.OrderedPartyIDs != orderedPartyIDsFixed || k.SuiteID != params.SuiteID || k.ParameterHash != params.ParameterHash {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare suite or party metadata mismatch", ErrInvalidMessage)
 	}
 	if err := validateKeyShareDimensions(k, sc); err != nil {
@@ -258,9 +254,17 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 		3*sc.PackedModQSize +
 		sc.L*ring.N + sc.K*ring.N + 32 + seedLen
 
+	if k.key.format == KeyFormatV2 {
+		totalLen += 64
+	}
 	buf := make([]byte, 0, totalLen)
 	buf = append(buf, keyShareMagic...)
-	buf = append(buf, keyShareFormatVersion, byte(k.Profile), byte(k.origin), byte(k.PartyID), flags)
+	buf = append(buf, k.key.format, byte(k.Profile), byte(k.origin))
+	if k.key.format == KeyFormatV2 {
+		buf = append(buf, k.key.id[:]...)
+		buf = append(buf, k.key.hash[:]...)
+	}
+	buf = append(buf, byte(k.PartyID), flags)
 	buf = appendUint32BE(buf, k.ShareCtr)
 	buf = append(buf, walletPrefixed...)
 	buf = append(buf, pathPrefixed...)
@@ -293,7 +297,7 @@ func (k *KeyShare) MarshalBinary() ([]byte, error) {
 // profile bounds, path/context derivation, A*s1 + s2 == T^(i) mod q, PK, and TR before returning (§4.3).
 // Production hosts MUST authenticate and decrypt persisted blobs via AEAD prior to calling UnmarshalKeyShare.
 func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
-	// Header: magic(8) + version(1) + profile(1) + origin(1) + partyID(1) + flags(1) + shareCtr(4) + walletLen(4)
+	// KS2 inserts 64 suite bytes between origin and the KS1 party field.
 	const minHdr = len(keyShareMagic) + 1 + 1 + 1 + 1 + 1 + 4 + 4
 	if len(data) < minHdr || string(data[:len(keyShareMagic)]) != keyShareMagic {
 		return nil, fmt.Errorf("%w: invalid KeyShare header", ErrInvalidMessage)
@@ -301,12 +305,12 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	off := len(keyShareMagic)
 	version := data[off]
 	off++
-	if version != keyShareFormatVersion {
-		return nil, fmt.Errorf("%w: unsupported KeyShare version %d", ErrInvalidMessage, version)
+	if version == KeyFormatV2 && len(data) < minHdr+64 {
+		return nil, fmt.Errorf("%w: truncated KS2 header", ErrInvalidMessage)
 	}
 	prof := Profile(data[off])
 	off++
-	params, err := GetParams(prof)
+	params, err := paramsForFormat(prof, version)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +322,12 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	}
 	if origin == KeyOriginModeBImport && !modeBEnabled {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
+	}
+	if version == KeyFormatV2 {
+		if !params.key.validHeader(origin, data[off:]) {
+			return nil, ErrSuiteMismatch
+		}
+		off += 64
 	}
 	partyID := PartyID(data[off])
 	off++
@@ -378,7 +388,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	off += 32
 
 	if isRoot {
-		wantKC, kcErr := computeKeyContext(params.SuiteID, walletID, rho, chainCode)
+		wantKC, kcErr := params.rootContext(origin, walletID, rho, chainCode)
 		if kcErr != nil {
 			return nil, kcErr
 		}
@@ -386,7 +396,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 			return nil, fmt.Errorf("%w: root KeyShare keyContext mismatch", ErrInvalidMessage)
 		}
 	} else {
-		if computeDerivedRho(keyContext, pathBytes) != rho {
+		if params.derivedRho(keyContext, pathBytes) != rho {
 			return nil, fmt.Errorf("%w: child KeyShare rho mismatch", ErrInvalidMessage)
 		}
 	}
@@ -489,6 +499,7 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 	}
 
 	ks := &KeyShare{
+		key:              params.key,
 		s1Share:          s1,
 		s2Share:          s2,
 		prfKeyShare:      prfKey,
@@ -528,6 +539,8 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 // after serialization, and hosts MUST encrypt serialized MLDSAXK1 blobs via AEAD with authenticated context
 // (binding tenant/wallet/key/format). AEAD provides confidentiality and ciphertext integrity only, NOT anti-rollback.
 type ExtendedRecoveryKey struct {
+	key        keySuite
+	origin     KeyOrigin
 	Profile    Profile
 	KeyContext [32]byte
 	PathBytes  []byte
@@ -557,7 +570,7 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 	if e == nil {
 		return nil, fmt.Errorf("%w: nil ExtendedRecoveryKey", ErrInvalidMessage)
 	}
-	params, err := GetParams(e.Profile)
+	params, err := paramsForFormat(e.Profile, e.key.format)
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +578,8 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 	if len(e.S1) != sc.L || len(e.S2) != sc.K || len(e.T0) != sc.K {
 		return nil, fmt.Errorf("%w: ExtendedRecoveryKey dimensions mismatch profile", ErrInvalidMessage)
 	}
-	if _, _, err := validateCanonicalPathBytes(e.PathBytes); err != nil {
+	_, isRoot, err := validateCanonicalPathBytes(e.PathBytes)
+	if err != nil {
 		return nil, err
 	}
 	pathPrefixed, err := encodeLenPrefixedBytes(e.PathBytes)
@@ -573,8 +587,22 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	var buf bytes.Buffer
-	buf.WriteString(extendedKeyMagic)
-	buf.WriteByte(byte(e.Profile))
+	if e.key != params.key {
+		return nil, ErrSuiteMismatch
+	}
+	if e.key.format == KeyFormatV2 {
+		if (isRoot && e.origin != KeyOriginModeADKG) || (!isRoot && e.origin != KeyOriginModeADerive) {
+			return nil, ErrInvalidMessage
+		}
+		buf.WriteString(extendedKeyMagicV2)
+		buf.WriteByte(byte(e.Profile))
+		buf.WriteByte(byte(e.origin))
+		buf.Write(e.key.id[:])
+		buf.Write(e.key.hash[:])
+	} else {
+		buf.WriteString(extendedKeyMagic)
+		buf.WriteByte(byte(e.Profile))
+	}
 	buf.Write(e.KeyContext[:])
 	buf.Write(pathPrefixed)
 	buf.Write(e.Rho[:])
@@ -622,25 +650,40 @@ func (e *ExtendedRecoveryKey) MarshalBinary() ([]byte, error) {
 // Security Boundary: Hosts MUST authenticate and decrypt persisted MLDSAXK1 blobs via AEAD prior to calling
 // UnmarshalExtendedRecoveryKey; root KeyContext cannot be recomputed from MLDSAXK1 alone (missing wallet/chainCode).
 func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
-	minHdr := len(extendedKeyMagic) + 1 + 32 + 4
-	if len(data) < minHdr || string(data[:len(extendedKeyMagic)]) != extendedKeyMagic {
-		return nil, errors.New("mldsa: invalid extended recovery key header")
+	const minHdr = len(extendedKeyMagic) + 1 + 32 + 4
+	if len(data) < minHdr {
+		return nil, ErrInvalidMessage
 	}
 	off := len(extendedKeyMagic)
+	var format uint8
+	switch string(data[:off]) {
+	case extendedKeyMagic:
+		format = KeyFormatV1
+	case extendedKeyMagicV2:
+		if len(data) < minHdr+65 {
+			return nil, ErrInvalidMessage
+		}
+		format = KeyFormatV2
+	default:
+		return nil, ErrInvalidMessage
+	}
 	prof := Profile(data[off])
 	off++
-	params, err := GetParams(prof)
+	params, err := paramsForFormat(prof, format)
 	if err != nil {
 		return nil, err
 	}
-	sc := params.scheme
-
-	out := &ExtendedRecoveryKey{
-		Profile: prof,
-		S1:      make(ring.IntVec, sc.L),
-		S2:      make(ring.IntVec, sc.K),
-		T0:      make(ring.IntVec, sc.K),
+	var origin KeyOrigin
+	if format == KeyFormatV2 {
+		origin = KeyOrigin(data[off])
+		off++
+		if !params.key.validHeader(origin, data[off:]) {
+			return nil, ErrSuiteMismatch
+		}
+		off += 64
 	}
+	sc := params.scheme
+	out := &ExtendedRecoveryKey{Profile: prof, key: params.key, origin: origin, S1: make(ring.IntVec, sc.L), S2: make(ring.IntVec, sc.K), T0: make(ring.IntVec, sc.K)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -667,7 +710,10 @@ func UnmarshalExtendedRecoveryKey(data []byte) (*ExtendedRecoveryKey, error) {
 
 	copy(out.Rho[:], data[off:off+32])
 	off += 32
-	if !isRoot && computeDerivedRho(out.KeyContext, out.PathBytes) != out.Rho {
+	if format == KeyFormatV2 && (origin == KeyOriginModeADKG) != isRoot {
+		return nil, ErrInvalidMessage
+	}
+	if !isRoot && params.derivedRho(out.KeyContext, out.PathBytes) != out.Rho {
 		return nil, fmt.Errorf("%w: extended recovery key child rho mismatch", ErrInvalidMessage)
 	}
 	copy(out.K[:], data[off:off+32])
@@ -747,38 +793,13 @@ func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, r
 	}
 
 	ref := ordered[0]
-	params, err := GetParams(ref.Profile)
+	params, pathBytes, isRoot, err := validateKeyShareForUse(ref, false)
 	if err != nil {
 		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
 	}
 	sc := params.scheme
-	if !ref.origin.Valid() || ref.SuiteID != params.SuiteID || ref.ParameterHash != params.ParameterHash || ref.OrderedPartyIDs != orderedPartyIDsFixed {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid share origin or suite metadata", ErrInvalidMessage)
-	}
-	if ref.origin == KeyOriginModeBImport && !modeBEnabled {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: %w", ErrInvalidMessage, ErrModeBDisabled)
-	}
-	if err := validateKeyShareDimensions(ref, sc); err != nil {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
-	}
-
-	pathBytes := ref.PathBytes
-	if len(pathBytes) == 0 && len(ref.Path) == 0 {
-		pathBytes = rootPathBytes
-	}
-	pathFromBytes, isRoot, err := validateCanonicalPathBytes(pathBytes)
-	if err != nil {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, err
-	}
-	if !slices.Equal(ref.Path, pathFromBytes) || (ref.origin == KeyOriginModeADerive) == isRoot {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: share path metadata mismatch", ErrInvalidMessage)
-	}
-	if ref.origin == KeyOriginModeBImport && (!allowsModeB(ref.Profile) || !isRoot || ref.hasRootSeed || ref.ShareCtr != 0) {
-		return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: invalid Mode B share metadata", ErrInvalidMessage)
-	}
-
 	if isRoot {
-		wantKC, kcErr := computeKeyContext(params.SuiteID, ref.WalletInstanceID, ref.Rho, ref.ChainCode)
+		wantKC, kcErr := params.rootContext(ref.origin, ref.WalletInstanceID, ref.Rho, ref.ChainCode)
 		if kcErr != nil {
 			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, kcErr
 		}
@@ -786,14 +807,14 @@ func combineAndVerifyShares(shares [3]*KeyShare) ([3]*KeyShare, ProfileParams, r
 			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: root share keyContext mismatch", ErrInvalidMessage)
 		}
 	} else {
-		if computeDerivedRho(ref.KeyContext, pathBytes) != ref.Rho {
+		if params.derivedRho(ref.KeyContext, pathBytes) != ref.Rho {
 			return [3]*KeyShare{}, ProfileParams{}, nil, nil, [32]byte{}, fmt.Errorf("%w: derived child rho mismatch", ErrInvalidMessage)
 		}
 	}
 
 	for idx := 1; idx < 3; idx++ {
 		cur := ordered[idx]
-		if cur.Profile != ref.Profile ||
+		if cur.key != ref.key || cur.Profile != ref.Profile ||
 			cur.origin != ref.origin ||
 			cur.SuiteID != ref.SuiteID ||
 			cur.ParameterHash != ref.ParameterHash ||
@@ -915,7 +936,7 @@ func combineAndVerifySharesInto(ordered [3]*KeyShare, params ProfileParams, path
 	} else {
 		shake256Fixed(
 			prfK[:],
-			[]byte("mldsa-tss/export-K/v4"),
+			params.keyDomain("export-K"),
 			ref.KeyContext[:],
 			pathBytes,
 			ordered[0].prfKeyShare[:],
@@ -974,6 +995,7 @@ func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)
 		pathBytes = append([]byte(nil), rootPathBytes...)
 	}
 	out := &ExtendedRecoveryKey{
+		key:        ref.key,
 		Profile:    ref.Profile,
 		KeyContext: ref.KeyContext,
 		PathBytes:  pathBytes,
@@ -983,6 +1005,9 @@ func CombineExportExtendedKey(shares [3]*KeyShare) (*ExtendedRecoveryKey, error)
 		S1:         s1,
 		S2:         s2,
 		T0:         ring.CloneIntVec(ref.T0),
+	}
+	if ref.key.format == KeyFormatV2 {
+		out.origin = ref.origin
 	}
 	clear(prfK[:])
 	return out, nil

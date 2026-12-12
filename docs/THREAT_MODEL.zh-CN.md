@@ -35,11 +35,11 @@
 
 ## 4. 持久化与恢复
 
-宿主必须用 AEAD 保护完整的 `KeyShare`（`MLDSAKS1` v1）及 `ExtendedRecoveryKey`（`MLDSAXK1`）序列化输出，并以认证上下文绑定预期租户／钱包、参与方、密钥记录与格式。认证密钥和 nonce 管理由库外承担。恢复密钥包含完整私钥，不是一个门限分片。
+宿主必须用 AEAD 保护完整的 `KeyShare`（`MLDSAKS1` v1/v2）及 `ExtendedRecoveryKey`（`MLDSAXK1` / `MLDSAXK2`）序列化输出，并以认证上下文绑定预期租户／钱包、参与方、密钥记录与格式。认证密钥和 nonce 管理由库外承担。恢复密钥包含完整私钥，不是一个门限分片。
 
 本地代数校验不能认证全部落盘字段，也不能替代 AEAD，包括对端公开 `T` 的低位以及不能由本地分片确定的元信息。AEAD 不能阻止恢复旧的合法密文、配额数据库、备份或虚拟机快照。单有 ACID 事务也不能抵抗整个数据库回滚；宿主需要恢复／防回滚信任锚，并在恢复与克隆之间维持消费记录的单调性。
 
-现行 v1 字节流没有存储 `SuiteID` 和 `ParameterHash`，而是由 profile 查表重建。根 `KeyShare` 可用钱包、rho 与 chain code 校验 `KeyContext`。派生子 `KeyShare` 存储子 rho 而非根 rho，无法仅凭该文件独立重算继承的 `KeyContext`；加载时检查 `computeDerivedRho(keyContext, pathBytes) == rho`，该关系本身不认证 `SuiteID` 或 `Profile`。`MLDSAXK1` 缺少钱包与 chain-code 输入，无法仅凭该文件独立重算根 `KeyContext`；其子密钥 rho 与私钥代数检查范围更窄。新套件格式必须显式识别套件，旧格式读取必须冻结原映射，见范围文档 `G-07`。
+v1 按 profile 使用冻结映射。v2 校验显式密钥套件与参数哈希，根上下文绑定来源。子分片只能验证继承上下文、路径与子 rho 的关系，不能独立重算根上下文。两代恢复记录均缺钱包和 chain code，无法单靠文件认证根上下文与 K。宿主须用可信索引将租户、钱包、记录类型和 ID、版本、profile、来源、参与方、套件、上下文与路径绑定到 AEAD。密钥代次、签名套件和路径计数不能从未认证的输入协商。
 
 ## 5. 配额、重放与租约
 

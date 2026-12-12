@@ -2,7 +2,7 @@
 
 [English](STAGE1_BATCH3.md) | **简体中文** · [进度与证据](../AUDIT_SCOPE.zh-CN.md) · [现行规格](../PROTOCOL_SPEC.zh-CN.md) · [验收用例](BATCH3_TEST_PLAN.zh-CN.md)
 
-2026-12-12 · `audit-prep` · 本文保留 `4154e3e` 的设计对照。G-04/G-05 已按方案接入库，新增 `ReplayRound2(batch)` 只读缓存接口。当前行为以[规格 §2.2、§8](../PROTOCOL_SPEC.zh-CN.md)为准。G-07 的 v2 持久化格式和 v5 签名帧仍为提案。
+2026-12-12 · `audit-prep` · 设计对照 `4154e3e`。G-04/G-05 库内实现已复核。G-07 的双格式、恢复及签名分派已实现，v5 仅在测试使用，默认切换与 G-01 同步。详见[当前规格](../PROTOCOL_SPEC.zh-CN.md)。
 
 | 决策 | `4154e3e` 行为 | 设计规则 |
 | --- | --- | --- |
@@ -165,4 +165,4 @@ PayloadV5  = u(5) || SignSuiteID[32] || PayloadV4
 
 ## 4. 评审与后续
 
-[第 3 批评审记录](BATCH3_REVIEW.zh-CN.md)覆盖初审 `4154e3e..7a79762` 和复审 `7a79762..4b8137e`。阶段 2 可使用 G-04 预算界与 G-07 签名上下文，推进 G-01、G-02 和 G-03。G-05 的 P2-1 修订已通过复审，仍需按[验收矩阵](BATCH3_TEST_PLAN.zh-CN.md)验证。Phase A 评审通过后再实现，届时同步两种语言的规格 §2.2、§2.4、§4–8、威胁模型及审计台账。
+[前期评审](BATCH3_REVIEW.zh-CN.md)之后，`bba2c99` 的 G-04/G-05 通过复核。[验收矩阵](BATCH3_TEST_PLAN.zh-CN.md)区分 G-07 库内回归、G-01 联合切换和 G-08 宿主证据。

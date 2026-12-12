@@ -25,6 +25,7 @@ var (
 	ErrContextTooLong           = errors.New("mldsa: context string exceeds 255 bytes")
 	ErrInvalidMuLength          = errors.New("mldsa: external mu must be 64 bytes")
 	ErrEquivocationDetected     = errors.New("mldsa: peer commitment echo mismatch (equivocation)")
+	ErrSuiteMismatch            = errors.New("mldsa: incompatible suite")
 	ErrSlotAlreadyConsumed      = errors.New("mldsa: signing slot already consumed")
 	ErrQuotaExhausted           = errors.New("mldsa: per-key query quota exhausted")
 	ErrMaxBatchesExhausted      = errors.New("mldsa: max signing batches exhausted")

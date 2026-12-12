@@ -75,7 +75,7 @@
 
 ### 2.4 传输、承诺长度与规范 `suiteID` / `signCtx` 编码
 
-> **版本边界**　下列 59 字节套件、§4–6 的旧格式与现有签名帧继续作为 v0.5 基线。[G-07 设计 §3](audit/STAGE1_BATCH3.zh-CN.md)另列 v1 冻结映射、仅用于新建钥的 v2 格式和 v5 签名域。修订稿将 `u(rootOrigin)` 加入 `key-ctx/v5` 的根上下文输入，子分片沿用根身份。提案尚未启用，[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)包含旧钥配额连续性和混跑拒绝。
+> **版本边界**　默认建钥输出 KS1，默认签名仍用下列 v4 规则。G-07 已实现[版本化编码 §3](audit/STAGE1_BATCH3.zh-CN.md)，支持读取和恢复两代密钥。仅测试用独立标签运行新 DKG 和 v5 帧。待 G-01 同步启用，默认签名构造遇到 KS2 返回 `ErrSuiteMismatch`，禁止降级。
 
 - **承诺输出长度**：所有承诺与回显摘要统一使用 **`SHAKE256(..., 64)`**（64 字节 / 512 bit）。
 - **`RoundMessage.Phase` 分段编号**：
@@ -180,6 +180,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 4. 密钥生成协议（KeyGen）
 
+下列公式适用于 v1。v2 建钥以 `KeySuiteID` 取代旧套件，域改为 `/v5`，根上下文在套件后、钱包前加入来源字节 1。KS2 仍用 `MLDSAKS1`，版本为 2，在来源与参与方之间加入 32 字节套件和 32 字节参数哈希。v2 不允许 Mode B。旧分片保留原始字节。
+
 ### 4.1 模式 A：无 Dealer 3-of-3 DKG（显式 4 阶段）
 
 - **Phase 1 — `CommitSeeds`**：生成 32B $\rho^{(i)}, \text{cc}^{(i)}, \text{salt}_{\text{seed}}^{(i)}$（不提前采秘密），广播 64B 承诺：
@@ -221,6 +223,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 5. 私钥导出与原生 `circl` 交叉验证
 
+三方必须同代且来源相同。XK1 魔数后直接为 profile。XK2 按 `MLDSAXK2 || profile || origin || KeySuiteID || KeyParameterHash` 编码头部，后接从 `KeyContext` 开始的同布局正文。v2 使用 `export-K/v5`。两代均要求宿主对完整记录与预期身份做认证。
+
 1. 收集三方 $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$，校验上下文与元信息自洽（含规范 `PathBytes`、`PK == Pack(rho, t1)`、`TR == SHAKE256(PK, 64) == PKHash`、根 `keyContext` 或子 `rho_path`），整数求和并验证逐方 $|s^{(i)}|_\infty \le \eta_{\text{share}}$、$A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$ 与 $\text{Power2Round}(\sum T^{(i)}) == (t_1, t_0)$，随后按来源合成/还原 32B FIPS 204 `K` 字段：
    - **模式 A（`KeyOriginModeADKG` / `KeyOriginModeADerive`）**：
      $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
@@ -233,6 +237,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 ---
 
 ## 6. 分布式硬化路径派生（`chainPath`）与助记词备份
+
+子分片继承根的格式、密钥套件和 `KeyContext`。v1 保持下列域，v2 的 `hd-*` 和 `share` 使用 `/v5`。恢复使用已保存的计数器和本方公开 T，不重新搜索筛选边界。子记录不含根 rho，独立的 v2 恢复需可信根元数据。
 
 0. **空路径与根种子检查**：若 `len(path) == 0`，必须立即返回 **`ErrEmptyPath`**（消除与根密钥 `pathBytes = uint32BE(0)` 配额键的编码冲突）。若当前 `KeyShare` 不含 `rootSeed`，调用确定性路径派生必须立即返回 **`ErrMissingRootSeed`**（严禁用全零种子替代；根密钥自身仍可正常签名）。
 1. $\text{pathBytes} = \text{uint32BE}(\text{len}(path)) \parallel \text{uint32BE}(path[0]) \parallel \dots$（若 `len(path)` 溢出 `uint32` 返回错误）。
@@ -250,6 +256,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 ---
 
 ## 7. 3-of-3 门限签名协议（`Sign`）
+
+[G-07 §3.4](audit/STAGE1_BATCH3.zh-CN.md) 定义的 v5 路径将两代密钥绑定到 `sign-ctx/v5`。阶段 31–33 的正文前加 `0x05 || SignSuiteID[32]`。先验两方外层，再核对两个帧头，最后解析正文。错配终止，Round 2 记账不回退。签名套件和代次不进入配额键。正式签名标签、黄金向量和切换仍待 G-01。
 
 ### 7.1 输入、入口域校验与消息预处理（`R3-01` 修复）
 - **强制入口前置校验（创建 `SignSession` / 调用 `StartBatch()` 之前，严禁延后到 `Finalize`）**：
@@ -347,6 +355,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 8. Go 纯状态机接口草案（API Draft）
 
+`GetParams` 固定 v1，`GetParamsV2` 提供 v2。`ProfileParams`、`KeyShare`、`ExtendedRecoveryKey` 的 `FormatVersion()`、`KeySuiteID()` 和 `KeyParameterHash()` 返回值副本。v1 的新套件字段为零，v2 的旧字段为零。XK1 的 `Origin()` 为零。原恢复入口固定为 v1。`RecoverRootShareV2` 和 `RecoverDerivedShareV2` 需要经认证的 [RecoveryContextV2](../suite.go)，包括根 rho、来源和预期上下文。
+
 ```go
 package mldsa
 
@@ -373,6 +383,7 @@ var (
 	ErrMissingRootSeed          = errors.New("mldsa: deterministic path derivation requires root seed")
 	ErrEmptyPath                = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow          = errors.New("mldsa: counter or length overflow")
+	ErrSuiteMismatch = errors.New("mldsa: incompatible suite")
 	ErrLeaseLost = errors.New("mldsa: key lease lost or expired")
 	ErrLeaseReleaseFailed = errors.New("mldsa: key lease release failed")
 	ErrExceedsStandardEta       = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")

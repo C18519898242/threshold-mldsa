@@ -82,12 +82,13 @@ type signSession struct {
 	circlPK44 *mldsa44.PublicKey // populated in Pure mode for MLDSA44
 	circlPK65 *mldsa65.PublicKey // populated in Pure mode for MLDSA65*
 
-	sessionID [32]byte
-	msgMode   uint8
-	msg       []byte
-	ctx       []byte
-	mu        [64]byte
-	signCtx   []byte
+	sessionID   [32]byte
+	msgMode     uint8
+	msg         []byte
+	ctx         []byte
+	mu          [64]byte
+	signCtx     []byte
+	frameHeader []byte
 
 	batch      uint32
 	step       batchStep
@@ -119,6 +120,10 @@ type signSession struct {
 // Validates len(ctx) <= 255 (ErrContextTooLong) and non-nil shared guard (ErrMissingGuard)
 // prior to sampling any nonce or emitting Round 1 commitments (R3-01, M1-P2-01).
 func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, guard SessionGuard) (SignSession, error) {
+	return activeProtocol().newPureSignSession(share, sessionID, msg, ctx, guard)
+}
+
+func (v protocol) newPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, guard SessionGuard) (SignSession, error) {
 	if len(ctx) > 255 {
 		return nil, ErrContextTooLong
 	}
@@ -129,7 +134,7 @@ func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, gu
 	if err != nil {
 		return nil, ErrContextTooLong
 	}
-	s, err := newBaseSignSession(share, sessionID, msgModePure, mu, guard)
+	s, err := v.newBaseSignSession(share, sessionID, msgModePure, mu, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -159,15 +164,19 @@ func NewPureSignSession(share *KeyShare, sessionID [32]byte, msg, ctx []byte, gu
 // Validates len(mu) == 64 (ErrInvalidMuLength) and non-nil shared guard (ErrMissingGuard)
 // prior to sampling any nonce or emitting Round 1 commitments.
 func NewExternalMuSignSession(share *KeyShare, sessionID [32]byte, mu []byte, guard SessionGuard) (SignSession, error) {
+	return activeProtocol().newExternalMuSignSession(share, sessionID, mu, guard)
+}
+
+func (v protocol) newExternalMuSignSession(share *KeyShare, sessionID [32]byte, mu []byte, guard SessionGuard) (SignSession, error) {
 	if len(mu) != 64 {
 		return nil, ErrInvalidMuLength
 	}
 	var muArr [64]byte
 	copy(muArr[:], mu)
-	return newBaseSignSession(share, sessionID, msgModeExternalMu, muArr, guard)
+	return v.newBaseSignSession(share, sessionID, msgModeExternalMu, muArr, guard)
 }
 
-func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [64]byte, guard SessionGuard) (*signSession, error) {
+func (v protocol) newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [64]byte, guard SessionGuard) (*signSession, error) {
 	if share == nil || !share.PartyID.Valid() {
 		return nil, fmt.Errorf("%w: nil or invalid KeyShare", ErrInvalidMessage)
 	}
@@ -180,9 +189,10 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 	}
 	sc := params.scheme
 
-	// signCtx = suiteID || keyContext || pathBytes || pkHash || orderedPartyIDs || uint8(msgMode) || mu || sessionID (§2.4)
-	signCtx := make([]byte, 0, len(params.SuiteID)+32+len(pathBytes)+64+3+1+64+32)
-	signCtx = append(signCtx, params.SuiteID[:]...)
+	signCtx, header, err := v.bind(params)
+	if err != nil {
+		return nil, err
+	}
 	signCtx = append(signCtx, share.KeyContext[:]...)
 	signCtx = append(signCtx, pathBytes...)
 	signCtx = append(signCtx, share.PKHash[:]...)
@@ -197,27 +207,28 @@ func newBaseSignSession(share *KeyShare, sessionID [32]byte, msgMode uint8, mu [
 		cTildes[i] = make([]byte, sc.CTildeSize)
 	}
 	return &signSession{
-		share:      share,
-		params:     params,
-		guard:      guard,
-		keyContext: share.KeyContext,
-		pathBytes:  bytes.Clone(pathBytes),
-		matA:       sc.ExpandA(share.Rho),
-		sessionID:  sessionID,
-		msgMode:    msgMode,
-		mu:         mu,
-		signCtx:    signCtx,
-		slots:      make([]slotMask, slotsCount),
-		comW:       make([][3][64]byte, slotsCount),
-		wAgg:       make([]ring.Vec, slotsCount),
-		w0:         make([]ring.IntVec, slotsCount),
-		w1:         make([]ring.Vec, slotsCount),
-		cTilde:     cTildes,
-		cBall:      make([]ring.IntPoly, slotsCount),
-		peerW:      make([][3]ring.Vec, slotsCount),
-		myAccepted: make([]bool, slotsCount),
-		myZ1:       make([]ring.IntVec, slotsCount),
-		myZ2:       make([]ring.IntVec, slotsCount),
+		share:       share,
+		params:      params,
+		guard:       guard,
+		keyContext:  share.KeyContext,
+		pathBytes:   bytes.Clone(pathBytes),
+		matA:        sc.ExpandA(share.Rho),
+		sessionID:   sessionID,
+		msgMode:     msgMode,
+		mu:          mu,
+		signCtx:     signCtx,
+		frameHeader: header,
+		slots:       make([]slotMask, slotsCount),
+		comW:        make([][3][64]byte, slotsCount),
+		wAgg:        make([]ring.Vec, slotsCount),
+		w0:          make([]ring.IntVec, slotsCount),
+		w1:          make([]ring.Vec, slotsCount),
+		cTilde:      cTildes,
+		cBall:       make([]ring.IntPoly, slotsCount),
+		peerW:       make([][3]ring.Vec, slotsCount),
+		myAccepted:  make([]bool, slotsCount),
+		myZ1:        make([]ring.IntVec, slotsCount),
+		myZ2:        make([]ring.IntVec, slotsCount),
 	}, nil
 }
 
@@ -296,7 +307,7 @@ func (s *signSession) comWForSlot(batch, slot uint32, party PartyID, salt, packe
 	hdr[9] = byte(party)
 	shake256Fixed(
 		com[:],
-		[]byte("mldsa-tss/sign-r1/v4"),
+		s.signDomain("sign-r1"),
 		s.signCtx,
 		hdr[:],
 		salt,
@@ -414,7 +425,8 @@ func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 
 	sc := s.params.scheme
 	slotsCount := int(s.params.ParallelSlots)
-	payload := make([]byte, 4+slotsCount*64)
+	size := 4 + slotsCount*64
+	wire, payload := s.payload(size, size)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
 
 	selfIdx := int(s.share.PartyID) - 1
@@ -447,7 +459,7 @@ func (s *signSession) startBatch(r io.Reader) (RoundMessage, error) {
 		SessionID: s.sessionID,
 		From:      s.share.PartyID,
 		Phase:     signRound1CommitW,
-		Payload:   payload,
+		Payload:   wire,
 	}, nil
 }
 
@@ -468,7 +480,7 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	if err := s.checkLeaseLocked(); err != nil {
 		return RoundMessage{}, err
 	}
-	ordered, err := validatePeerMessages(s.sessionID, s.share.PartyID, signRound1CommitW, r1)
+	ordered, err := s.peerBodies(signRound1CommitW, r1)
 	if err != nil {
 		return RoundMessage{}, err
 	}
@@ -491,11 +503,11 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 		}
 	}
 
-	// EchoComHash = SHAKE256("mldsa-tss/sign-echo/v4" || signCtx || uint32BE(b) || Commitments^(1) || Commitments^(2) || Commitments^(3), 64)
+	// Bind the complete ordered commitment set to this signing domain.
 	var batchBE [4]byte
 	binary.BigEndian.PutUint32(batchBE[:], s.batch)
 	parts := make([][]byte, 0, 3+3*slotsCount)
-	parts = append(parts, []byte("mldsa-tss/sign-echo/v4"), s.signCtx, batchBE[:])
+	parts = append(parts, s.signDomain("sign-echo"), s.signCtx, batchBE[:])
 	for pIdx := 0; pIdx < 3; pIdx++ {
 		for m := 0; m < slotsCount; m++ {
 			parts = append(parts, s.comW[m][pIdx][:])
@@ -515,7 +527,8 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 	}
 
 	slotRevealSize := 32 + sc.PackedModQSize
-	payload := make([]byte, 4+64+slotsCount*slotRevealSize)
+	size := 4 + 64 + slotsCount*slotRevealSize
+	wire, payload := s.payload(size, size)
 	binary.BigEndian.PutUint32(payload[0:4], s.batch)
 	copy(payload[4:68], s.echoComHash[:])
 	off := 68
@@ -527,7 +540,7 @@ func (s *signSession) AdvanceRound2(r1 [2]RoundMessage) (RoundMessage, error) {
 		off += sc.PackedModQSize
 	}
 
-	s.opening = RoundMessage{SessionID: s.sessionID, From: s.share.PartyID, Phase: signRound2RevealW, Payload: payload}
+	s.opening = RoundMessage{SessionID: s.sessionID, From: s.share.PartyID, Phase: signRound2RevealW, Payload: wire}
 	s.step = batchR2Opened
 	return s.copyOpeningLocked()
 }
@@ -571,7 +584,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 	if err := s.checkLeaseLocked(); err != nil {
 		return RoundMessage{}, err
 	}
-	ordered, err := validatePeerMessages(s.sessionID, s.share.PartyID, signRound2RevealW, r2)
+	ordered, err := s.peerBodies(signRound2RevealW, r2)
 	if err != nil {
 		return RoundMessage{}, err
 	}
@@ -645,7 +658,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 
 	// Compute exact integer z = y + c*s, evaluate ||z_approx||_{nu,2} <= r, and immediately zeroize y/delta.
 	signR3AcceptedBytes := 1 + (sc.L+sc.K)*ring.N*4
-	payload := make([]byte, 0, 4+slotsCount*signR3AcceptedBytes)
+	wire, payload := s.payload(0, 4+slotsCount*signR3AcceptedBytes)
 	payload = appendUint32BE(payload, s.batch)
 
 	rSqLimit := float64(s.params.R) * float64(s.params.R)
@@ -704,7 +717,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		SessionID: s.sessionID,
 		From:      s.share.PartyID,
 		Phase:     signRound3Respond,
-		Payload:   payload,
+		Payload:   wire[:len(s.frameHeader)+len(payload)],
 	}, nil
 }
 
@@ -869,7 +882,7 @@ func (s *signSession) Finalize(r3 [2]RoundMessage) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("%w: Finalize called in step %d", ErrInvalidMessage, s.step)
 	}
 
-	ordered, err := validatePeerMessages(s.sessionID, s.share.PartyID, signRound3Respond, r3)
+	ordered, err := s.peerBodies(signRound3Respond, r3)
 	if err != nil {
 		return nil, false, err
 	}

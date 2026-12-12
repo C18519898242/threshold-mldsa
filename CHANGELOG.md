@@ -4,6 +4,16 @@
 
 This pre-v1 change breaks source compatibility for external guards and session mocks. Keep the module import path and Go toolchain directive unchanged. Wire phases 31–33, v4 domains, sampler, key bytes and quota identities are unchanged.
 
+### G-07 compatibility preview
+
+The default DKG and signer remain v4. Use `FormatVersion()` to select metadata. `GetParams` and the original recovery functions remain v1-only. `GetParamsV2`, `KeySuiteID()`, `KeyParameterHash()` and authenticated `RecoveryContextV2` support KS2/XK2. Use `RecoverRootShareV2` or `RecoverDerivedShareV2` for the saved counter. Do not convert v1 shares. Children inherit their root format. The v4 signer rejects KS2 with `ErrSuiteMismatch`.
+
+Default activation is deferred to G-01. Then `NewDKGSession` will produce KS2, and signing with either key generation will use the 33-byte v5 prefix on each of phases 31–33. Update all hosts together. Existing quotas and generation high-water marks must survive the switch. The preview tag remains local.
+
+默认仍用 v4。旧钥原样读写，派生保留根格式。按 `FormatVersion()` 选择元数据，v2 使用 `GetParamsV2` 和经过认证的 `RecoveryContextV2`，按原计数恢复。旧恢复入口只处理 v1。默认签名拒绝 KS2。待 G-01 联合切换时，`NewDKGSession` 改为生成 KS2，两代密钥签名的三个阶段均增加 33 字节 v5 帧头。三方同步切换，保留原配额和代次高水位。预发布标签暂留本地。
+
+### Guard migration
+
 1. Implement all five [SessionGuard methods](guard.go). Acquire returns a nonzero, strictly increasing uint64 token per party and key/path, even on reacquisition by the same session ID. Fail on overflow. Check ownership and expiry against storage time under the lock. Repeat the check atomically for each reservation, consumption and release. Bound operation timeouts. Ignoring tokens in a compatibility wrapper is unsafe.
 2. Before switching, drain old signers and send queues. Preserve counters, reservations and consumed batches. Add the durable token high-water mark, owner and deadline without adding the token to unique accounting keys. Reconcile unknown history before resuming. Earlier uncounted openings require separate analysis. Never let older writers operate on the upgraded ledger.
 3. Size the nonrenewable TTL for all batches plus slack per [§2.2](docs/PROTOCOL_SPEC.md#22-state-quota--nonce-safety-boundaries). Bind each send handle to its acquisition token and validate it at admission. NewInMemoryGuard uses ten minutes for demos and loses state on restart.

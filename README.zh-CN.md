@@ -28,7 +28,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
 - **模式 B（`SplitFromSeed(profile, ...)` / `SplitStandardPrivateKey(profile, ...)`）安全边界**：已隔离至 `//go:build mldsa_testing` 编译标签，仅限**功能测试与原生 `circl` 交叉验证**（`-tags mldsa_testing`）。作为防止误用的 API 与格式策略，默认生产构建不导出模式 B 拆片接口，且在加载、签名、派生与导出路径拒绝 `KeyOriginModeBImport` 分片（防止 `origin` 字节被明文篡改仍依赖宿主 AEAD）。将标准私钥均匀拆入 $[-2,2]^3$ 会使**单个参与方**获得显著条件秘密信息（如 ML-DSA-65 约 `992 bit`），**严禁用于导入或迁移真实生产资产私钥**。
 - **硬化路径派生、AEAD 带认证持久化与内存安全**：
   - `DeriveSession` 支持基于 `rootSeed` 确定性派生子密钥，并配合 `RecoverRootShare` / `RecoverDerivedShare` 按持久化计数器恢复；
-  - 宿主**必须**使用**认证加密（AEAD，如 AES-256-GCM / ChaCha20-Poly1305）**持久化保存 `(*KeyShare).MarshalBinary()`（`MLDSAKS1` v1）：`UnmarshalKeyShare` 校验参数边界、规范路径、只读 `Origin()`、模式 B 强制 `ShareCtr == 0`、`KeyContext` / 子 `Rho`、`rootSeed` 重生成一致性、$A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$、`PK` 与 `TR`，而宿主 AEAD 进一步保护对端 `PartyPublicT` 低 13 位、派生子密钥 `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr` 以及无 `rootSeed` 时的 `prfKeyShare`；
+  - 宿主**必须**使用**认证加密（AEAD，如 AES-256-GCM / ChaCha20-Poly1305）**持久化保存 `(*KeyShare).MarshalBinary()`（`MLDSAKS1` v1/v2）：`UnmarshalKeyShare` 校验参数边界、规范路径、只读 `Origin()`、模式 B 强制 `ShareCtr == 0`、`KeyContext` / 子 `Rho`、`rootSeed` 重生成一致性、$A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$、`PK` 与 `TR`，而宿主 AEAD 进一步保护对端 `PartyPublicT` 低 13 位、派生子密钥 `Profile`/`WalletInstanceID`/`ChainCode`/`ShareCtr` 以及无 `rootSeed` 时的 `prfKeyShare`；
   - `v0.5` 起 `KeyShare` 内部持有切片字段，禁止按值浅拷贝（`*share`），需要独立副本时请通过 `MarshalBinary` / `UnmarshalKeyShare`。
 - **`v0.5` Go API 不兼容变更说明** *（同时保持 `ML-DSA-65` 线协议帧与 `MLDSAKS1` v1 持久化编码 100% 向后兼容）*：
   - `KeyShare.PK` 由 `[1952]byte` 改为 `[]byte`，`(*KeyShare).PublicKeyBytes()` 返回 `[]byte`；
@@ -37,6 +37,7 @@ Go 语言的后量子 **3 签 3（3-of-3）门限 ML-DSA-44 与 ML-DSA-65（NIST
 - **同密钥严格串行、非中止遥测与配额屏障（`SessionGuard`）**：
   - 签名构造器全量校验 `KeyShare` 元信息与参数边界，并强制要求共享非空 `SessionGuard`（传入 `nil` 返回 `ErrMissingGuard`）；
   - [Go API v0.6.0 迁移说明](CHANGELOG.md)涵盖破坏性变更。每次租约带独立代次，Round 2 在公开 `w` 前预留会话并消费批次。原租约下通过 `ReplayRound2(batch)` 读取已开启帧副本，终止后通过 `CleanupErr()` 查询释放异常。保持线上 v4。
+  - G-07 已支持两代密钥读取、恢复与派生。默认建钥和签名保持 v4，KS2 暂不能用于默认签名。v5 将与 G-01 一起启用。见[兼容性说明](CHANGELOG.md)。
   - `SuspectEvents()` 对 `z1` 超界或**未中心化余弦相似度** `z2_corr > 0.3`（`int64` 累加转 `float64` 防溢出）触发非中止遥测记录；
   - 提供单进程测试用 `NewInMemoryGuard()`（生产宿主必须在 ACID 数据库中落实租约 TTL 与 `(keyContext, pathBytes, sessionID, batch)` 唯一去重）。
 

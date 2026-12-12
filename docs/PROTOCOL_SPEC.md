@@ -75,7 +75,7 @@ This specification defines a post-quantum **3-of-3** threshold signature protoco
 
 ### 2.4 Transport, Commitment Size & Canonical `suiteID` / `signCtx` Framing
 
-> **Version boundary**. The 59-byte suite below, legacy formats in §§4–6 and current signing frames remain the v0.5 baseline. The [G-07 proposal, §3](audit/STAGE1_BATCH3.md) specifies frozen v1 mappings, v2 for fresh keys and v5 signing domains. The revision includes `u(rootOrigin)` in the `key-ctx/v5` root context input. Children inherit the root identity. These changes are pending. The [acceptance matrix](audit/BATCH3_TEST_PLAN.md) covers quota continuity and mixed-version rejection.
+> **Version boundary**. Default DKG emits KS1 and signing uses the v4 rules below. Both generations can be loaded and recovered per [versioned encodings §3](audit/STAGE1_BATCH3.md). Only tests exercise the new DKG and v5 frames under an isolated identifier. Until coordinated G-01 activation, the default signing constructors reject KS2 with `ErrSuiteMismatch` without downgrade.
 
 - **Transport**: Assumes authenticated, integrity-protected, replay-resistant peer channels (mTLS 1.3 + certificate identity binding in `mpc-node-api`).
 - **Commitment Size**: Every commitment and echo hash uses **`SHAKE256(..., 64)`** (64 bytes / 512 bits).
@@ -194,6 +194,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 4. Key Generation Protocols (`KeyGen`)
 
+The following formulas describe v1. V2 DKG substitutes `KeySuiteID`, changes domains to `/v5` and binds root origin byte 1 between suite and wallet in the root context. KS2 retains `MLDSAKS1` with version 2 and inserts the 32-byte suite and 32-byte parameter hash between origin and party. V2 excludes Mode B. V1 records retain their exact bytes.
+
 ### 4.1 Mode A: Dealerless 3-of-3 DKG (Explicit 4 Phases)
 
 **Inputs**: `profile` (`MLDSA44`, `MLDSA65Default`, or `MLDSA65ExportCompat`), `walletInstanceID`, ordered `partyIDs = [1, 2, 3]`, `sessionID` (32B), party index $i \in \{1, 2, 3\}$, and optional `rootSeed^{(i)}` (32B).
@@ -258,6 +260,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ## 5. Private Key Export & Native `circl` Cross-Verification
 
+Combine only matching generations and origins. XK1 places the profile directly after its magic. XK2 uses `MLDSAXK2 || profile || origin || KeySuiteID || KeyParameterHash` followed by the same body layout from `KeyContext` onward. V2 uses `export-K/v5`. Hosts authenticate the whole record and expected identity for both generations.
+
 1. Gather $(s_1^{(i)}, s_2^{(i)}, K^{(i)})$, validate public-context consistency (including canonical `PathBytes`, `PK == Pack(rho, t1)`, `TR == SHAKE256(PK, 64) == PKHash`, root `keyContext` or child `rho_path` derivation), sum over $\mathbb{Z}$ ($s_1 = \sum s_1^{(i)}, s_2 = \sum s_2^{(i)}$), verify per-party $|s^{(i)}|_\infty \le \eta_{\text{share}}$, $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$, and $\text{Power2Round}(\sum T^{(i)}) == (t_1, t_0)$, and synthesize/restore the 32B FIPS 204 `K` field:
    - **Mode A (`KeyOriginModeADKG` / `KeyOriginModeADerive`)**:
      $$K = \text{SHAKE256}\big(\text{"mldsa-tss/export-K/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel K^{(1)} \parallel K^{(2)} \parallel K^{(3)},\; 32\big)$$
@@ -270,6 +274,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 ---
 
 ## 6. Distributed Hardened Path Derivation (`chainPath`) & Mnemonic Backup
+
+Children inherit format, suite and `KeyContext` from the root. V1 retains the domains below. V2 uses `/v5` for `hd-*` and `share`. Restore at the saved counter and check the local public T without rescreening. Child blobs lack the root rho. Independent v2 recovery requires trusted root metadata.
 
 Given a root `KeyShare` and `path []uint32`:
 0. **Empty Path & Root Seed Check**: If `len(path) == 0`, return **`ErrEmptyPath`** immediately (preventing collision with the root key's `pathBytes = uint32BE(0)` quota key). If `share.rootSeed` is absent, return **`ErrMissingRootSeed`** immediately (NEVER substitute an all-zero seed; root signing remains unaffected).
@@ -288,6 +294,8 @@ Given a root `KeyShare` and `path []uint32`:
 ---
 
 ## 7. 3-of-3 Threshold Signing (`Sign`)
+
+The [G-07 §3.4](audit/STAGE1_BATCH3.md) v5 path binds both generations to `sign-ctx/v5`. Prefix phase 31–33 bodies with `0x05 || SignSuiteID[32]`. Validate both envelopes, then both headers, then bodies. A mismatch terminates without refund. Neither signing suite nor lease generation enters the quota key. Final sampler identity, signing vectors and activation await G-01.
 
 ### 7.1 Inputs, Pre-Protocol Domain Checks & Message Representative (`R3-01` Fix)
 - **Mandatory Pre-Protocol Validation (Before `StartBatch()` / Nonce Sampling)**:
@@ -408,6 +416,8 @@ To resolve `R2-02` cleanly without false finite-precision claims, the specificat
 
 ## 8. Go Pure State-Machine API Draft
 
+`GetParams` stays on v1 and `GetParamsV2` exposes v2. `ProfileParams`, `KeyShare` and `ExtendedRecoveryKey` return copies via `FormatVersion()`, `KeySuiteID()` and `KeyParameterHash()`. V1 returns zero v2 identifiers and v2 clears legacy fields. XK1 reports zero `Origin()`. Legacy recovery remains v1-only. `RecoverRootShareV2` and `RecoverDerivedShareV2` require an authenticated [RecoveryContextV2](../suite.go) including root rho, origin and expected context.
+
 ```go
 package mldsa
 
@@ -434,6 +444,7 @@ var (
 	ErrMissingRootSeed           = errors.New("mldsa: deterministic path derivation requires root seed")
 	ErrEmptyPath                 = errors.New("mldsa: derivation path must not be empty")
 	ErrCounterOverflow           = errors.New("mldsa: counter or length overflow")
+	ErrSuiteMismatch = errors.New("mldsa: incompatible suite")
 	ErrLeaseLost = errors.New("mldsa: key lease lost or expired")
 	ErrLeaseReleaseFailed = errors.New("mldsa: key lease release failed")
 	ErrExceedsStandardEta        = errors.New("mldsa: summed share exceeds standard FIPS 204 eta")

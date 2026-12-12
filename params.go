@@ -1,9 +1,6 @@
 package mldsa
 
 import (
-	"crypto/sha3"
-	"encoding/binary"
-
 	"github.com/C18519898242/threshold-mldsa/internal/fips204"
 )
 
@@ -15,11 +12,6 @@ const (
 	MLDSA65ExportCompat                    // profileID=2: explicit opt-in reduced-lattice-strength profile (eta_share=1, B_max=405, nu=6, r=470000, r'=470115, K=10, MaxBatches=16) trading security margin for standard 4032B FIPS 204 export compatibility
 	MLDSA44                                // profileID=3: primary ML-DSA-44 profile (eta_share=2, B_max=580, nu=2, r=305000, r'=305192, K=32, MaxBatches=32)
 	MLDSA87                                // Returns ErrUnsupportedParameterSet in v0.5
-)
-
-const (
-	protocolVersionTag = "mldsa-tss/v4"
-	samplerTag         = "drop2-f64-v1"
 )
 
 // ProfileParams holds canonical protocol parameters, bounds, and golden domain tags.
@@ -46,45 +38,74 @@ type ProfileParams struct {
 	ParameterHash   [32]byte
 	SuiteID         [59]byte
 	scheme          fips204.Scheme
+	key             keySuite
 }
 
-func computeParameterAndSuiteID(p ProfileParams) ProfileParams {
-	var preimage [41]byte
-	preimage[0] = p.ProfileID
-	binary.BigEndian.PutUint32(preimage[1:5], p.K)
-	binary.BigEndian.PutUint32(preimage[5:9], p.L)
-	binary.BigEndian.PutUint32(preimage[9:13], p.EtaShare)
-	binary.BigEndian.PutUint32(preimage[13:17], p.BMax)
-	binary.BigEndian.PutUint32(preimage[17:21], p.Nu)
-	binary.BigEndian.PutUint32(preimage[21:25], p.R)
-	binary.BigEndian.PutUint32(preimage[25:29], p.RPrime)
-	binary.BigEndian.PutUint32(preimage[29:33], p.ParallelSlots)
-	binary.BigEndian.PutUint32(preimage[33:37], p.MaxBatches)
-	binary.BigEndian.PutUint32(preimage[37:41], p.Log2QSign)
+// Frozen byte constants from LEGACY_V1_VECTORS.json. Never derive a
+// persisted v1 identity from the current signing algorithm.
+func legacyIdentity(profile Profile) ([32]byte, [59]byte) {
+	switch profile {
+	case MLDSA65Default:
+		return [32]byte{
+				0x57, 0x2f, 0xe8, 0xb3, 0xeb, 0xc1, 0x37, 0x52,
+				0xcd, 0x8c, 0x07, 0x32, 0x9d, 0x39, 0x45, 0xd7,
+				0xdc, 0xc2, 0x18, 0x75, 0x44, 0x08, 0x8f, 0x51,
+				0x14, 0xb7, 0x74, 0x07, 0x19, 0x8a, 0x6b, 0x54,
+			}, [59]byte{
+				0x0c, 0x6d, 0x6c, 0x64, 0x73, 0x61, 0x2d, 0x74,
+				0x73, 0x73, 0x2f, 0x76, 0x34, 0x01, 0x0c, 0x64,
+				0x72, 0x6f, 0x70, 0x32, 0x2d, 0x66, 0x36, 0x34,
+				0x2d, 0x76, 0x31, 0x57, 0x2f, 0xe8, 0xb3, 0xeb,
+				0xc1, 0x37, 0x52, 0xcd, 0x8c, 0x07, 0x32, 0x9d,
+				0x39, 0x45, 0xd7, 0xdc, 0xc2, 0x18, 0x75, 0x44,
+				0x08, 0x8f, 0x51, 0x14, 0xb7, 0x74, 0x07, 0x19,
+				0x8a, 0x6b, 0x54,
+			}
+	case MLDSA65ExportCompat:
+		return [32]byte{
+				0x02, 0x1b, 0xba, 0xea, 0xfd, 0xbc, 0xd2, 0xcb,
+				0xdf, 0x99, 0x73, 0x53, 0xd7, 0x18, 0x79, 0xae,
+				0x1a, 0xf1, 0x0e, 0x78, 0x13, 0x24, 0x56, 0xe4,
+				0xed, 0x0d, 0xdb, 0x80, 0xa0, 0x67, 0xbe, 0x0e,
+			}, [59]byte{
+				0x0c, 0x6d, 0x6c, 0x64, 0x73, 0x61, 0x2d, 0x74,
+				0x73, 0x73, 0x2f, 0x76, 0x34, 0x02, 0x0c, 0x64,
+				0x72, 0x6f, 0x70, 0x32, 0x2d, 0x66, 0x36, 0x34,
+				0x2d, 0x76, 0x31, 0x02, 0x1b, 0xba, 0xea, 0xfd,
+				0xbc, 0xd2, 0xcb, 0xdf, 0x99, 0x73, 0x53, 0xd7,
+				0x18, 0x79, 0xae, 0x1a, 0xf1, 0x0e, 0x78, 0x13,
+				0x24, 0x56, 0xe4, 0xed, 0x0d, 0xdb, 0x80, 0xa0,
+				0x67, 0xbe, 0x0e,
+			}
+	case MLDSA44:
+		return [32]byte{
+				0xb3, 0x35, 0x77, 0x3f, 0x5f, 0xe5, 0xd6, 0xe7,
+				0x2b, 0x8b, 0x56, 0x77, 0x3d, 0x38, 0x08, 0xdb,
+				0x51, 0x63, 0xc7, 0xd0, 0x47, 0x0e, 0xdd, 0xa9,
+				0xaa, 0xf0, 0x4d, 0xfa, 0xe7, 0xfd, 0xdf, 0x7f,
+			}, [59]byte{
+				0x0c, 0x6d, 0x6c, 0x64, 0x73, 0x61, 0x2d, 0x74,
+				0x73, 0x73, 0x2f, 0x76, 0x34, 0x03, 0x0c, 0x64,
+				0x72, 0x6f, 0x70, 0x32, 0x2d, 0x66, 0x36, 0x34,
+				0x2d, 0x76, 0x31, 0xb3, 0x35, 0x77, 0x3f, 0x5f,
+				0xe5, 0xd6, 0xe7, 0x2b, 0x8b, 0x56, 0x77, 0x3d,
+				0x38, 0x08, 0xdb, 0x51, 0x63, 0xc7, 0xd0, 0x47,
+				0x0e, 0xdd, 0xa9, 0xaa, 0xf0, 0x4d, 0xfa, 0xe7,
+				0xfd, 0xdf, 0x7f,
+			}
+	default:
+		panic("unregistered legacy profile")
+	}
+}
 
-	xof := sha3.NewSHAKE256()
-	_, _ = xof.Write(preimage[:])
-	_, _ = xof.Read(p.ParameterHash[:])
-
-	// suiteID = uint8(len(ver)) || "mldsa-tss/v4" || uint8(profileID) || uint8(len(samp)) || "drop2-f64-v1" || parameterHash
-	// len = 1 + 12 + 1 + 1 + 12 + 32 = 59 bytes.
-	off := 0
-	p.SuiteID[off] = uint8(len(protocolVersionTag))
-	off++
-	copy(p.SuiteID[off:], protocolVersionTag)
-	off += len(protocolVersionTag)
-	p.SuiteID[off] = p.ProfileID
-	off++
-	p.SuiteID[off] = uint8(len(samplerTag))
-	off++
-	copy(p.SuiteID[off:], samplerTag)
-	off += len(samplerTag)
-	copy(p.SuiteID[off:], p.ParameterHash[:])
+func legacyParams(p ProfileParams) ProfileParams {
+	p.ParameterHash, p.SuiteID = legacyIdentity(p.Profile)
+	p.key = keySuite{format: KeyFormatV1}
 	return p
 }
 
 var (
-	paramsDefault = computeParameterAndSuiteID(ProfileParams{
+	paramsDefault = legacyParams(ProfileParams{
 		Profile:         MLDSA65Default,
 		ProfileID:       1,
 		K:               6,
@@ -107,7 +128,7 @@ var (
 		scheme:          fips204.MLDSA65(),
 	})
 
-	paramsExportCompat = computeParameterAndSuiteID(ProfileParams{
+	paramsExportCompat = legacyParams(ProfileParams{
 		Profile:         MLDSA65ExportCompat,
 		ProfileID:       2,
 		K:               6,
@@ -130,7 +151,7 @@ var (
 		scheme:          fips204.MLDSA65(),
 	})
 
-	paramsMLDSA44 = computeParameterAndSuiteID(ProfileParams{
+	paramsMLDSA44 = legacyParams(ProfileParams{
 		Profile:         MLDSA44,
 		ProfileID:       3,
 		K:               4,
@@ -154,7 +175,7 @@ var (
 	})
 )
 
-// GetParams returns the canonical parameters for supported profiles, or ErrUnsupportedParameterSet.
+// GetParams returns the frozen v1 parameters for supported profiles, or ErrUnsupportedParameterSet.
 func GetParams(p Profile) (ProfileParams, error) {
 	switch p {
 	case MLDSA65Default:

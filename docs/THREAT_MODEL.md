@@ -35,11 +35,11 @@ Commitments and echoes do not supply reliable broadcast or transferable message 
 
 ## 4. Persistence and recovery
 
-The host MUST protect the complete serialized `KeyShare` (`MLDSAKS1` v1) and `ExtendedRecoveryKey` (`MLDSAXK1`) with AEAD. Bind the ciphertext to the intended tenant/wallet, party, key record and format through authenticated context. Manage authentication keys and nonces outside this library. A recovery key contains the complete private key, not one threshold share.
+The host MUST protect the complete serialized `KeyShare` (`MLDSAKS1` v1/v2) and `ExtendedRecoveryKey` (`MLDSAXK1` / `MLDSAXK2`) with AEAD. Bind the ciphertext to the intended tenant/wallet, party, key record and format through authenticated context. Manage authentication keys and nonces outside this library. A recovery key contains the complete private key, not one threshold share.
 
 Local algebraic validation does not authenticate every persisted field. It cannot replace AEAD, including for peers' low public-`T` bits and metadata not determined by the local share. AEAD does not prevent restoration of an older valid ciphertext, quota database, backup or VM snapshot. ACID transactions alone also do not resist rollback of the whole database; the host must supply a recovery/anti-rollback trust anchor and preserve monotonic consumption records across restores and clones.
 
-In the current format, `SuiteID` and `ParameterHash` are reconstructed from the profile rather than stored in v1 bytes. A root `KeyShare` can validate `KeyContext` using its wallet, rho and chain code. A derived-child `KeyShare` stores child rho instead of root rho, so it cannot independently recompute the inherited `KeyContext` from the blob; loading checks `computeDerivedRho(keyContext, pathBytes) == rho`, a relation that does not itself authenticate `SuiteID` or `Profile`. `MLDSAXK1` lacks wallet and chain-code inputs, so its root `KeyContext` cannot be independently recomputed from that blob alone. Its child-rho and key algebra checks are narrower. New suite formats must explicitly identify the suite; legacy reads must freeze the old mapping. See `G-07` in the scope document.
+V1 uses a frozen profile mapping. V2 checks explicit suite and parameter hashes and binds root origin. Children can check the inherited context, path and child rho relation but lack the root rho. Neither recovery format contains wallet and chain code or authenticates root context and K independently. Hosts must bind tenant, wallet, record type and ID, format, profile, origin, party, suite, context and path from a trusted index to AEAD. Never negotiate generation, signing suite or path counters from unauthenticated inputs.
 
 ## 5. Quota, replay and leases
 

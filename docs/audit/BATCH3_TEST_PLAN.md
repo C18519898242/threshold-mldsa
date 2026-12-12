@@ -2,7 +2,7 @@
 
 **English** | [简体中文](BATCH3_TEST_PLAN.zh-CN.md) · [Design](STAGE1_BATCH3.md) · [Evidence ledger](../AUDIT_SCOPE.md)
 
-2026-12-12 · Baseline `4154e3e` · **30 planned cases**. See §5 for G-04/G-05 library regressions. Host evidence, independent confirmation and G-07 remain pending.
+2026-12-12 · Baseline `4154e3e` · **30 planned cases**. G-04/G-05 library review passed. See §§4–5 for G-07 compatibility regressions. Host evidence and activation remain pending.
 
 ## 1. Harness and evaluation
 
@@ -41,7 +41,7 @@
 
 ## 4. G-07 · Formats, recovery and upgrades
 
-Before implementation obtain synthetic fixtures from an isolated copy of `27d0057`. For each profile save at least three seeded root shares, three child shares, root and child `MLDSAXK1` records and a valid seedless root case. Use designated public test materials. Never use real wallet records or live backups. Record the source revision, toolchain, profile, path, party, counters, expected public key, context, lengths and SHA-256 in a manifest. Supply frozen files as read-only inputs. The new encoder cannot produce its own expected bytes.
+Commit `3b5f096` froze [27 public synthetic fixtures](../../testdata/legacy_v1/manifest.json) at `bba2c99` before format changes. Each profile has three seeded roots, three children, one seedless root and root/child XK1. The manifest records toolchain, inputs, path, party, counters, context, public-key digest, length and SHA-256. Reproduce only on a clean source checkout by copying the generator and overlay into the same path and running `go test -overlay=testdata/legacy_v1/overlay.json -run '^TestFreezeV1$' .`. The generator refuses overwrites. Ordinary tests read only.
 
 | ID | Stimulus | Required observation |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ Before implementation obtain synthetic fixtures from an isolated copy of `27d005
 ## 5. Test locations and acceptance criteria
 
 1. [guard_test.go](../../guard_test.go) covers generations, controlled time, contention and quota. [sign_test.go](../../sign_test.go) checks Round 2 exhaustion and identity snapshots. [sign_guard_test.go](../../sign_guard_test.go) covers three-profile fault injection, replay, cleanup, root and child signing in both modes and the 32-batch TTL.
-2. [fuzz_test.go](../../fuzz_test.go) acquires a fresh token in a separate ledger for `cloneSignSessionForFuzz` and reconstructs prior and current charges by step. Cloning is test-only. G-07 still requires frame and seed migration and format/recovery tests in [dkg_derive_test.go](../../dkg_derive_test.go).
+2. [fuzz_test.go](../../fuzz_test.go) acquires a fresh token and reconstructs charges for test clones. Both parsers have v2 seeds. [key_suite_test.go](../../key_suite_test.go) covers library aspects of G07-01 through 07. [sign_suite_test.go](../../sign_suite_test.go) uses test-only signing IDs for G07-08 through 10 and 12. Repeat on final sampler activation. G07-11 requires host integration.
 
    **Required `FuzzSignStateMachine` invariant (G04-02)**. Immediately after every successful `AdvanceRound2` returning `w`, inspect that party's test guard before the next event. Require committed `B = (kc, pathBytes, sid, batch)`, an existing `S`, and a consumption commit for this call preceding frame return. Include subsequent aborts, retries and fresh sessions. Aggregate counts alone are insufficient. Observe actual guard commits and never backfill records in the assertion.
 3. Follow [ledger §5](../AUDIT_SCOPE.md#5-reproduction-commands-and-missing-targets) on isolated Linux for formatting, vet and full race runs of both builds, five fuzz smoke targets and benchmark smoke. Host persistence, outbound isolation and rollback protection require additional host evidence for G04-08, G05-02, G05-04, G05-06, G05-08, G07-03, G07-04, G07-10 and G07-11.

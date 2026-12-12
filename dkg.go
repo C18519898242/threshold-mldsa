@@ -63,7 +63,11 @@ type dkgSession struct {
 // NewDKGSession initializes an explicit 4-phase Mode A DKG state machine for one party (§4.1).
 // Pass nil rootSeed for non-mnemonic random generation, or a 32-byte rootSeed to enable deterministic derivation and recovery.
 func NewDKGSession(profile Profile, walletInstanceID []byte, sessionID [32]byte, partyID PartyID, rootSeed []byte) (DKGSession, error) {
-	params, err := GetParams(profile)
+	return newDKGSession(activeProtocol().keyFormat(), profile, walletInstanceID, sessionID, partyID, rootSeed)
+}
+
+func newDKGSession(format uint8, profile Profile, walletInstanceID []byte, sessionID [32]byte, partyID PartyID, rootSeed []byte) (DKGSession, error) {
+	params, err := paramsForFormat(profile, format)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +120,8 @@ func (s *dkgSession) comSeed(party PartyID, salt, rho, cc []byte) (com [64]byte)
 	pByte := [1]byte{byte(party)}
 	shake256Fixed(
 		com[:],
-		[]byte("mldsa-tss/dkg-p1/v4"),
-		s.params.SuiteID[:],
+		s.params.keyDomain("dkg-p1"),
+		s.params.keyID(),
 		s.walletPrefixed,
 		s.sessionID[:],
 		pByte[:],
@@ -132,7 +136,7 @@ func (s *dkgSession) comTForParty(party PartyID, salt, packedT []byte) (com [64]
 	pByte := [1]byte{byte(party)}
 	shake256Fixed(
 		com[:],
-		[]byte("mldsa-tss/dkg-p3/v4"),
+		s.params.keyDomain("dkg-p3"),
 		s.keyContext[:],
 		s.sessionID[:],
 		pByte[:],
@@ -197,8 +201,8 @@ func (s *dkgSession) Phase2RevealSeeds(p1 [2]RoundMessage) (RoundMessage, error)
 
 	shake256Fixed(
 		s.echoSeedComHash[:],
-		[]byte("mldsa-tss/dkg-echo1/v4"),
-		s.params.SuiteID[:],
+		s.params.keyDomain("dkg-echo1"),
+		s.params.keyID(),
 		s.walletPrefixed,
 		s.sessionID[:],
 		s.comSeeds[0][:],
@@ -260,17 +264,13 @@ func (s *dkgSession) Phase3CommitT(p2 [2]RoundMessage) (RoundMessage, error) {
 	}
 
 	// Lock keyContext before sampling bounded shares (F-01 fix).
-	shake256Fixed(s.rho[:], []byte("mldsa-tss/rho/v4"), rhos[0][:], rhos[1][:], rhos[2][:])
-	shake256Fixed(s.chainCode[:], []byte("mldsa-tss/cc/v4"), ccs[0][:], ccs[1][:], ccs[2][:])
-	shake256Fixed(
-		s.keyContext[:],
-		[]byte("mldsa-tss/key-ctx/v4"),
-		s.params.SuiteID[:],
-		s.walletPrefixed,
-		orderedPartyIDsBytes,
-		s.rho[:],
-		s.chainCode[:],
-	)
+	shake256Fixed(s.rho[:], s.params.keyDomain("rho"), rhos[0][:], rhos[1][:], rhos[2][:])
+	shake256Fixed(s.chainCode[:], s.params.keyDomain("cc"), ccs[0][:], ccs[1][:], ccs[2][:])
+	s.keyContext, err = s.params.rootContext(KeyOriginModeADKG, s.walletID, s.rho, s.chainCode)
+	if err != nil {
+		s.abort()
+		return RoundMessage{}, err
+	}
 
 	if err := s.sampleRootShare(); err != nil {
 		s.abort()
@@ -320,7 +320,7 @@ func (s *dkgSession) sampleRootShare() error {
 		}
 
 		xof := sha3.NewSHAKE256()
-		_, _ = xof.Write([]byte("mldsa-tss/share/v4"))
+		_, _ = xof.Write(s.params.keyDomain("share"))
 		_, _ = xof.Write(seedMat)
 		clear(rnd[:])
 		_, _ = xof.Write(pByte[:])
@@ -373,7 +373,7 @@ func (s *dkgSession) Phase4RevealT(p3 [2]RoundMessage) (RoundMessage, error) {
 
 	shake256Fixed(
 		s.echoTCom[:],
-		[]byte("mldsa-tss/dkg-echo3/v4"),
+		s.params.keyDomain("dkg-echo3"),
 		s.keyContext[:],
 		s.sessionID[:],
 		s.comT[0][:],
@@ -526,6 +526,7 @@ func buildKeyShare(
 	shake256Fixed(tr[:], pk)
 
 	ks := &KeyShare{
+		key:              params.key,
 		s1Share:          ring.CloneIntVec(s1),
 		s2Share:          ring.CloneIntVec(s2),
 		prfKeyShare:      prfKey,
@@ -556,7 +557,7 @@ func buildKeyShare(
 	return ks, nil
 }
 
-// RecoverRootShare deterministically recovers a root KeyShare directly from the persisted ShareCtr (rootCtr)
+// RecoverRootShare deterministically recovers a v1 share. It restores a root KeyShare directly from the persisted ShareCtr (rootCtr)
 // without relying on re-running float64 FFT screening near boundary (§3.3 Recovery Invariant),
 // verifying A*s1 + s2 == partyPublicT[partyID-1] mod q.
 func RecoverRootShare(
@@ -574,18 +575,29 @@ func RecoverRootShare(
 	if err != nil {
 		return nil, err
 	}
-	sc := params.scheme
-	if !partyID.Valid() {
-		return nil, fmt.Errorf("%w: invalid partyID %d", ErrInvalidMessage, partyID)
-	}
-	if len(partyPublicT[int(partyID)-1]) != sc.K {
-		return nil, fmt.Errorf("%w: partyPublicT length mismatch for profile", ErrInvalidMessage)
-	}
-	keyContext, err := computeKeyContext(params.SuiteID, walletInstanceID, rho, chainCode)
+	keyContext, err := params.rootContext(KeyOriginModeADKG, walletInstanceID, rho, chainCode)
 	if err != nil {
 		return nil, err
 	}
+	return recoverRootShare(params, walletInstanceID, partyID, rootSeed, rootCtr, rho, chainCode, keyContext, partyPublicT)
+}
 
+// RecoverRootShareV2 restores a KS2 root at the authenticated counter, with no v1 fallback.
+func RecoverRootShareV2(meta RecoveryContextV2, partyID PartyID, rootSeed [32]byte, rootCtr uint32, partyPublicT [3]ring.Vec) (*KeyShare, error) {
+	defer clear(rootSeed[:])
+	p, err := meta.params()
+	if err != nil {
+		return nil, err
+	}
+	return recoverRootShare(p, meta.WalletInstanceID, partyID, rootSeed, rootCtr, meta.RootRho, meta.ChainCode, meta.KeyContext, partyPublicT)
+}
+
+func recoverRootShare(params ProfileParams, walletInstanceID []byte, partyID PartyID, rootSeed [32]byte, rootCtr uint32, rho, chainCode, keyContext [32]byte, partyPublicT [3]ring.Vec) (*KeyShare, error) {
+	defer clear(rootSeed[:])
+	sc := params.scheme
+	if !partyID.Valid() || len(partyPublicT[int(partyID)-1]) != sc.K {
+		return nil, ErrInvalidMessage
+	}
 	s1, s2, prfKey, err := regenerateRootShareFromSeed(params, partyID, keyContext, rootSeed, rootCtr)
 	defer func() {
 		ring.ZeroizeIntVec(s1)

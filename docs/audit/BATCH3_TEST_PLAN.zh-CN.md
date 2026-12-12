@@ -2,7 +2,7 @@
 
 [English](BATCH3_TEST_PLAN.md) | **简体中文** · [详细设计](STAGE1_BATCH3.zh-CN.md) · [证据台账](../AUDIT_SCOPE.zh-CN.md)
 
-2026-12-12 · 基线 `4154e3e` · **30 项验收计划**。G-04/G-05 的库内回归见 §5。宿主证据、独立确认及 G-07 仍待完成。
+2026-12-12 · 基线 `4154e3e` · **30 项验收计划**。G-04/G-05 库内复核通过，G-07 兼容性回归见 §4–5，宿主联验与正式切换待完成。
 
 ## 1. 测试环境与判定方法
 
@@ -41,7 +41,7 @@
 
 ## 4. G-07 · 格式、恢复与升级
 
-实现前从 `27d0057` 的隔离副本取得合成测试样本。每个 profile 至少保存三方带种子根分片、三方子分片、根和子 `MLDSAXK1`，另覆盖合法无种子根。用公开指定的测试材料，禁止使用真实钱包或线上备份。清单记录源提交、工具链、配置、路径、参与方、计数器、期望公钥、上下文、字节长度及 SHA-256。新实现只能读冻结样本，不得用自己的编码器重建期望值。
+`3b5f096` 在改格式之前冻结了来自 `bba2c99` 的 [27 份公开合成样本](../../testdata/legacy_v1/manifest.json)。每档含三方带种子根、三方子分片、无种子根及根和子 XK1。清单记录工具链、公开输入、路径、参与方、计数器、上下文、公钥摘要、长度和 SHA-256。只在干净的原版本检出中复制生成器和 overlay，执行 `go test -overlay=testdata/legacy_v1/overlay.json -run '^TestFreezeV1$' .`。生成器拒绝覆盖文件，正常测试只读。
 
 | 编号 | 输入与操作 | 必须观察到的结果 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@
 ## 5. 测试落点与放行条件
 
 1. [guard_test.go](../../guard_test.go) 覆盖代次、可控时钟、并发与配额。[sign_test.go](../../sign_test.go) 在 Round 2 检查耗尽并验证身份快照。[sign_guard_test.go](../../sign_guard_test.go) 覆盖三档故障注入、重传、清理、根与子路径双模式签名和 32 批 TTL。
-2. [fuzz_test.go](../../fuzz_test.go) 的 `cloneSignSessionForFuzz` 在独立账本领取新 token，按步骤重建先前和本批消费。仅测试允许克隆。G-07 切换时再迁移帧偏移、种子及 [dkg_derive_test.go](../../dkg_derive_test.go) 的格式与恢复用例。
+2. [fuzz_test.go](../../fuzz_test.go) 为克隆测试会话重新领取代次并重建消费，两个解析目标均有 v2 种子。[key_suite_test.go](../../key_suite_test.go) 覆盖 G07-01 至 07 的库内部分。[sign_suite_test.go](../../sign_suite_test.go) 使用测试专用签名 ID 验证 G07-08 至 10 及 12，正式采样器启用时必须重跑。G07-11 属宿主联验。
 
    **`FuzzSignStateMachine` 必检不变量（G04-02）**　每次 `AdvanceRound2` 成功返回 `w`，在处理下一事件前立即查询同方测试 guard。要求精确的 `B = (kc, pathBytes, sid, batch)` 已提交且对应 `S` 存在，当前调用的消费提交先于帧返回。覆盖后续中止、重试和新会话，不能仅比较总计数。记录按守卫实际提交事件生成，断言不得自行补写。
 3. 按[台账 §5](../AUDIT_SCOPE.zh-CN.md#5-复现命令与缺失目标)在隔离 Linux 环境跑格式化、双构建 vet 与全量 race、五个 fuzz 冒烟和 benchmark。CI 的 Go 测试不能证明宿主持久化、发送隔离或防回滚，需为 G04-08、G05-02、G05-04、G05-06、G05-08、G07-03、G07-04、G07-10、G07-11 另附相应的宿主证据。
