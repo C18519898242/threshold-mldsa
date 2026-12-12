@@ -1,0 +1,412 @@
+{
+  "files": [
+    {
+      "File": "p1-root-ks1.bin",
+      "Profile": 1,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "0fff08875872a031f26c3923daee1e36e9cd080447dc793681e36f10cf92d153",
+      "Length": 23459,
+      "SHA256": "fcb9465b335d4c9923586b48bb3ee021237443e7dd809cf0550035e720b086ef"
+    },
+    {
+      "File": "p1-root-ks2.bin",
+      "Profile": 1,
+      "Party": 2,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "0fff08875872a031f26c3923daee1e36e9cd080447dc793681e36f10cf92d153",
+      "Length": 23459,
+      "SHA256": "fe69217536f75de9df71eb2452f512ff42d55a778fe4f6dd1f99c8656845f083"
+    },
+    {
+      "File": "p1-root-ks3.bin",
+      "Profile": 1,
+      "Party": 3,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "0fff08875872a031f26c3923daee1e36e9cd080447dc793681e36f10cf92d153",
+      "Length": 23459,
+      "SHA256": "dc72a7f4f9e9f956f9aa259577380ad2dd13932df4585168f21b95211391e9f7"
+    },
+    {
+      "File": "p1-root-xk.bin",
+      "Profile": 1,
+      "Party": 0,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "0fff08875872a031f26c3923daee1e36e9cd080447dc793681e36f10cf92d153",
+      "Length": 6065,
+      "SHA256": "feb0cf78c2ef989d3c613c814a47c361b8ab752d348cebf943560d9aa4f8e0c8"
+    },
+    {
+      "File": "p1-root-seedless.bin",
+      "Profile": 1,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "0fff08875872a031f26c3923daee1e36e9cd080447dc793681e36f10cf92d153",
+      "Length": 23427,
+      "SHA256": "b9f4c111bc0ac7d30565fc8cd44c3c67e2b48af3f56280bce1b1e3627464f16e"
+    },
+    {
+      "File": "p1-child-ks1.bin",
+      "Profile": 1,
+      "Party": 1,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "e4ba4760fbb7a69f90e5ef1696ad98400768730f4a17acb595467486472c5546",
+      "Length": 23435,
+      "SHA256": "d3c2ec33626701de777229755ae1b816539e9f07e34d2d43fdcaf6ff8b4402ff"
+    },
+    {
+      "File": "p1-child-ks2.bin",
+      "Profile": 1,
+      "Party": 2,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "e4ba4760fbb7a69f90e5ef1696ad98400768730f4a17acb595467486472c5546",
+      "Length": 23435,
+      "SHA256": "6414eac1114e9dbac2dd6e6ceb7277b57a5db9782562b28a3d6c32d0a7a0e767"
+    },
+    {
+      "File": "p1-child-ks3.bin",
+      "Profile": 1,
+      "Party": 3,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "e4ba4760fbb7a69f90e5ef1696ad98400768730f4a17acb595467486472c5546",
+      "Length": 23435,
+      "SHA256": "4566da601f273f584c393b91109f7d889a21e8f1d3548d991e907934f22b586c"
+    },
+    {
+      "File": "p1-child-xk.bin",
+      "Profile": 1,
+      "Party": 0,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "504f8833204572b9c8cea86dc7d3fb0c005342fc547149072abe04550cfe1067",
+      "PublicKeySHA256": "e4ba4760fbb7a69f90e5ef1696ad98400768730f4a17acb595467486472c5546",
+      "Length": 6073,
+      "SHA256": "022464aa8e7133a545432af6795b09a2e53785dce219265e5fdc7f6569e0368c"
+    },
+    {
+      "File": "p2-root-ks1.bin",
+      "Profile": 2,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "f948a54f07bcdc332451cea1a95cde7b2aee06a325dfbb5ba0dd088b3ca9cb84",
+      "Length": 23459,
+      "SHA256": "814ef527b445ea00f25300309a76b563d58561f637a8ccdf5ade0eb33510b0b9"
+    },
+    {
+      "File": "p2-root-ks2.bin",
+      "Profile": 2,
+      "Party": 2,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "f948a54f07bcdc332451cea1a95cde7b2aee06a325dfbb5ba0dd088b3ca9cb84",
+      "Length": 23459,
+      "SHA256": "0ac592b5ce734d9814e62b737d715b651cb077ae81fceb9b97d411c464d59f40"
+    },
+    {
+      "File": "p2-root-ks3.bin",
+      "Profile": 2,
+      "Party": 3,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "f948a54f07bcdc332451cea1a95cde7b2aee06a325dfbb5ba0dd088b3ca9cb84",
+      "Length": 23459,
+      "SHA256": "5bc88ad2546207ff833332c4822bbfa26dbef386635edb11dd5616707077555b"
+    },
+    {
+      "File": "p2-root-xk.bin",
+      "Profile": 2,
+      "Party": 0,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "f948a54f07bcdc332451cea1a95cde7b2aee06a325dfbb5ba0dd088b3ca9cb84",
+      "Length": 6065,
+      "SHA256": "fc5a16190462f96422422d9afc44d0505e2d74daab04c7ae2f78073f630e3d1f"
+    },
+    {
+      "File": "p2-root-seedless.bin",
+      "Profile": 2,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "f948a54f07bcdc332451cea1a95cde7b2aee06a325dfbb5ba0dd088b3ca9cb84",
+      "Length": 23427,
+      "SHA256": "f724571c1ecf4efd76809e9f6a707451a015dd897d4c9c6da7fbdf794b3c7b6d"
+    },
+    {
+      "File": "p2-child-ks1.bin",
+      "Profile": 2,
+      "Party": 1,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "7ba22006933874aca975a9519ac00e2a2f5a6e075979f9e80ffdd0b2bc3d0d4e",
+      "Length": 23435,
+      "SHA256": "29a26978f9f7e024ca21350a375b866af1ad3d0c95f6a1b05b6ae3d86f9a146f"
+    },
+    {
+      "File": "p2-child-ks2.bin",
+      "Profile": 2,
+      "Party": 2,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "7ba22006933874aca975a9519ac00e2a2f5a6e075979f9e80ffdd0b2bc3d0d4e",
+      "Length": 23435,
+      "SHA256": "9aa85762b98326431d14e3ba2828651c87093462ac368ef89d13424f61d463d7"
+    },
+    {
+      "File": "p2-child-ks3.bin",
+      "Profile": 2,
+      "Party": 3,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "7ba22006933874aca975a9519ac00e2a2f5a6e075979f9e80ffdd0b2bc3d0d4e",
+      "Length": 23435,
+      "SHA256": "8e8c863c7e9f4ea6a423f96c44d025d451ffdea6b5928e523a3c1a49025ab0d0"
+    },
+    {
+      "File": "p2-child-xk.bin",
+      "Profile": 2,
+      "Party": 0,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "b6e0e227f29a79084a2230af5c4124987b23d5a759af2b49e47d9e31370d1cf9",
+      "PublicKeySHA256": "7ba22006933874aca975a9519ac00e2a2f5a6e075979f9e80ffdd0b2bc3d0d4e",
+      "Length": 6073,
+      "SHA256": "ed184c47fcea90e08f9952ccaf943011e0b0c8510faac0454bba9aeb4dd3e671"
+    },
+    {
+      "File": "p3-root-ks1.bin",
+      "Profile": 3,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "592d14a461d0e6fac91fcc0e4f16584e043e57fa56904a93d8e18c15ca897cbc",
+      "Length": 15907,
+      "SHA256": "3b2b790070d72a416c0a13759a4c49967876e931ea4e2ae53cae1fb620907cb7"
+    },
+    {
+      "File": "p3-root-ks2.bin",
+      "Profile": 3,
+      "Party": 2,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "592d14a461d0e6fac91fcc0e4f16584e043e57fa56904a93d8e18c15ca897cbc",
+      "Length": 15907,
+      "SHA256": "5332c66be21e67511b829ad75c96e811639b45ce003e19004771652c7eed8bb0"
+    },
+    {
+      "File": "p3-root-ks3.bin",
+      "Profile": 3,
+      "Party": 3,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "592d14a461d0e6fac91fcc0e4f16584e043e57fa56904a93d8e18c15ca897cbc",
+      "Length": 15907,
+      "SHA256": "5de613e097e0dd9def2eec2627eb437e18e6fe6a8f750715bc50275b4da0d60b"
+    },
+    {
+      "File": "p3-root-xk.bin",
+      "Profile": 3,
+      "Party": 0,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "592d14a461d0e6fac91fcc0e4f16584e043e57fa56904a93d8e18c15ca897cbc",
+      "Length": 4273,
+      "SHA256": "9889275cd4f55540c0baee192e5298cfcd3a38845d2e588e4a9e0269a1354502"
+    },
+    {
+      "File": "p3-root-seedless.bin",
+      "Profile": 3,
+      "Party": 1,
+      "PathHex": "00000000",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "592d14a461d0e6fac91fcc0e4f16584e043e57fa56904a93d8e18c15ca897cbc",
+      "Length": 15875,
+      "SHA256": "32d32aaac6aa01e0c53ec98a7522a9ef71926ef8d6e98f3274dddc5de417c6b9"
+    },
+    {
+      "File": "p3-child-ks1.bin",
+      "Profile": 3,
+      "Party": 1,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "a4b049681af8068ecdb749836e22332c94725e986dec74857085b27008cb5acc",
+      "Length": 15883,
+      "SHA256": "7263d4747869adf8b5f7f15aa799a7e6a09073a58e76aca30b6c1fde03507ba0"
+    },
+    {
+      "File": "p3-child-ks2.bin",
+      "Profile": 3,
+      "Party": 2,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "a4b049681af8068ecdb749836e22332c94725e986dec74857085b27008cb5acc",
+      "Length": 15883,
+      "SHA256": "e5409240bc376ff5e9c920b8ab125e6dfde704f2e4421b80ff83fbc2b47b830c"
+    },
+    {
+      "File": "p3-child-ks3.bin",
+      "Profile": 3,
+      "Party": 3,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "a4b049681af8068ecdb749836e22332c94725e986dec74857085b27008cb5acc",
+      "Length": 15883,
+      "SHA256": "98a7c46710d9386774266ecc4703d4f87bfe4821345f0f37c633cad6b6ee5e7c"
+    },
+    {
+      "File": "p3-child-xk.bin",
+      "Profile": 3,
+      "Party": 0,
+      "PathHex": "00000002000000070000002a",
+      "Counters": [
+        0,
+        0,
+        0
+      ],
+      "ContextHex": "740e03e80145b2c86ac64d5b3c67e3931404b09a75907437e112c961cbda4742",
+      "PublicKeySHA256": "a4b049681af8068ecdb749836e22332c94725e986dec74857085b27008cb5acc",
+      "Length": 4281,
+      "SHA256": "e270f14deea1c0273141ac73644f2e3591f077284b15aa1b67bc4203fb3fc768"
+    }
+  ],
+  "inputs": "PUBLIC TEST ONLY. wallet=batch3, DKG sid=d0||0^31, derive sid=d1||0^31, path=[7,42], party seeds 11/22/33 hex repeated 32 times. See freeze_test.go and runDeterministicDKGForFuzz. Party 0 denotes XK1.",
+  "source": "bba2c990850b3d41d8e28c79fdf5708a53183a01",
+  "toolchain": "go1.25.0 windows/amd64"
+}
