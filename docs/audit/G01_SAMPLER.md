@@ -2,7 +2,7 @@
 
 [简体中文](G01_SAMPLER.zh-CN.md) · [G-02 budget](../SECURITY_PROOF.md) · [Current implementation](../../sign.go) · [Integer replay](../../scripts/audit/phase_a_budget.py)
 
-**Phase A revision.** Preserve the continuous ellipsoid, integer shifts and half-up rounding of §7.3. Compare smooth masses before rounding and rejection, then charge boundary disagreements separately. These sufficient conditions await independent review. Go still uses floating point.
+**Two Phase A candidates.** The project review accepted the hybrid lemma at `030db49`. Both routes produce independent coordinates on the same fine grid and reuse §4. Prioritize validation of rejection sampling. Production Go still uses floating point.
 
 ## 1. Hybrid lemma and order
 
@@ -32,7 +32,11 @@ $$
 
 Conditional composition bounds the log divergence of the full index tape by $Md_*\le B$. Protocol, challenges, rounding and scheduling are post-processing of that tape and common coins. Apply data processing and Hölder from P to Q, then substitute $Q(A)\le I(A)+\eta$. The comparison never conditions on a good set, so no extra normalizer is needed. This avoids assuming stable ratios for rare public outcomes in boundary cells or uniqueness of y given w.
 
-## 2. Two grids and a relative error bound
+**Meaning of the tape.** The proof tape holds independent coordinate output indices, regardless of the number of random bits consumed. For rejection sampling, retry counts and exhaustion flags are auxiliary coins common to all three games under §2.2. Implementations need not allocate lifetime tapes.
+
+## 2. Two fine-grid samplers
+
+### 2.1 A · Inverse CDF
 
 Use $p=\xi+7$ fractional bits for coarse bins of width $2^{-p}$ on the truncated interval. With $g=2+\lceil500a^2/693\rceil$, the inequalities $\ln2>0.693$ and $\sqrt{2\pi}<4$ give each coarse bin truncated mass at least $2^{-(p+g)}$. Set $b_0=p+g+\xi+4$. Independently draw $b=b_0+F-p$ bits per coordinate from `crypto/rand`. Never derive them from a session ID. Abort on entropy failure independently of secrets.
 
@@ -46,7 +50,24 @@ $$
 
 Here $a\le20$. The bound holds on every fine bin and implies common support. Folding tails into edge bins would change the ratio analysis. Use normalized truncation and charge tails separately.
 
-## 3. Fixed-point map and CDF cost
+### 2.2 B · Isochronous rejection candidate
+
+See [Howe–Prest–Ricosset–Rossi](https://www.h2020prometheus.eu/sites/default/files/2021-09/Howe2020_Chapter_IsochronousGaussianSamplingFro.pdf) for isochrony and [FACCT](https://eprint.iacr.org/2018/1234.pdf) for polynomial approximation. Here the target is fine-bin mass under a continuous normal. The proposal, constants and bounds below require separate review. Isochrony means the runtime distribution is independent of the final coordinate. Each trial requires fixed access and control flow. The trial count varies.
+
+1. Draw a uniform sign, integer part and 56 fractional bits for magnitude $x< a$. Multiply an independent uniform 64-bit U by a. Use the high word and mark the trial invalid if the low word is below $2^{64}\bmod a$. Each high word retains exactly $\lfloor2^{64}/a\rfloor$ preimages. Complete all computations even if invalid.
+2. Accept valid proposals with the weight in §3.2. On success draw $F-56$ independent low bits and apply the sign to the magnitude midpoint. Equivalently pre-draw these bits, giving uniform proposals on all fine bins. Target weights are bin averages of $\exp(-u^2/2)$. If relative weight error is bounded by $\beta=2^{-46}$, the total mass has the same relative bound. Normalization must account for both numerator and denominator.
+3. Let s be the fixed profile success rate, C the first success index and J the fine bin. Independent identical trials give
+
+$$
+\Pr[C=k,J=j]=(1-s)^{k-1}sP_j,\qquad
+\left|P_j/Q_j-1\right|\le\frac{2\beta}{1-\beta}<2^{-\xi}.
+$$
+
+Thus draw count and output index independently. Cap each coordinate at 4096 trials. Abort and clear the batch on exhaustion without fallback. All games use P's count law, including identical aborts on exhaustion, with independent proof indices padding unused positions. To simulate timing, generate equivalent counts with independent dummy trials. Assume fresh independent entropy and leakage limited to counts and their functions. Branches inside a successful trial, caches, entropy failures and other microarchitectural leakage need separate analysis.
+
+Integrate the degree-seven lower Taylor sum for the exponential on $[0,2]$ to get $\sum_{k=0}^{7}2(-2)^k/((2k+1)k!)>1.19$, so $s>1/20$ even with invalid proposals and approximation loss. Over $3L(d+2)$ coordinate calls the exhaustion union bound is $3L(d+2)(19/20)^{4096}<2^{-(\lambda+18)}$. This is an availability diagnostic at that call volume. Round 1 attempts alone are not bounded by L. For N actual calls use $N(19/20)^{4096}$. Common aborts do not spend the §4 allowance.
+
+## 3. Shared fixed-point map and two arithmetic paths
 
 Let $d=256(k+\ell)$ and $s_j=\nu$ in the first block or 1 in the second. The ideal vector g has $d+2$ independent standard normal coordinates. Its direction is uniform on the sphere. Projection to d coordinates has density proportional to $(1-\|x\|^2)^{2/2-1}=1$. Dropping two coordinates and scaling by $s_jr'$ gives the target ellipsoid.
 
@@ -62,11 +83,29 @@ Always emit the slot flag in a response. Include z only on acceptance. The rejec
 
 **Support check.** Shrinking the radius by $256\cdot2^{-F}$ dominates weighted grid error $2\sqrt d\,2^{-F}$. The point lies strictly inside the outer ellipsoid. At $F\ge3$ both residue classes avoid half-integers. The left side of the norm test is 1 modulo 4, the right side 0. Integer translations never tie. Each candidate point therefore has a positive-volume neighborhood giving identical rounding and decisions. For a fixed finite tape of peer and public coins, common public error semantics and a finite interaction without side channels, take these neighborhoods slot by slot. Every candidate observable path has positive ideal mass. This only gives $P\ll I$ for observable paths. The relation $P\ll Q$ in §1 follows directly from §2.
 
-**Piecewise CDF.** Use symmetry with positive segments of width 1/8. Scan the endpoints of all $16a$ signed segments and select the segment with masks. Bisect within it for exactly $p-3$ steps. For $x=u+h$, $0\le h\le1/8$, precompute the normalized CDF and density at the segment start. Integrate the first n exponential series terms of $\exp(-ut-t^2/2)$ from 0 to h, multiply by the starting density and add the starting CDF. Degree is at most $2n-1$. Since $ut+t^2/2<3$ and the normalized density is below 1, integrating over at most 1/8 gives remainder at most $3^n/(8n!)$. Certify anchors and coefficients offline with rational intervals.
+### 3.1 A · Piecewise CDF
+
+Use symmetry with positive segments of width 1/8. Fold the quantile midpoint to the upper half. Scan all $8a$ positive segment starts and the entire coefficient table with masked selection. For negative signs use strict comparison to preserve rightward ties in the original coordinates. Bisect within it for exactly $p-3$ steps. For $x=u+h$, $0\le h\le1/8$, precompute the normalized CDF and density at the segment start. Integrate the first n exponential series terms of $\exp(-ut-t^2/2)$ from 0 to h, multiply by the starting density and add the starting CDF. Degree is at most $2n-1$. Since $ut+t^2/2<3$ and the normalized density is below 1, integrating over at most 1/8 gives remainder at most $3^n/(8n!)$. Certify anchors and coefficients offline with rational intervals.
 
 Take the smallest positive multiple n of eight with $3^n/(8n!)\le2^{-(b_0+3)}$. Use $T=\mathrm{align}_{64}(b_0+8)$. Allow one T-bit fractional unit per final coefficient and per Horner multiply-add. Since $h\le1/8$, combined coefficient and evaluation error is below $4\cdot2^{-T}$. Adding truncation still meets §2. Segment scans and bisection must use identical thresholds at shared endpoints. The coefficient absolute sum is at most $1+e^{20.5}<2^{31}$. Reserve $T+34$ signed accumulator bits and p extra bits for the unrounded product by dyadic h.
 
 $|G_j|<2^{F+6}$ and $H<2^{2F+24}$. Keep squared-comparison midpoint magnitudes below $2^{F+23}$, with products below $2^{4F+70}$. For $|v_j|\le98$ the weighted norm sum is below $2^{2F+62}$. Check signs, carries and all intermediates separately in implementation.
+
+### 3.2 B · Fixed-point exponential and Bernoulli split
+
+Let $X=2^{56}x$, $t=\lfloor X^2/2^{57}\rfloor$ and $D=\lfloor2^{56}\ln2\rfloor=49946518145322873$. Split $t=eD+r$. Shift $t\lfloor2^{112}/D\rfloor$ right by 112 bits. Since $t<2^{64}$ the quotient is at most one low. Correct once with a masked remainder comparison. We have $e\le288$ and both wide products are below $2^{128}$. This applies to proposal weights only. Output and normalization still require F bits or more.
+
+Use $c_i=\lfloor2^{60}/i!\rfloor$. Starting from $v=c_{18}$, for i from 17 down to 0 compute $v\gets c_i-\lfloor rv/2^{56}\rfloor$. Nonincreasing coefficients and $r/2^{56}<\ln2$ keep each value nonnegative and bounded by its coefficient. Read five 64-bit words and an independent uniform 60-bit number. Mask-test that the first e bits are zero and that the number is below v. Decide only after all reads. The actual weight is exactly $2^{-e}v/2^{60}$ with no exponent-dependent reads.
+
+For every point in the proposal interval the absolute exponent errors from the left endpoint, square truncation and log approximation are bounded by $a2^{-56}$, $2^{-56}$ and $288\cdot2^{-56}$. Bound the Taylor remainder by the order-19 term. Coefficient and product rounding accumulate less than $2\cdot2^{-60}/(1-0.7)$. The exact residual factor is at least 1/2 so double the absolute error. Using $\exp(z)\le1+2z$,
+
+$$
+z=(a+1+288)2^{-56},\qquad
+b_{\rm poly}=0.7^{19}/19!+7\cdot2^{-60},\qquad
+(1+2z)(1+2b_{\rm poly})-1<\beta.
+$$
+
+Integrate the pointwise ratio bound over each bin and apply §2.2. B uses eight 64-bit words and 18 polynomial products per trial without secret indexing. Check compiled control flow per platform.
 
 ## 4. Coupling Q to I at boundaries
 
@@ -88,6 +127,10 @@ Take $\eta=2^{-(\lambda+16)}$. Allocate $\eta/4$ each to tails, short norms and 
 
 ## 5. Replay, cost and acceptance
 
+### 5.1 A · Inverse CDF cost
+
+Both routes share λ, m, ξ, a, F₀ and F. Only A uses p, b₀, b, T and n.
+
 | Profile | λ | m | ξ | a | p | F₀ | F | b₀ | b | T | n |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `MLDSA44` | 128 | 42 | 42 | 17 | 49 | 232 | 256 | 306 | 513 | 320 | 88 |
@@ -100,17 +143,41 @@ Take $\eta=2^{-(\lambda+16)}$. Allocate $\eta/4$ each to tails, short norms and 
 | `MLDSA65Default` | 231,429 | 26,832,996 | 5 / 7 / 11 |
 | `MLDSA65ExportCompat` | 231,076 | 26,249,670 | 5 / 7 / 11 |
 
-Pack $\lceil(d+2)b/8\rceil$ bytes per slot and count $(d+2)(p-3)(2n-1)$ multiply-adds. Costs exclude salt, scans, multiword products, normalization and clearing. Throughput remains unmeasured. Use [Go `math/big`](https://pkg.go.dev/math/big#Int) only as an offline reference. Evaluate fixed-width, fixed-access integers on secret paths. Ban secret indexing, variable rounds and floating-point fallback. The old 576/960/1728 design allocated b differently. The new F counts fractional bits only. The midpoint integers and accumulators require wider registers per §3.
+Pack $\lceil(d+2)b/8\rceil$ bytes per slot and count $(d+2)(p-3)(2n-1)$ multiply-adds. Horner counts exclude the scans below. Use [Go `math/big`](https://pkg.go.dev/math/big#Int) only as an offline reference. Evaluate fixed-width, fixed-access integers on secret paths. Ban secret indexing and floating-point fallback. The old 576/960/1728 design allocated b differently. The new F counts fractional bits only. The midpoint integers and accumulators require wider registers per §3.
 
-| Profile | Slots K | Horner multiply-adds per party per batch | Positive coefficient table bytes |
-| --- | ---: | ---: | ---: |
-| `MLDSA44` | 32 | 528,080,000 | 1,148,928 |
-| `MLDSA65Default` | 16 | 429,327,936 | 2,129,920 |
-| `MLDSA65ExportCompat` | 10 | 262,496,700 | 2,129,920 |
+| Profile | K | Horner steps/batch | Table bytes | Coefficients/batch (bytes) | With cuts/coordinate (bytes) | With cuts/batch (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 32 | 528,080,000 | 1,148,928 | 75,369,676,800 | 1,155,456 | 75,797,913,600 |
+| `MLDSA65Default` | 16 | 429,327,936 | 2,129,920 | 96,033,832,960 | 2,140,160 | 96,495,534,080 |
+| `MLDSA65ExportCompat` | 10 | 262,496,700 | 2,129,920 | 60,021,145,600 | 2,140,160 | 60,309,708,800 |
 
-With symmetry, store the positive half in whole 64-bit words. Each coefficient takes $8\lceil(T+34)/64\rceil$ bytes. The table has $8a\cdot2n$ coefficients plus separate segment cutoffs. Scanning the whole table per coordinate may be expensive. Time coefficient selection, Horner evaluation and normalization separately before assessing batch latency.
+With symmetry, store the positive half in whole 64-bit words. Each coefficient takes $8\lceil(T+34)/64\rceil$ bytes. The table has $8a\cdot2n$ coefficients plus separate segment cutoffs. Each segment has one additional same-width threshold. Scan all entries once per coordinate and multiply by $K(d+2)$ per batch. These are logical reads. Caching affects DRAM traffic. Local array accesses are excluded.
+
+### 5.2 B · Rejection cost
+
+Estimate $s\approx\sqrt{2\pi}/(2a)$ ignoring truncation, invalid integer proposals and approximation error. Expect $K(d+2)/s$ trials per batch. With whole-word reads, success consumes another $F/8$ bytes for low bits, discarding unused bits. Byte estimates use unrounded trial counts.
+
+| Profile | Coordinates/batch | Acceptance | Trials/batch | Coin bytes/batch |
+| --- | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 65,600 | 7.37% | 889,801 | 59,046,455 |
+| `MLDSA65Default` | 45,088 | 6.27% | 719,500 | 47,851,544 |
+| `MLDSA65ExportCompat` | 28,180 | 6.27% | 449,688 | 29,907,215 |
+
+### 5.3 Same-host timings
+
+[Prototype and replay](../../scripts/audit/README.md) · [Raw CSV](../../scripts/audit/sampler_bench.csv). i5-14600KF, WSL2, one thread pinned to logical CPU 2. Warm up one batch per combination, then alternate method order for three batches and report median milliseconds. System includes `getrandom` buffered in 64 KiB blocks. Synthetic uses SplitMix64. The last column divides system medians.
+
+| Profile | A synthetic | B synthetic | A system | B system | A/B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 4000.748 | 28.285 | 4017.253 | 109.803 | 36.6× |
+| `MLDSA65Default` | 4369.276 | 19.705 | 4358.654 | 86.030 | 50.7× |
+| `MLDSA65ExportCompat` | 2760.447 | 12.708 | 2791.735 | 53.441 | 52.2× |
+
+Time starts with coin generation and ends with all fine indices written for one party and batch, including A scans and B retries. Exclude offline tables, normalization, ring operations, network, erasure and signing retries. These timings cannot predict signature throughput. B spends substantial time on entropy but merits the first fixed-width Go evaluation. Neither prototype has undergone constant-time review. Decimal fixtures for A are timing inputs only. Defer interval certification until A is selected.
+
+### 5.4 Acceptance
 
 - Run `python -B scripts/audit/phase_a_budget.py` and `python -B -m unittest discover -s scripts/audit -v`. Check Go constants, analytic inequalities, widths and negative cases. These tools do not certify production coefficients.
 - Use independent high-precision intervals for tails, minimum norm, signed half-integers, modulo 4 ties, both sides of the shell, maximal shifts and accumulator extremes. Exhaust reduced-dimensional masses including rejected w and open-only paths. Production vectors await stabilization.
 - Require fixed control flow and memory access for masks, fixed-round division and square-root comparisons, `NegacyclicMulInt`, `IntPolyToPoly`, responses and rejection. Inspect assembly, carries and erasure per platform. Only branch on the flag for encoding once it is public. Use chi-square, KS and Welch timing checks for diagnostics only.
-- Phase A should check the two-grid ratio, one shift per slot and cube integration first. Before freezing, supply interval certificates for normalizers and all coefficients, a fixed-width prototype, platform costs and side-channel evidence. G-02 ideal transcript simulation and historical losses remain open.
+- Phase A should review normalization of B weights, retry timing and common aborts. Production needs platform assembly, timing and entropy evidence. G-02 ideal transcript simulation and historical losses remain open.

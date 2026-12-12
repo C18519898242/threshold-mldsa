@@ -1,7 +1,7 @@
 """G-02/G-01 review arithmetic. All acceptance checks use integers or fractions."""
 from dataclasses import dataclass
 from fractions import Fraction
-from math import factorial, isqrt
+from math import factorial, isqrt, pi, sqrt
 from pathlib import Path
 import re
 
@@ -154,6 +154,38 @@ def cost(row, w):
     return random_bytes, horner, coeff_bytes
 
 
+def rejection_bounds(row, w, degree=18, cap=4096):
+    """Bound unnormalized acceptance error first, then normalize the fine masses."""
+    check(17 <= w.a <= 20 and w.f >= 56, "proposal range")
+    # ln(2) = 2 atanh(1/3), lower series bound and geometric remainder.
+    lower = sum(Fraction(2, (2*i+1)*3**(2*i+1)) for i in range(20))
+    upper = lower + Fraction(18, 8*41*3**41)
+    den = 49946518145322873
+    check(den <= lower*2**56 and upper*2**56 < den+1, "Q56 log")
+    check((w.a*w.a << 55) < 289*den, "exponent range")
+    # For any point in the proposed cell, |log weight difference| <= z.
+    z = (w.a+1+288)*neg(56)
+    trunc = Fraction(7, 10)**(degree+1)/factorial(degree+1)
+    poly = trunc + 7*neg(60)  # two rounding units per step, ratio < 0.7
+    beta = (1+2*z)*(1+2*poly)-1
+    check(beta < neg(46), "exp error")
+    check(2*beta/(1-beta) <= neg(w.rel), "normalized rejection error")
+    # Integrate the odd Taylor partial sum of exp(-x^2/2) on [0,2].
+    area = sum(Fraction(2*(-2)**k, (2*k+1)*factorial(k)) for k in range(8))
+    check((1-w.a*neg(64))*(1-beta)*area/w.a > Fraction(1, 20), "acceptance rate")
+    # Availability diagnostic for 3L blocks only. Aborted Round 1 is separate.
+    check(3*row.slots*(row.d+2)*Fraction(19, 20)**cap < neg(row.target+18),
+          "retry cap")
+    return beta
+
+
+def scan_cost(row, w):
+    table = cost(row, w)[2]
+    cuts = (8*w.a)*(w.t//8+8)
+    count = (row.d+2)*row.parallel
+    return table*count, table+cuts, (table+cuts)*count
+
+
 def main():
     # ln 2 = 2 atanh(1/3). Bound the remainder by a geometric series.
     partial = sum(Fraction(2, (2*j+1)*3**(2*j+1)) for j in range(3))
@@ -169,6 +201,7 @@ def main():
     for row in profiles():
         w = derive(row)
         validate(row, w)
+        rejection_bounds(row, w)
         print(row.name, row.target, row.slots, ceil_log2(3*row.slots), w.step, w.rel,
               row.target+EXTRA, w.a, w.p, w.floor, w.f, w.b0, w.b, w.t, w.terms)
         random_bytes, horner, table_bytes = cost(row, w)
@@ -176,6 +209,13 @@ def main():
               "bytes/slot", random_bytes, "Horner_steps/slot", horner,
               "F/T/norm limbs", (w.f+63)//64, w.t//64, (2*w.f+62+63)//64)
         print("  Horner_steps/batch", horner*row.parallel, "coefficient_bytes", table_bytes)
+        coeff, per_coord, total = scan_cost(row, w)
+        print("  coeff_scan/batch", coeff, "scan_with_cuts/coord", per_coord,
+              "scan_with_cuts/batch", total)
+        # Ignore negligible truncation, multiply-high rejection and approximation error.
+        attempts = (row.d+2)*row.parallel*w.a*sqrt(2/pi)
+        print("  reject_beta<2^-46 expected_trials/batch=%.0f" % attempts,
+              "expected_coin_bytes/batch=%.0f" % (attempts*64+(row.d+2)*row.parallel*w.f/8))
     print("Conditional hybrid bounds only. CDF tables and implementation still require certification.")
 
 

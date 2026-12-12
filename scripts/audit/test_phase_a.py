@@ -1,5 +1,7 @@
 """Offline regression tests for the Phase A calculations and G-03 reader."""
 import copy
+import csv
+from statistics import median
 from dataclasses import replace
 import json
 import subprocess
@@ -7,6 +9,7 @@ import sys
 import unittest
 from pathlib import Path
 
+import bench_sampler
 import phase_a_budget as budget
 from report import same_single_target
 
@@ -89,7 +92,66 @@ class BudgetTests(unittest.TestCase):
                 size, steps, table = budget.cost(row, w)
                 limbs = f"{w.f//64} / {w.t//64} / {(2*w.f+125)//64}"
                 self.assertIn(prefix + f"{size:,} | {steps:,} | {limbs} |", lines)
-                self.assertIn(prefix + f"{row.parallel} | {steps*row.parallel:,} | {table:,} |", lines)
+                scans = " | ".join(f"{x:,}" for x in budget.scan_cost(row, w))
+                self.assertIn(prefix + f"{row.parallel} | {steps*row.parallel:,} | {table:,} | {scans} |",
+                              lines)
+
+    def test_rejection_contract(self):
+        for row in budget.profiles():
+            w = budget.derive(row)
+            self.assertLess(budget.rejection_bounds(row, w), budget.neg(46))
+            with self.assertRaisesRegex(ValueError, "exp error"):
+                budget.rejection_bounds(row, w, degree=10)
+            with self.assertRaisesRegex(ValueError, "retry cap"):
+                budget.rejection_bounds(row, w, cap=1024)
+        self.assertEqual(len(list(bench_sampler.exp_cases())), 2146)
+
+    def test_integrated_series(self):
+        # Compare the fixture recurrence with direct expansion at small degrees.
+        from decimal import Decimal as D, localcontext
+        from math import comb, factorial
+        with localcontext() as ctx:
+            ctx.prec = 80
+            for u in (D(0), D("19.875")):
+                for n in (1, 2, 8, 19):
+                    direct = [D(0)]*(2*n-1)
+                    for i in range(n):
+                        for j in range(i+1):
+                            x = u**(i-j) if i > j else D(1)
+                            direct[i+j] += ((-1)**i*comb(i,j)*x /
+                                            ((1 << j)*factorial(i)*(i+j+1)))
+                    for got, want in zip(bench_sampler.integral(u, n), direct):
+                        self.assertLess(abs(got-want), D("1e-60"))
+
+    def test_benchmark_evidence(self):
+        with (HERE / "sampler_bench.csv").open(encoding="utf-8", newline="") as f:
+            runs = list(csv.DictReader(f))
+        self.assertEqual(len(runs), 48)
+        for row in budget.profiles():
+            medians = []
+            w = budget.derive(row)
+            count = row.parallel*(row.d+2)
+            for source in ("synthetic", "system"):
+                for method in ("cdf", "reject"):
+                    group = [r for r in runs if (r["profile"], r["method"], r["source"]) ==
+                             (row.name, method, source)]
+                    self.assertEqual(sorted(r["round"] for r in group), list("0123"))
+                    for r in group:
+                        self.assertEqual(int(r["coordinates"]), count)
+                        trials = int(r["trials"])
+                        if method == "cdf":
+                            self.assertEqual(trials, 0)
+                        else:
+                            self.assertTrue(count <= trials <= 4096*count)
+                        extra = count*w.t//8 if method == "cdf" else trials*64
+                        self.assertEqual(int(r["coin_bytes"]), count*w.f//8+extra)
+                        self.assertGreater(float(r["ms"]), 0)
+                    medians.append(median(float(r["ms"]) for r in group if r["round"] != "0"))
+            table = f"| `{row.name}` | " + " | ".join(f"{t:.3f}" for t in medians)
+            table += f" | {medians[2]/medians[3]:.1f}× |"
+            for lang in ("", ".zh-CN"):
+                path = HERE.parents[1] / "docs" / "audit" / f"G01_SAMPLER{lang}.md"
+                self.assertIn(table, path.read_text(encoding="utf-8").splitlines())
 
     def test_budget_report(self):
         output = subprocess.check_output([sys.executable, "-B", "phase_a_budget.py"], cwd=HERE)

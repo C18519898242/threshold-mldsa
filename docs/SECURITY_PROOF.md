@@ -26,6 +26,8 @@ Set $m=\lceil\log_2(3L)\rceil$, $d_*=2^{-(20+m)}$ bits and $\eta=2^{-(\lambda+16
 
 Assign a fresh block to each slot in order of opening at each honest party, deferring sampling to just before disclosure and padding unused blocks. Earlier observations must be independent of that block. Handle entropy failures and timing separately. Compare the full tapes in an enlarged proof space and process both with the same interaction and scheduler. Observations include commitments, salts, rejected `w`, openings without responses, other slots, challenges, flags, accepted integer responses, retries and aborts. Internal indices stay private. The same error bound need not hold for a posterior at a fixed public prefix.
 
+For [G-01 route B](audit/G01_SAMPLER.md) the fixed tape consists of output indices. With independent trials and profile-only acceptance rates, draw retry counts separately under P's law in all games, even for unopened attempts. Couple cap aborts identically. If timing reveals more than counts and common public behavior, the argument requires an additional leakage analysis. L does not bound the number of Round 1 calls.
+
 $$
 R_\alpha(P\Vert Q)=
 \left(\sum_{x:Q(x)>0}Q(x)(P(x)/Q(x))^\alpha\right)^{1/(\alpha-1)},

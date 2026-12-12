@@ -46,6 +46,21 @@ The archived `29ad851` logs and summary remain byte-identical. They were reproce
 
 Run `python -B -m unittest discover -s scripts/audit -v` from the repository root to exercise offline verification with locale defaults, the narrowly scoped float tolerance and precision bounds.
 
-Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allocation](../../docs/SECURITY_PROOF.md) and [G-01 precision arithmetic](../../docs/audit/G01_SAMPLER.md). This standard-library calculation is outside the G-03 manifest. It reads the Go profiles, derives the per-path Rényi and additive budgets, checks fine-bin ratios and boundary bounds, then prints candidate widths, random bytes and Horner steps per honest slot. The estimates assume certified CDF coefficients and fixed-width evaluation. They do not measure runtime or verify production code.
+Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allocation](../../docs/SECURITY_PROOF.md) and [G-01 precision arithmetic](../../docs/audit/G01_SAMPLER.md). This standard-library calculation is outside the G-03 manifest. It reads the Go profiles, derives the per-path Rényi and additive budgets, checks fine-bin ratios and boundary bounds, then prints candidate widths, random bytes and Horner steps per honest slot. It also checks normalized rejection error, retry bounds and CDF scan volume. Runtime is measured separately below.
 
 The saved analysis uses the public constants at `4b8137e`. Compare like-for-like models using the reports. The block size, Core-SVP exponent, MATZOV work estimate and conditional probability factor answer different questions.
+
+## G-01 offline prototype replay
+
+From the repository root on little-endian Linux x86-64 with Python 3.12 and g++ 13, select an available logical CPU. The saved run used CPU 2.
+
+```sh
+taskset -c 2 python3 -B scripts/audit/bench_sampler.py --rounds 3 > /tmp/g01-run.csv
+python3 -B -m unittest discover -s scripts/audit -v
+```
+
+[Driver](bench_sampler.py) builds [C++17 kernels](bench_sampler.cpp) in a temporary directory with `-O3 -march=native -Wall -Wextra -Werror`. It constructs 210-digit decimal CDF fixtures outside the timer. The independent longer expansion supplies the anchors and interior probes near both ends of each segment. The executable checks 2,146 exponent inputs against direct integer division, 320 one-bit patterns at each possible Bernoulli exponent, an equality case and 1,824 signed CDF probes. It consumes every output index in a checksum and checks rough mean and second moment after timing. These checks do not certify the coefficients, accuracy of all outputs or constant-time code generation.
+
+[Saved run](sampler_bench.csv) on 2026-12-12 used an Intel Core i5-14600KF, WSL2 Ubuntu 24.04, kernel 5.15.167.4-microsoft-standard-WSL2, Python 3.12.3 and g++ 13.3.0. Round 0 warms each combination. For rounds 1–3 the route order alternates within each source. Report median steady-clock milliseconds for one party generating K slots. Regressions recompute published medians from all 48 rows. Timing and system-source digests vary. Synthetic digests are reproducible with the same fixtures and code. Do not compare times across machines as a speed guarantee.
+
+Both paths generate sign and magnitude grid indices with implicit midpoints. The synthetic source is SplitMix64 for cost tracking only. The system source buffers Linux `getrandom` in 64 KiB chunks. `coin_bytes` counts words consumed, excluding any unused final buffer. The CDF kernel folds the quantile and reads all positive thresholds and coefficients on each coordinate. Rejection uses eight words per trial plus F/64 words on success. Both round entropy consumption up to whole words. Raw coins and sampled indices are never saved. The driver fails on exhausted retries or failed checks. These offline kernels have no production erasure or side-channel assurances and do not run Drop-2 normalization or signing.
