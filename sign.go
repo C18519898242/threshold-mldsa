@@ -658,7 +658,8 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 
 	// Compute exact integer z = y + c*s, evaluate ||z_approx||_{nu,2} <= r, and immediately zeroize y/delta.
 	signR3AcceptedBytes := 1 + (sc.L+sc.K)*ring.N*4
-	wire, payload := s.payload(0, 4+slotsCount*signR3AcceptedBytes)
+	// Append to the wire slice itself so growth preserves the header.
+	payload, _ := s.payload(0, 4+slotsCount*signR3AcceptedBytes)
 	payload = appendUint32BE(payload, s.batch)
 
 	rSqLimit := float64(s.params.R) * float64(s.params.R)
@@ -717,7 +718,7 @@ func (s *signSession) AdvanceRound3(r2 [2]RoundMessage) (RoundMessage, error) {
 		SessionID: s.sessionID,
 		From:      s.share.PartyID,
 		Phase:     signRound3Respond,
-		Payload:   wire[:len(s.frameHeader)+len(payload)],
+		Payload:   payload,
 	}, nil
 }
 

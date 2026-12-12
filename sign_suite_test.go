@@ -137,7 +137,7 @@ func g07Round(t *testing.T, sessions [3]SignSession, phase uint8, prev [3]RoundM
 			t.Fatal(err)
 		}
 		h := s.(*signSession).frameHeader
-		if len(h) != 33 || !bytes.HasPrefix(out[i].Payload, h) || binary.BigEndian.Uint32(out[i].Payload[33:]) != 0 {
+		if (len(h) != 0 && len(h) != 33) || !bytes.HasPrefix(out[i].Payload, h) || binary.BigEndian.Uint32(out[i].Payload[len(h):]) != 0 {
 			t.Fatal("wrong wire header or batch offset")
 		}
 	}
@@ -147,10 +147,14 @@ func g07Round(t *testing.T, sessions [3]SignSession, phase uint8, prev [3]RoundM
 func TestG07FrameBoundary(t *testing.T) {
 	keys := legacyShares(t, MLDSA44, "root")
 	for _, phase := range []uint8{31, 32, 33} {
-		for _, bad := range []string{"v4", "short", "version", "suite"} {
+		for _, bad := range []string{"v4", "short", "version", "suite", "v5-to-v4"} {
 			t.Run(fmt.Sprintf("%d/%s", phase, bad), func(t *testing.T) {
 				g := NewInMemoryGuard().(*inMemoryGuard)
-				sessions := g07Sessions(t, previewV5, keys, [32]byte{7}, g, false)
+				receiver := previewV5
+				if bad == "v5-to-v4" {
+					receiver = protocol{}
+				}
+				sessions := g07Sessions(t, receiver, keys, [32]byte{7}, g, false)
 				var frames [3]RoundMessage
 				for n := uint8(31); n <= phase; n++ {
 					frames = g07Round(t, sessions, n, frames)
@@ -158,6 +162,13 @@ func TestG07FrameBoundary(t *testing.T) {
 				peers := [2]RoundMessage{frames[1], frames[2]}
 				p := peers[1].Payload
 				switch bad {
+				case "v5-to-v4":
+					senders := g07Sessions(t, previewV5, keys, [32]byte{7}, NewInMemoryGuard(), false)
+					var foreign [3]RoundMessage
+					for n := uint8(31); n <= phase; n++ {
+						foreign = g07Round(t, senders, n, foreign)
+					}
+					p = foreign[2].Payload
 				case "v4":
 					p = p[33:]
 				case "short":
@@ -186,7 +197,8 @@ func TestG07FrameBoundary(t *testing.T) {
 				if phase == 31 {
 					want = 0
 				}
-				if !errors.Is(err, ErrSuiteMismatch) || sig != nil || retry || m.Payload != nil || len(g.consumed) != want || len(g.reserved) != want {
+				var blame *IdentifiableAbortError
+				if errors.As(err, &blame) || !errors.Is(err, ErrSuiteMismatch) || sig != nil || retry || m.Payload != nil || len(g.consumed) != want || len(g.reserved) != want {
 					t.Fatalf("phase %d: %v, charges=%d", phase, err, len(g.consumed))
 				}
 				checkClosed(t, s, refs)

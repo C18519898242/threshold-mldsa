@@ -12,6 +12,12 @@ Default activation is deferred to G-01. Then `NewDKGSession` will produce KS2, a
 
 默认仍用 v4。旧钥原样读写，派生保留根格式。按 `FormatVersion()` 选择元数据，v2 使用 `GetParamsV2` 和经过认证的 `RecoveryContextV2`，按原计数恢复。旧恢复入口只处理 v1。默认签名拒绝 KS2。待 G-01 联合切换时，`NewDKGSession` 改为生成 KS2，两代密钥签名的三个阶段均增加 33 字节 v5 帧头。三方同步切换，保留原配额和代次高水位。预发布标签暂留本地。
 
+### Format accessors and copying
+
+Use `FormatVersion()`, `KeySuiteID()` and `KeyParameterHash()` on `ProfileParams`, `KeyShare` and `ExtendedRecoveryKey`. The v2 identifiers are zero on v1. `Origin()` reports provenance on both key types and returns zero for XK1. The new unexported fields on `ExtendedRecoveryKey` are retained by value assignment, but slice storage remains shared. Rebuilding a value from exported fields alone loses format information. Use a checked binary round trip for independent ownership and clear temporary plaintext.
+
+`GetParamsV2` 提供 v2 参数。使用受信任的 `RecoveryContextV2` 调用 `RecoverRootShareV2` 或 `RecoverDerivedShareV2`。通过 `FormatVersion()`、`KeySuiteID()` 和 `KeyParameterHash()` 读取版本与套件信息。两类密钥均提供 `Origin()`，XK1 返回零。`ExtendedRecoveryKey` 值赋值会复制未导出字段，但切片仍共享底层数组。仅复制公开字段会丢失版本信息。独立副本须使用校验过的二进制往返，并清除临时明文。
+
 ### Guard migration
 
 1. Implement all five [SessionGuard methods](guard.go). Acquire returns a nonzero, strictly increasing uint64 token per party and key/path, even on reacquisition by the same session ID. Fail on overflow. Check ownership and expiry against storage time under the lock. Repeat the check atomically for each reservation, consumption and release. Bound operation timeouts. Ignoring tokens in a compatibility wrapper is unsafe.

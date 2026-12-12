@@ -1,6 +1,9 @@
 package mldsa
 
-import "bytes"
+import (
+	"bytes"
+	"github.com/C18519898242/threshold-mldsa/internal/ring"
+)
 
 // The release selects one protocol for DKG and signing. No peer input, API
 // option or build flag may select it. Keep v4 until G-01 is activated.
@@ -64,6 +67,30 @@ func (s *signSession) payload(length, capacity int) (wire, body []byte) {
 	return wire, wire[n:]
 }
 
+// A valid v4 batch cannot start with 0x05. Check the extra header and
+// phase-specific length as well, so other malformed v4 bodies retain their
+// existing attribution. Round 3 carries one flag per slot plus accepted vectors.
+func (s *signSession) looksLikeV5(phase uint8, b []byte) bool {
+	const header = 33
+	if len(b) < header || b[0] != 5 {
+		return false
+	}
+	n := len(b) - header
+	slots := int(s.params.ParallelSlots)
+	sc := s.params.scheme
+	switch phase {
+	case signRound1CommitW:
+		return n == 4+slots*64
+	case signRound2RevealW:
+		return n == 4+64+slots*(32+sc.PackedModQSize)
+	case signRound3Respond:
+		extra := n - 4 - slots
+		pair := (sc.K + sc.L) * ring.N * 4
+		return extra >= 0 && extra <= slots*pair && extra%pair == 0
+	}
+	return false
+}
+
 // Strip both headers only after checking the envelope. Unknown suites are
 // terminal local incompatibilities and are never attributed to a party.
 func (s *signSession) peerBodies(phase uint8, msgs [2]RoundMessage) ([2]RoundMessage, error) {
@@ -72,7 +99,8 @@ func (s *signSession) peerBodies(phase uint8, msgs [2]RoundMessage) ([2]RoundMes
 		return ordered, err
 	}
 	for i := range ordered {
-		if !bytes.HasPrefix(ordered[i].Payload, s.frameHeader) {
+		body := ordered[i].Payload
+		if (len(s.frameHeader) == 0 && s.looksLikeV5(phase, body)) || !bytes.HasPrefix(body, s.frameHeader) {
 			s.abortLocked()
 			return [2]RoundMessage{}, ErrSuiteMismatch
 		}
