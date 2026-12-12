@@ -46,6 +46,6 @@ The archived `29ad851` logs and summary remain byte-identical. They were reproce
 
 Run `python -B -m unittest discover -s scripts/audit -v` from the repository root to exercise offline verification with locale defaults, the narrowly scoped float tolerance and precision bounds.
 
-Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allocation](../../docs/SECURITY_PROOF.md) and [G-01 precision arithmetic](../../docs/audit/G01_SAMPLER.md). This standard-library calculation is outside the G-03 manifest.
+Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allocation](../../docs/SECURITY_PROOF.md) and [G-01 precision arithmetic](../../docs/audit/G01_SAMPLER.md). This standard-library calculation is outside the G-03 manifest. It reads the Go profiles, derives the per-path Rényi and additive budgets, checks fine-bin ratios and boundary bounds, then prints candidate widths, random bytes and Horner steps per honest slot. The estimates assume certified CDF coefficients and fixed-width evaluation. They do not measure runtime or verify production code.
 
 The saved analysis uses the public constants at `4b8137e`. Compare like-for-like models using the reports. The block size, Core-SVP exponent, MATZOV work estimate and conditional probability factor answer different questions.

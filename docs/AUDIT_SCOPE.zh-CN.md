@@ -20,8 +20,8 @@
 
 | ID | 当前源码依据 | 闭合所需证据 |
 | --- | --- | --- |
-| G-01 | [定点 Drop-2 草案](audit/G01_SAMPLER.zh-CN.md)；现有 `sign.go` 仍为浮点实现 | 复核公开输出支撑、逐历史条件矩或另行批准耦合路线、整数范围和成本。待实现、平台常量时间核验、回归与签名套件升级。 |
-| G-02 | [分层归约与预算](SECURITY_PROOF.zh-CN.md)为 Phase A 草案 | 先审单路径预算和新鲜性。补齐理想 transcript 模拟、拒绝与未开启承诺、旧钥损失、底层假设和 ROM/QROM 边界。 |
+| G-01 | [定点 Drop-2 混合引理](audit/G01_SAMPLER.zh-CN.md)已修订，`sign.go` 仍用浮点 | 复核细格概率比、单次平移和格胞体积界。待交付 CDF 区间证书、定宽原型、平台计时、回归与套件升级。 |
+| G-02 | [分层归约与分档预算](SECURITY_PROOF.zh-CN.md)已修订 | 复核延迟承诺、按开启计数与迁移顺序。补齐理想 transcript 模拟、拒绝与未开启承诺、旧钥损失、底层假设和 ROM/QROM 边界。 |
 | G-03 | [两组标准对照和 12 个场景](audit/G03_ESTIMATES.zh-CN.md)已获准进入 Phase A | **开放问题：同一路径的三方共享 A，预处理能在多个目标间分摊多少？** 跨路径按各自派生的 ρ 另审。顺序重复的 +1、+1.585 bit 不能计作安全增益。复核公开表差异、条件化、聚合近似和伪造假设。 |
 | G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费。测试 guard 失败、重复／重启会话、非法消息和配额耗尽。验证重用同一 `sessionID` 重启时重新采样掩码，且去重机制仍拒绝已消费的批次。同步双语规格。 |
 | G-05 | `guard.go` 无显式租约 token 或持久化实现 | [方案 A](audit/STAGE1_BATCH3.zh-CN.md) 已通过 P2-1 复审。核验两类 guard 的拟议 `CleanupErr()`。验证旧持有者预留、消费、释放与响应均受限，新持有者独立可用。补充共享持久化事务及宿主恢复、防回滚证据。 |
@@ -83,8 +83,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | **G-07 新旧密钥套件兼容** | **设计获接受，未实现** | 公开向量已复核，新增根来源绑定、v0.5 二进制样本与迁移仍待验证 |
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
-| G-01 V-01 定点采样器 | [位宽和验收草案](audit/G01_SAMPLER.zh-CN.md)，未实现 | 验证条件矩、常量时间与性能可行性 |
-| G-02 完整安全归约 | [总预算与分层框架](SECURITY_PROOF.zh-CN.md)，证明未闭合 | 复核单步输入，补齐模拟、底层归约与历史损失 |
+| G-01 V-01 定点采样器 | [混合引理和候选位宽](audit/G01_SAMPLER.zh-CN.md)，未实现 | 独立核验格胞积分和系数，验证常量时间与性能 |
+| G-02 完整安全归约 | [分档预算与分层框架](SECURITY_PROOF.zh-CN.md)，证明未闭合 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
@@ -92,6 +92,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 `7a79762..4b8137e` 复审确认六项修订均已到位。`4b8137e` 的 [Linux CI 48930673859](https://github.com/C18519898242/threshold-mldsa/actions/runs/48930673859) 已通过格式检查、双构建 vet 和 race、五个 fuzz 冒烟及 benchmark 冒烟。G-03 另有本地 Linux 运行证据。
 
 `4b8137e..29ad851` 的 [CI 48933214189](https://github.com/C18519898242/threshold-mldsa/actions/runs/48933214189) 通过。项目方复核了 20 项清单与 17 份日志，并报告 Go 独立抽样通过率依次为 98.640%、97.865%、98.535%。这些是评审观察，未替换 G-03 数据。四条 P3 已在脚本、规格 §3.3 和本台账处理。
+
+`29ad851..4d09f81` 的 [CI 48969097557](https://github.com/C18519898242/threshold-mldsa/actions/runs/48969097557) 通过。复审后按 P1-1、P1-2 改为迁移因子和分档 λ 定预算。P2-1 以逐格胞积分去掉全挑战并集，未假定盐能保证挑战新鲜。P2-2 按索引分布和边界耦合分两步证明。P3 的分段 CDF 与[成本复算](../scripts/audit/phase_a_budget.py)供评审，尚无实测。
 
 ### 阶段 1 第 2 批验证记录
 

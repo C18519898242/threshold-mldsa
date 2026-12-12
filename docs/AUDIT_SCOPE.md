@@ -20,8 +20,8 @@ The rows below are engineering/proof obligations, not independently validated vu
 
 | ID | Current source evidence | Required closure evidence |
 | --- | --- | --- |
-| G-01 | [Fixed-point Drop-2 draft](audit/G01_SAMPLER.md). Current `sign.go` uses floating point | Review observable support, conditional moments or separately approved coupling, integer ranges and cost. Implementation, platform timing analysis, regression and suite upgrade pending. |
-| G-02 | [Layered reduction and budget](SECURITY_PROOF.md) drafted for Phase A | Review per-path allocation and freshness. Complete ideal transcript simulation, rejection and unopened commitment analysis, legacy losses, underlying assumptions and ROM/QROM boundaries. |
+| G-01 | [Fixed-point Drop-2 hybrid lemma](audit/G01_SAMPLER.md) revised. Current `sign.go` uses floating point | Review fine-mass ratios, single shifts and cube volumes. CDF interval certificates, fixed-width prototype, platform timing, regression and suite upgrade pending. |
+| G-02 | [Layered reduction and profile budgets](SECURITY_PROOF.md) revised | Review delayed commitments, opening counts and transfer order. Complete ideal transcript simulation, rejection and unopened commitment analysis, legacy losses, underlying assumptions and ROM/QROM boundaries. |
 | G-03 | [Two controls and 12 cases](audit/G03_ESTIMATES.md) cleared for Phase A | **Open question. How much preprocessing can be shared across multiple targets using the same A on one path?** Assess other paths with their derived ρ separately. No security credit for sequential +1 or +1.585 bits. Review table differences, conditioning, aggregate proxy and forgery assumptions. |
 | G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
 | G-05 | `guard.go`: no explicit lease token or persistent implementation | [Option A](audit/STAGE1_BATCH3.md) passed review after P2-1. Check the proposed `CleanupErr()` on both guard types. Test stale-holder reserve, consume, release and response checks and new-owner isolation. Document shared durable transactions and obtain host restore and rollback evidence. |
@@ -83,8 +83,8 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | **G-07 Key suite compatibility** | **Design accepted, unimplemented** | Public vectors checked. New root origin binding, v0.5 binary fixtures and migration checks pending |
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
-| G-01 V-01 fixed-point sampler | [Precision and acceptance draft](audit/G01_SAMPLER.md), unimplemented | Verify conditional moments, constant-time operation and feasibility |
-| G-02 Full security reduction | [Allocation and framework](SECURITY_PROOF.md), incomplete proof | Review the single-step input and complete simulation, reduction and historical losses |
+| G-01 V-01 fixed-point sampler | [Hybrid lemma and candidate widths](audit/G01_SAMPLER.md), unimplemented | Independently verify cube integration and coefficients, then check constant-time operation and cost |
+| G-02 Full security reduction | [Profile allocations and framework](SECURITY_PROOF.md), incomplete proof | Check freshness and counts, then complete simulation, reduction and historical losses |
 | G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
@@ -92,6 +92,8 @@ Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STA
 Re-review of `7a79762..4b8137e` accepted all six revisions. [CI 48930673859](https://github.com/C18519898242/threshold-mldsa/actions/runs/48930673859) passed for `4b8137e` on Linux, including formatting, vet and race tests for both builds, five fuzz smoke tests and the benchmark smoke test. The G-03 runs are separate local Linux evidence.
 
 [CI 48933214189](https://github.com/C18519898242/threshold-mldsa/actions/runs/48933214189) passed for `29ad851`. The project reviewer checked the 20 manifest entries and 17 logs for `4b8137e..29ad851` and reported independent Go rates of 98.640%, 97.865% and 98.535%. These observations supplement the original G-03 data. The scripts, §3.3 and this ledger address all four P3 findings.
+
+`29ad851..4d09f81` passed [CI 48969097557](https://github.com/C18519898242/threshold-mldsa/actions/runs/48969097557). P1-1 and P1-2 now use the transfer factor and profile λ for budgeting. P2-1 replaces the challenge union with per-cube integration without assuming salt ensures a fresh challenge. P2-2 separates the index law from boundary coupling. The P3 piecewise CDF and [cost calculation](../scripts/audit/phase_a_budget.py) await review and measurement.
 
 ### Stage 1 batch 2 verification record
 
