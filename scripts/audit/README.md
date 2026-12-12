@@ -64,3 +64,24 @@ python3 -B -m unittest discover -s scripts/audit -v
 [Saved run](sampler_bench.csv) on 2026-12-12 used an Intel Core i5-14600KF, WSL2 Ubuntu 24.04, kernel 5.15.167.4-microsoft-standard-WSL2, Python 3.12.3 and g++ 13.3.0. Round 0 warms each combination. For rounds 1–3 the route order alternates within each source. Report median steady-clock milliseconds for one party generating K slots. Regressions recompute published medians from all 48 rows. Timing and system-source digests vary. Synthetic digests are reproducible with the same fixtures and code. Do not compare times across machines as a speed guarantee.
 
 Both paths generate sign and magnitude grid indices with implicit midpoints. The synthetic source is SplitMix64 for cost tracking only. The system source buffers Linux `getrandom` in 64 KiB chunks. `coin_bytes` counts words consumed, excluding any unused final buffer. The CDF kernel folds the quantile and reads all positive thresholds and coefficients on each coordinate. Rejection uses eight words per trial plus F/64 words on success. Both round entropy consumption up to whole words. Raw coins and sampled indices are never saved. The driver fails on exhausted retries or failed checks. These offline kernels have no production erasure or side-channel assurances and do not run Drop-2 normalization or signing.
+
+## Test-only Go mask prototype
+
+Run from the repository root. The `g01proto` tag adds only test files. The timer requires an explicit environment switch. No signing API or suite changes.
+
+```sh
+go vet -tags g01proto ./...
+go test -count=1 -tags g01proto ./...
+CGO_ENABLED=0 GOAMD64=v1 go test -c -tags g01proto -o /tmp/g01.test .
+G01_MEASURE=1 taskset -c 2 /tmp/g01.test -test.run '^TestG01' -test.v -test.count=1
+go tool objdump -s 'mldsa.g01(Probability|Bernoulli|Trial$|Mul|Inverse|Quantize)' /tmp/g01.test
+python3 -B -m unittest discover -s scripts/audit -v
+```
+
+[Mask code](../../g01_mask_test.go) uses [math/bits](https://pkg.go.dev/math/bits#Mul64) for multiword operations. [Oracles](../../g01_oracle_test.go) alone use big integers on public fixtures. Uniform replay checks three C++ synthetic digests, including discarded-bit conventions. Direct mode uses a buffered system reader. SHAKE256 and AES-CTR start from new batch entropy. Check [Go AES hardware requirements](https://pkg.go.dev/crypto/aes) and [G-02 expansion losses](../../docs/SECURITY_PROOF.md) before considering either expansion mode. Do not deploy these fixtures.
+
+[Measurement code](../../g01_measure_test.go) ran on 2026-12-12 using Go 1.25.0 cross-built on Windows for linux/amd64 v1, CGO disabled, on the same WSL2 CPU 2 as the C++ experiment. The [batch CSV](g01_go_batch.csv) and [Welch CSV](g01_go_welch.csv) contain the corresponding stdout records with the leading `batch,` or `welch,` removed. Keep the header and round 0. Profile IDs 3, 1 and 2 identify MLDSA44, MLDSA65Default and MLDSA65ExportCompat. The saved run includes 144 batches and 15 comparisons. The default workflow does not run these tagged tests. The Python checks recompute both language tables, retry byte counts and Welch scores.
+
+`logical_bytes` counts bytes consumed from the stream, excluding unused buffer tails. Zero means uncounted for float or no generation for normalization. The `strip-` prefix selects the integer cumulative table. All sources use the same fixed-width mapping. Each group rotates mode order and triggers GC before the timer. Float retains the library's unbuffered reader. Compare end-to-end mask costs with that baseline, including its different entropy access pattern.
+
+Welch rows record fixed class 0, fresh class 1, sample variances and signed t. `coordinate32` and `strip32` group 32 repetitions of a coordinate with the same successful trial number. `normalize` has no retries. Use the difference of means divided by the square root of the sum of each variance divided by its sample count. Neither these measurements nor disassembly spot checks establish constant time.

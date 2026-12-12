@@ -2,7 +2,7 @@
 
 [简体中文](G01_SAMPLER.zh-CN.md) · [G-02 budget](../SECURITY_PROOF.md) · [Current implementation](../../sign.go) · [Integer replay](../../scripts/audit/phase_a_budget.py)
 
-**Two Phase A candidates.** The project review accepted the hybrid lemma at `030db49`. Both routes produce independent coordinates on the same fine grid and reuse §4. Prioritize validation of rejection sampling. Production Go still uses floating point.
+**Phase A status.** The hybrid lemma at `030db49` and uniform proposal lemma at `a7aa074` passed project review. Sections 3.3 and 3.4 are new proposals. The Go prototype in §6 is test-only under `g01proto`. Production Go still uses floating point.
 
 ## 1. Hybrid lemma and order
 
@@ -71,7 +71,7 @@ Integrate the degree-seven lower Taylor sum for the exponential on $[0,2]$ to ge
 
 Let $d=256(k+\ell)$ and $s_j=\nu$ in the first block or 1 in the second. The ideal vector g has $d+2$ independent standard normal coordinates. Its direction is uniform on the sphere. Projection to d coordinates has density proportional to $(1-\|x\|^2)^{2/2-1}=1$. Dropping two coordinates and scaling by $s_jr'$ gives the target ellipsoid.
 
-1. Let $H=\sum_{j=1}^{d+2}G_j^2>0$. Round $s_j(2^Fr'-256)G_j/\sqrt H$ to the closest integer $N_j$ congruent to 1 modulo 4 for the first coordinate and 2 for all others. Break ties upwards. Use fixed-round signed comparisons with squared cross-products. The coordinate error is at most 2 units. Set $\hat y_j=N_j2^{-F}$ and $y_j=\lfloor\hat y_j+1/2\rfloor$ using signed floor. Retain the exact residual $N_j-2^Fy_j$.
+1. Let $H=\sum_{j=1}^{d+2}G_j^2>0$. Round the §3.3 approximation to $s_j(2^Fr'-256)G_j/\sqrt H$ to the closest integer $N_j$ congruent to 1 modulo 4 for the first coordinate and 2 for all others. Break ties upwards. Total coordinate error is below $2+2^{-27}$ units. Set $\hat y_j=N_j2^{-F}$ and $y_j=\lfloor\hat y_j+1/2\rfloor$ using signed floor. Retain the exact residual $N_j-2^Fy_j$.
 2. Enforce G-04/G-05 before opening $w=Ay_1+y_2\bmod q$. For a legal challenge compute $v=(cs_1,cs_2)$ in the integer ring and form $z=y+v$ directly. Accept by the following comparison without re-rounding z.
 
 $$
@@ -81,7 +81,7 @@ $$
 
 Always emit the slot flag in a response. Include z only on acceptance. The rejected slot's w is already public. Clear G, N, residuals and undelivered responses on every exit. G-07 must bind algorithm, precision, rounding, scaling and version with a new `samplerTag` and `SignSuiteID` and reject mixed versions. Account separately for legacy counters and floating-point history.
 
-**Support check.** Shrinking the radius by $256\cdot2^{-F}$ dominates weighted grid error $2\sqrt d\,2^{-F}$. The point lies strictly inside the outer ellipsoid. At $F\ge3$ both residue classes avoid half-integers. The left side of the norm test is 1 modulo 4, the right side 0. Integer translations never tie. Each candidate point therefore has a positive-volume neighborhood giving identical rounding and decisions. For a fixed finite tape of peer and public coins, common public error semantics and a finite interaction without side channels, take these neighborhoods slot by slot. Every candidate observable path has positive ideal mass. This only gives $P\ll I$ for observable paths. The relation $P\ll Q$ in §1 follows directly from §2.
+**Support check.** Shrinking the radius by $256\cdot2^{-F}$ dominates weighted grid error $3\sqrt d\,2^{-F}$. The point lies strictly inside the outer ellipsoid. At $F\ge3$ both residue classes avoid half-integers. The left side of the norm test is 1 modulo 4, the right side 0. Integer translations never tie. Each candidate point therefore has a positive-volume neighborhood giving identical rounding and decisions. For a fixed finite tape of peer and public coins, common public error semantics and a finite interaction without side channels, take these neighborhoods slot by slot. Every candidate observable path has positive ideal mass. This only gives $P\ll I$ for observable paths. The relation $P\ll Q$ in §1 follows directly from §2.
 
 ### 3.1 A · Piecewise CDF
 
@@ -89,7 +89,7 @@ Use symmetry with positive segments of width 1/8. Fold the quantile midpoint to 
 
 Take the smallest positive multiple n of eight with $3^n/(8n!)\le2^{-(b_0+3)}$. Use $T=\mathrm{align}_{64}(b_0+8)$. Allow one T-bit fractional unit per final coefficient and per Horner multiply-add. Since $h\le1/8$, combined coefficient and evaluation error is below $4\cdot2^{-T}$. Adding truncation still meets §2. Segment scans and bisection must use identical thresholds at shared endpoints. The coefficient absolute sum is at most $1+e^{20.5}<2^{31}$. Reserve $T+34$ signed accumulator bits and p extra bits for the unrounded product by dyadic h.
 
-$|G_j|<2^{F+6}$ and $H<2^{2F+24}$. Keep squared-comparison midpoint magnitudes below $2^{F+23}$, with products below $2^{4F+70}$. For $|v_j|\le98$ the weighted norm sum is below $2^{2F+62}$. Check signs, carries and all intermediates separately in implementation.
+$|G_j|<2^{F+6}$ and $H<2^{2F+24}$. For $|v_j|\le98$ the weighted norm sum is below $2^{2F+62}$. Check signs, carries and all intermediates separately in implementation.
 
 ### 3.2 B · Fixed-point exponential and Bernoulli split
 
@@ -106,6 +106,40 @@ b_{\rm poly}=0.7^{19}/19!+7\cdot2^{-60},\qquad
 $$
 
 Integrate the pointwise ratio bound over each bin and apply §2.2. B uses eight 64-bit words and 18 polynomial products per trial without secret indexing. Check compiled control flow per platform.
+
+### 3.3 One reciprocal square root per slot
+
+Set $S=2^{2F+64}$ and $Y^*=S/\sqrt H$. Scan every bit pair of H to set $Y_0=S/2^{\lceil\mathrm{bitlen}(H)/2\rceil}$ with masks, without indexing by a secret bit length. Since $H\ge d+2$, the seed lies in $[Y^*/2,Y^*]$. Run 12 integer Newton steps per slot and precompute both scale factors. Each coordinate needs one signed multiword product.
+
+$$
+Y_{i+1}=\left\lfloor Y_i(3S^2-HY_i^2)/(2S^2)\right\rfloor,\quad
+m_s=\left\lfloor s(2^Fr'-256)Y_{12}/2^F\right\rfloor,\quad
+u_j=G_j m_{s_j}/2^{F+64}.
+$$
+
+Without floors the relative error satisfies $e_{i+1}=e_i^2(3-e_i)/2$. On $[0,Y^*]$ the map is monotone with derivative between 0 and 3/2. Each floor introduces less than one unit of absolute error. Compare the exact and rounded trajectories using $S\le2^{704}$ and $|G_j|<2^{F+6}$ to get
+
+$$
+0\le Y^*-Y_{12}
+\le S(2/3)(3/4)^{4096}+2[(3/2)^{12}-1]<260,\qquad
+|u_j-s_j(2^Fr'-256)G_j/\sqrt H|
+<(1+260\nu r')2^{-58}<2^{-27}.
+$$
+
+With $c=1$ for the first coordinate and 2 elsewhere, take $N_j=4\lfloor(\lfloor u_j\rfloor+2-c)/4\rfloor+c$. Use two's complement and signed floor for negatives. Rounding to the residue class costs at most 2 units. Bound the combined error by 3. Since $3\sqrt d<256$ the point remains strictly inside. Recheck §4 using $2\sqrt{d+2}\nu r'+256\nu+3\sqrt d<2^{30}$ with unchanged F. Near ties the result can differ from exact cross-products, so bind a new algorithm version.
+
+Let $f=F/64$ and $q=2f+1$. H uses $2f+2$ words and Y uses q. The squared product with H needs $2q+2f+2$ words of scratch and the Newton numerator needs $3q+1$, both at most 34. Very short vectors rule out assuming typical H. For $m_s<2^{2F+86}$ reserve $2f+2$ words and for coordinate products reserve $3f+3$. As $|G_j|\le\sqrt H$, signed N needs just $f+1$ words. See [fixed-width code](../../g01_mask_test.go) and [independent big-integer tests](../../g01_oracle_test.go).
+
+### 3.4 Strip proposal for B
+
+Keep §2.2 as the uniform baseline. Alternatively assign integer powers of two to magnitude strips j. D is from §3.2. Clipping only limits the proposal table width. Every tail strip has positive mass.
+
+$$
+k_j=\min(32,\lfloor j^2 2^{55}/D\rfloor),\quad w_j=2^{32-k_j},\quad
+W=\sum_{j=0}^{a-1}w_j<2^{34}.
+$$
+
+Use W as the multiply-high range in §2.2. Scan cumulative weights with arithmetic masks to select j and $k_j$. Invalid proposals still run the scan and Bernoulli check. Keep signs and fractional bits unchanged. Monotonicity of e in §3.2 ensures $e\ge k_j$. Change only the zero-bit test to $e-k_j$, still reading all five words. Thus $w_j2^{-(e-k_j)}=2^{32}2^{-e}$ with a coordinate-independent factor. Conditional on success both proposals give exactly the same P, retaining β and §4. Use each proposal's own count law. Multiplying the §2.2 integral lower bound by $(1-W/2^{64})(1-\beta)2^{32}/W$ gives success above 1/2. Retain the 4096 cap. This is an independent proposal design.
 
 ## 4. Coupling Q to I at boundaries
 
@@ -173,7 +207,7 @@ Estimate $s\approx\sqrt{2\pi}/(2a)$ ignoring truncation, invalid integer proposa
 | `MLDSA65Default` | 4369.276 | 19.705 | 4358.654 | 86.030 | 50.7× |
 | `MLDSA65ExportCompat` | 2760.447 | 12.708 | 2791.735 | 53.441 | 52.2× |
 
-Time starts with coin generation and ends with all fine indices written for one party and batch, including A scans and B retries. Exclude offline tables, normalization, ring operations, network, erasure and signing retries. These timings cannot predict signature throughput. B spends substantial time on entropy but merits the first fixed-width Go evaluation. Neither prototype has undergone constant-time review. Decimal fixtures for A are timing inputs only. Defer interval certification until A is selected.
+Time starts with coin generation and ends with all fine indices written for one party and batch, including A scans and B retries. Exclude offline tables, normalization, ring operations, network, erasure and signing retries. These timings cannot predict signature throughput. See §6 for complete Go mask timings. Neither prototype has undergone constant-time review. Decimal fixtures for A are timing inputs only. Defer interval certification until A is selected.
 
 ### 5.4 Acceptance
 
@@ -181,3 +215,27 @@ Time starts with coin generation and ends with all fine indices written for one 
 - Use independent high-precision intervals for tails, minimum norm, signed half-integers, modulo 4 ties, both sides of the shell, maximal shifts and accumulator extremes. Exhaust reduced-dimensional masses including rejected w and open-only paths. Production vectors await stabilization.
 - Require fixed control flow and memory access for masks, fixed-round division and square-root comparisons, `NegacyclicMulInt`, `IntPolyToPoly`, responses and rejection. Inspect assembly, carries and erasure per platform. Only branch on the flag for encoding once it is public. Use chi-square, KS and Welch timing checks for diagnostics only.
 - Phase A should review normalization of B weights, retry timing and common aborts. Production needs platform assembly, timing and entropy evidence. G-02 ideal transcript simulation and historical losses remain open.
+
+## 6. Fixed-width Go mask batches
+
+[Replay](../../scripts/audit/README.md) · [Batch records](../../scripts/audit/g01_go_batch.csv) · [Welch statistics](../../scripts/audit/g01_go_welch.csv) · [Timing code](../../g01_measure_test.go). Go 1.25.0, Linux amd64, WSL2 i5-14600KF, logical CPU 2, single-threaded. Warm one batch per profile and mode, then rotate order for five batches and report median milliseconds. U is uniform and S is the strip proposal. Direct uses `crypto/rand` buffered in 64 KiB chunks, XOF is SHAKE256 and AES is AES-256-CTR.
+
+| Profile | Float | Normalize alone | U direct | U XOF | U AES | S direct | S XOF | S AES |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 15.726 | 5.539 | 120.096 | 122.181 | 36.631 | 25.748 | 26.296 | 12.545 |
+| `MLDSA65Default` | 10.765 | 5.059 | 96.390 | 97.304 | 30.259 | 19.439 | 20.395 | 10.078 |
+| `MLDSA65ExportCompat` | 6.587 | 3.154 | 59.731 | 61.579 | 19.030 | 12.089 | 12.548 | 6.211 |
+
+Float calls the existing `sampleDrop2MaskFrom(rand.Reader, ...)` K times. Fixed-width totals include batch setup, fresh entropy, trials, normalization, quantization and scratch cleanup. Output N and integer y determine the exact residual. All columns include allocation and exclude output erasure. The isolated normalization measurement uses pre-generated batches. Normalization is already included in fixed totals. Salt, w, commitments, rejection decisions and later signing are outside the timer. Divide total coordinates by total trials across the five AES batches. MB means average logical coin bytes per batch divided by one million, excluding unused final buffer bytes.
+
+| Profile | U acceptance | U MB | S acceptance | S MB |
+| --- | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 7.35% | 59.216 | 55.41% | 9.677 |
+| `MLDSA65Default` | 6.28% | 47.742 | 55.33% | 7.019 |
+| `MLDSA65ExportCompat` | 6.26% | 29.955 | 55.44% | 4.380 |
+
+**Diagnostics.** For each profile and proposal fix success at trial 1 or 4 separately. Time 10,000 fixed and 10,000 fresh synthetic inputs in randomized pairs per stratum. Each observation repeats the same coordinate 32 times, excluding preparation and refills. Separately compare 1,000 very short and 1,000 fresh vectors per profile for single-slot normalization. Maximum absolute t was 1.755419 over 15 groups without outlier removal. A finite virtualized run cannot prove isochrony and does not test system entropy or other platforms.
+
+Inspected `g01Probability`, `g01Bernoulli`, `g01Trial` and the inlined strip scan in the measured Linux amd64 binary. Shifts use `SHLQ CL` and masks use `SBBQ`. Observed conditional jumps correspond to public configuration, loops, lengths or stack checks. Each trial uses eight words and 18 steps. Only aggregate acceptance selects a retry. Also inspected the same functions for Windows amd64 and cross-compiled Linux arm64. The former also used `SHLQ` and `SBBQ`. The latter used `LSL` for the variable shift. No ARM hardware timing was performed. Full platform, compiler, cache and erasure validation remains open.
+
+**Decision.** Review strips first and keep direct entropy as the baseline. AES was fastest here, subject to PRG loss in [G-02 §3](../SECURITY_PROOF.md) and platform requirements. SHAKE256 did not outperform direct reads here. Tests do not change the production suite.

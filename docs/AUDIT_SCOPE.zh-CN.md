@@ -20,7 +20,7 @@
 
 | ID | 当前源码依据 | 闭合所需证据 |
 | --- | --- | --- |
-| G-01 | [混合引理](audit/G01_SAMPLER.zh-CN.md)获项目复核接受，两条定宽坐标原型已计时。`sign.go` 仍用浮点 | 优先核对拒绝权重、计时独立性与耗尽模型。待 Go 实现、旁路核验、回归与套件升级。仅选定逆 CDF 时认证系数。 |
+| G-01 | [均匀拒绝引理](audit/G01_SAMPLER.zh-CN.md)获项目复核接受，定宽 Go 仅供测试 | 复核 Newton 舍入、分段权重、随机源与平台旁路。生产实现、回归与套件升级未完成。 |
 | G-02 | [分层归约与分档预算](SECURITY_PROOF.zh-CN.md)已修订 | 复核延迟承诺、按开启计数与迁移顺序。补齐理想 transcript 模拟、拒绝与未开启承诺、旧钥损失、底层假设和 ROM/QROM 边界。 |
 | G-03 | [两组标准对照和 12 个场景](audit/G03_ESTIMATES.zh-CN.md)已获准进入 Phase A | **开放问题：同一路径的三方共享 A，预处理能在多个目标间分摊多少？** 跨路径按各自派生的 ρ 另审。顺序重复的 +1、+1.585 bit 不能计作安全增益。复核公开表差异、条件化、聚合近似和伪造假设。 |
 | G-04 | `sign.go` 在 Round 2 公开掩码的公开像，Round 3 才预留／消费 | 将持久屏障前移到 Round 2 输出前，保持 fail closed 与不可退还消费。测试 guard 失败、重复／重启会话、非法消息和配额耗尽。验证重用同一 `sessionID` 重启时重新采样掩码，且去重机制仍拒绝已消费的批次。同步双语规格。 |
@@ -63,7 +63,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `fuzz_test.go` 中已实现的原生 fuzz 目标：`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`。在隔离环境中逐个用有界命令 `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` 执行。解析器 round trip 只对接受的规范输入执行；状态机 fuzz 必须检查失败状态不变量（中止／结束状态、租约释放与原始底层缓冲区清零），不能仅检查无 panic。
 
-[复算说明](../scripts/audit/README.md)覆盖 G-03 离线校验和 G-01 双原型计时。G-03 谱筛选针对建钥。G-01 计时仅覆盖正态坐标生成。
+[复算说明](../scripts/audit/README.md)覆盖 G-03 离线校验、G-01 C++ 坐标计时和 Go 整批掩码计时。均未测完整签名。
 
 ## 6. 执行状态
 
@@ -83,7 +83,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | **G-07 新旧密钥套件兼容** | **设计获接受，未实现** | 公开向量已复核，新增根来源绑定、v0.5 二进制样本与迁移仍待验证 |
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
-| G-01 V-01 定点采样器 | [双候选和批量计时](audit/G01_SAMPLER.zh-CN.md)，未接入签名 | 复核拒绝候选和熵源成本，验证定宽 Go 与旁路性质 |
+| G-01 V-01 定点采样器 | [Go 掩码原型与分层计时](audit/G01_SAMPLER.zh-CN.md)，未接入签名 | 复核分段提议与归一化，验证随机源和常量时间前提 |
 | G-02 完整安全归约 | [分档预算与分层框架](SECURITY_PROOF.zh-CN.md)，证明未闭合 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
@@ -96,6 +96,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 `29ad851..4d09f81` 的 [CI 48969097557](https://github.com/C18519898242/threshold-mldsa/actions/runs/48969097557) 通过。复审后按 P1-1、P1-2 改为迁移因子和分档 λ 定预算。P2-1 以逐格胞积分去掉全挑战并集，未假定盐能保证挑战新鲜。P2-2 按索引分布和边界耦合分两步证明。P3 的分段 CDF 与[成本复算](../scripts/audit/phase_a_budget.py)供评审，尚无实测。
 
 `4d09f81..030db49` 的 [CI 48971399175](https://github.com/C18519898242/threshold-mldsa/actions/runs/48971399175) 通过。混合引理可进入 Phase A。按 P1、P3 补充全表扫描量、等时拒绝设计与[同机计时](../scripts/audit/sampler_bench.csv)。G-02 分档预算不变。
+
+`030db49..a7aa074` 的 [CI 48973729766](https://github.com/C18519898242/threshold-mldsa/actions/runs/48973729766) 通过。项目复核接受均匀提议。P2-1 改为每槽一次 Newton 归一化，P2-2 增加分段提议和三种随机源，P3 增加 Linux amd64 汇编抽查及[分层 Welch 记录](../scripts/audit/g01_go_welch.csv)。`g01proto` 需另行执行，常规 CI 不覆盖。
 
 ### 阶段 1 第 2 批验证记录
 

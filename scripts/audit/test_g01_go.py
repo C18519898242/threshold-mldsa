@@ -1,0 +1,76 @@
+"""Recompute the fixed-width Go tables and the stratified timing diagnostics."""
+import csv
+import math
+from pathlib import Path
+from statistics import median
+import unittest
+
+import phase_a_budget as budget
+
+HERE = Path(__file__).resolve().parent
+IDS = {"MLDSA44": "3", "MLDSA65Default": "1", "MLDSA65ExportCompat": "2"}
+
+
+def observations(kind):
+    with (HERE / f"g01_go_{kind}.csv").open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+class FixedMaskTests(unittest.TestCase):
+    def test_newton(self):
+        for p in budget.profiles():
+            w = budget.derive(p)
+            budget.normalization_bound(p, w)
+            with self.assertRaisesRegex(ValueError, "inverse accuracy"):
+                budget.normalization_bound(p, w, 10)
+
+    def test_batch_tables(self):
+        runs = observations("batch")
+        self.assertEqual(len(runs), 144)
+        modes = ("float", "normalize", "direct", "shake256", "aesctr",
+                 "strip-direct", "strip-shake256", "strip-aesctr")
+        for p in budget.profiles():
+            count = (p.d+2)*p.parallel
+            extra = count*budget.derive(p).f//8
+            times, usage = [], []
+            for mode in modes:
+                group = [r for r in runs if r["profile"] == IDS[p.name] and r["mode"] == mode]
+                self.assertEqual(sorted(r["round"] for r in group), list("012345"))
+                for row in group:
+                    trials = int(row["trials"])
+                    self.assertGreater(float(row["ms"]), 0)
+                    if mode in ("float", "normalize"):
+                        self.assertEqual((trials, int(row["logical_bytes"])), (0, 0))
+                    else:
+                        self.assertTrue(count <= trials <= 4096*count)
+                        self.assertEqual(int(row["logical_bytes"]), trials*64+extra)
+                kept = [r for r in group if r["round"] != "0"]
+                times.append(f'{median(float(r["ms"]) for r in kept):.3f}')
+                if mode.endswith("aesctr"):
+                    rate = 5*count/sum(int(r["trials"]) for r in kept)
+                    volume = sum(int(r["logical_bytes"]) for r in kept)/5e6
+                    usage.extend([f"{rate:.2%}", f"{volume:.3f}"])
+            for lang in ("", ".zh-CN"):
+                path = HERE.parents[1]/"docs"/"audit"/f"G01_SAMPLER{lang}.md"
+                lines = path.read_text(encoding="utf-8").splitlines()
+                for cells in (times, usage):
+                    self.assertIn(f"| `{p.name}` | " + " | ".join(cells) + " |", lines)
+
+    def test_welch(self):
+        rows = observations("welch")
+        expected = {(pid, scope, k) for pid in IDS.values()
+                    for scope in ("coordinate32", "strip32", "normalize")
+                    for k in ([0] if scope == "normalize" else [1, 4])}
+        for r in rows:
+            expected.remove((r["profile"], r["scope"], int(r["count"])))
+            n = 1000 if r["scope"] == "normalize" else 10000
+            self.assertEqual((int(r["n0"]), int(r["n1"])), (n, n))
+            diff = float(r["mean0_ns"])-float(r["mean1_ns"])
+            se = math.sqrt((float(r["var0_ns2"])+float(r["var1_ns2"]))/n)
+            self.assertAlmostEqual(diff/se, float(r["t"]), delta=0.000001)
+        self.assertFalse(expected)
+        # Check the recorded observation. No significance threshold or CT claim.
+        peak = max(abs(float(r["t"])) for r in rows)
+        for lang in ("", ".zh-CN"):
+            path = HERE.parents[1]/"docs"/"audit"/f"G01_SAMPLER{lang}.md"
+            self.assertIn(f"{peak:.6f}", path.read_text(encoding="utf-8"))

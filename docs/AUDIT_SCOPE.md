@@ -20,7 +20,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 
 | ID | Current source evidence | Required closure evidence |
 | --- | --- | --- |
-| G-01 | Project review accepted the [hybrid lemma](audit/G01_SAMPLER.md). Both fixed-width coordinate prototypes timed. Current `sign.go` uses floating point | Review rejection weights, timing independence and exhaustion first. Go implementation, side-channel checks, regression and suite upgrade pending. Certify coefficients only if inverse CDF is selected. |
+| G-01 | Project review accepted the [uniform rejection lemma](audit/G01_SAMPLER.md). Fixed-width Go is test-only | Review Newton rounding, strip weights, entropy and platform leakage. Production implementation, regression and suite upgrade remain open. |
 | G-02 | [Layered reduction and profile budgets](SECURITY_PROOF.md) revised | Review delayed commitments, opening counts and transfer order. Complete ideal transcript simulation, rejection and unopened commitment analysis, legacy losses, underlying assumptions and ROM/QROM boundaries. |
 | G-03 | [Two controls and 12 cases](audit/G03_ESTIMATES.md) cleared for Phase A | **Open question. How much preprocessing can be shared across multiple targets using the same A on one path?** Assess other paths with their derived ρ separately. No security credit for sequential +1 or +1.585 bits. Review table differences, conditioning, aggregate proxy and forgery assumptions. |
 | G-04 | `sign.go`: Round 2 reveals masks' public image before Round 3 reserves/consumes | Move the durable barrier before Round 2 output and preserve fail-closed transitions and nonrefundable consumption. Test guard failure, duplicate/restarted sessions, invalid messages and quota exhaustion. Verify that a restart with the same `sessionID` draws fresh masks and that deduplication still rejects a previously consumed batch. Synchronize both specifications. |
@@ -63,7 +63,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, and `FuzzSignStateMachine`. Invoke each target separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` inside the isolated environment. Parser round trips run only on accepted canonical input; state-machine fuzzing verifies failure-state invariants (aborted/done state, lease release, and zeroized original backing buffers).
 
-[Replay instructions](../scripts/audit/README.md) cover G-03 offline checks and both G-01 prototypes. G-03 screening concerns key generation. G-01 timings cover only normal coordinate generation.
+[Replay instructions](../scripts/audit/README.md) cover G-03 offline checks, G-01 C++ coordinate timings and Go mask batches. Full signing is outside these timings.
 
 ## 6. Execution status
 
@@ -83,7 +83,7 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | **G-07 Key suite compatibility** | **Design accepted, unimplemented** | Public vectors checked. New root origin binding, v0.5 binary fixtures and migration checks pending |
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
-| G-01 V-01 fixed-point sampler | [Two candidates and batch timings](audit/G01_SAMPLER.md), no signing integration | Review rejection and entropy costs, then verify fixed-width Go and side-channel properties |
+| G-01 V-01 fixed-point sampler | [Go mask prototype and stratified timing](audit/G01_SAMPLER.md), no signing integration | Review strips and normalization, then verify entropy and constant-time premises |
 | G-02 Full security reduction | [Profile allocations and framework](SECURITY_PROOF.md), incomplete proof | Check freshness and counts, then complete simulation, reduction and historical losses |
 | G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
 
@@ -96,6 +96,8 @@ Re-review of `7a79762..4b8137e` accepted all six revisions. [CI 48930673859](htt
 `29ad851..4d09f81` passed [CI 48969097557](https://github.com/C18519898242/threshold-mldsa/actions/runs/48969097557). P1-1 and P1-2 now use the transfer factor and profile λ for budgeting. P2-1 replaces the challenge union with per-cube integration without assuming salt ensures a fresh challenge. P2-2 separates the index law from boundary coupling. The P3 piecewise CDF and [cost calculation](../scripts/audit/phase_a_budget.py) await review and measurement.
 
 `4d09f81..030db49` passed [CI 48971399175](https://github.com/C18519898242/threshold-mldsa/actions/runs/48971399175). The hybrid lemma can enter Phase A. P1 and P3 add full scan volumes, an isochronous rejection design and [same-host timings](../scripts/audit/sampler_bench.csv). G-02 profile budgets remain unchanged.
+
+`030db49..a7aa074` passed [CI 48973729766](https://github.com/C18519898242/threshold-mldsa/actions/runs/48973729766). Project review accepted uniform proposals. P2-1 adds one Newton normalization per slot. P2-2 adds strips and three entropy sources. P3 includes Linux amd64 assembly spot checks and [stratified Welch records](../scripts/audit/g01_go_welch.csv). Run `g01proto` separately from normal CI.
 
 ### Stage 1 batch 2 verification record
 

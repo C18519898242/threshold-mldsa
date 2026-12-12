@@ -137,13 +137,14 @@ def validate(row, w):
     check(cell_factor(row) < 2**14 and row.nu*row.outer < 2**22, "geometry")
     # Normalization, radius shrinkage and rounding to a residue class.
     root = isqrt(row.d+1)+1
-    check(2*root < 256 and 2*root*row.nu*row.outer + 256*row.nu + 2*root < 2**30,
+    check(3*root < 256 and 2*root*row.nu*row.outer + 256*row.nu + 3*root < 2**30,
           "direction error")
     share = neg(row.target + EXTRA + 2 + ceil_log2(3*row.slots))
     check((row.d+2)*2*neg(5*w.a*w.a//7) <= share, "tail allocation")
     check(neg(650) <= share, "short norm allocation")
     check((1 << 14)*neg(w.f-30) <= share, "boundary allocation")
     check(boundary_error(row, w) <= neg(row.target+EXTRA), "coupling budget")
+    normalization_bound(row, w)
 
 
 def cost(row, w):
@@ -152,6 +153,18 @@ def cost(row, w):
     horner = (row.d+2)*(w.p-3)*(2*w.terms-1)
     coeff_bytes = 8*w.a * (2*w.terms) * (align(w.t+34)//8)
     return random_bytes, horner, coeff_bytes
+
+
+def normalization_bound(row, w, rounds=12):
+    # Scaled Newton recurrence versus its real trajectory plus per-step floors.
+    check(w.f in (256, 320), "supported Q widths")
+    scale = 1 << (2*w.f+64)
+    ideal = scale*Fraction(2, 3)*Fraction(3, 4)**(1 << rounds)
+    error = ideal + 2*(Fraction(3, 2)**rounds-1)
+    check(error < 260, "inverse accuracy")
+    check((1+260*row.nu*row.outer)*neg(58) < neg(27), "factor accuracy")
+    q = 2*(w.f//64)+1
+    check(3*q+1 <= 34 and 2*q+2*(w.f//64+1) <= 34, "Newton product width")
 
 
 def rejection_bounds(row, w, degree=18, cap=4096):
@@ -176,6 +189,11 @@ def rejection_bounds(row, w, degree=18, cap=4096):
     # Availability diagnostic for 3L blocks only. Aborted Round 1 is separate.
     check(3*row.slots*(row.d+2)*Fraction(19, 20)**cap < neg(row.target+18),
           "retry cap")
+    # The alternative strip weights cancel exactly, including the clipped tail.
+    weights = [1 << (32-min(32, (j*j << 55)//den)) for j in range(w.a)]
+    total = sum(weights)
+    check(total < 2**34 and (1-total*neg(64))*(1-beta)*area*2**32/total > Fraction(1, 2),
+          "strip acceptance")
     return beta
 
 
