@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"testing"
+
+	"github.com/C18519898242/threshold-mldsa/internal/ring"
 )
 
 // Public test keys only. Never record private masks or intermediate responses.
@@ -55,6 +57,9 @@ func runVectorV5(t *testing.T, keys [3]*KeyShare) signVectorV5 {
 					msgs[i], err = s.AdvanceRound2(peers)
 				case 33:
 					msgs[i], err = s.AdvanceRound3(peers)
+					if err == nil {
+						checkG02Opening(t, s, prev[i])
+					}
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -85,6 +90,64 @@ func runVectorV5(t *testing.T, keys [3]*KeyShare) signVectorV5 {
 	}
 	t.Fatal("no signature")
 	return signVectorV5{}
+}
+
+// Check the simulator's byte inputs and reversed response equation against
+// the actual Round 2 frame, including slots that Finalize will never select.
+func checkG02Opening(t *testing.T, s *signSession, opening RoundMessage) {
+	t.Helper()
+	sc := s.params.scheme
+	i := int(opening.From) - 1
+	body := opening.Payload[33+4+64:] // v5 header, batch, echo
+	for m, accepted := range s.myAccepted {
+		width := 32 + sc.PackedModQSize
+		entry := body[:width]
+		body = body[width:]
+		h := sha3.NewSHAKE256()
+		h.Write([]byte("mldsa-tss/sign-r1/v5"))
+		h.Write(s.signCtx)
+		h.Write(appendUint32BE(nil, s.batch))
+		h.Write(appendUint32BE(nil, uint32(m)))
+		h.Write([]byte{1, byte(opening.From)})
+		h.Write(entry)
+		var digest [64]byte
+		h.Read(digest[:])
+		if digest != s.comW[m][i] {
+			t.Fatalf("slot %d: salted commitment", m)
+		}
+
+		high := ring.NewVec(sc.K)
+		for b := range high {
+			for j := range high[b] {
+				var total uint32
+				for _, w := range s.peerW[m] {
+					total = ring.AddModQ(total, w[b][j])
+				}
+				high[b][j], _ = sc.DecomposeFIPS(total)
+			}
+		}
+		h.Reset()
+		h.Write(s.mu[:])
+		h.Write(sc.PackW1(high))
+		seed := make([]byte, sc.CTildeSize)
+		h.Read(seed)
+		c := sc.SampleInBall(seed)
+		if !bytes.Equal(seed, s.cTilde[m]) || c != s.cBall[m] {
+			t.Fatalf("slot %d: challenge", m)
+		}
+		if !accepted {
+			continue
+		}
+		cHat := ring.NTT(ring.IntPolyToPoly(c))
+		ct := ring.NewVec(sc.K)
+		for b, pub := range s.share.PartyPublicT[i] {
+			ct[b] = ring.InvNTT(ring.PointwiseMul(cHat, ring.NTT(pub)))
+		}
+		az := computePublicT(s.matA, s.myZ1[m], s.myZ2[m])
+		if !bytes.Equal(sc.PackModQ(ring.VecSubModQ(az, ct)), entry[32:]) {
+			t.Fatalf("slot %d: reconstructed opening", m)
+		}
+	}
 }
 
 func TestG01SignV5Golden(t *testing.T) {

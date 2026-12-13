@@ -21,7 +21,7 @@
 | ID | 当前源码依据 | 闭合所需证据 |
 | --- | --- | --- |
 | G-01 | [定宽分段采样](../g01_mask.go)直接使用 `crypto/rand`，[sign.go](../sign.go) 执行精确整数拒采 | 待复核[混合引理](audit/G01_SAMPLER.zh-CN.md)、机器码、清零和硬件时序。 |
-| G-02 | [分层归约与分档预算](SECURITY_PROOF.zh-CN.md)已修订 | 复核延迟承诺、按开启计数与迁移顺序。补齐理想 transcript 模拟、拒绝与未开启承诺、旧钥损失、底层假设和 ROM/QROM 边界。 |
+| G-02 | [定理 1 与在线模拟](SECURITY_PROOF.zh-CN.md) | **Phase A 首要问题 R2-02**。在实际辅助视图下，能否以足够小的损失模拟拒绝槽的完整开启？复核 §4.2–4.6、建钥选择、有限模拟、底层归约、旧钥损失和 ROM/QROM 边界。 |
 | G-03 | [两组标准对照和 12 个场景](audit/G03_ESTIMATES.zh-CN.md)已获准进入 Phase A | **开放问题：同一路径的三方共享 A，预处理能在多个目标间分摊多少？** 跨路径按各自派生的 ρ 另审。顺序重复的 +1、+1.585 bit 不能计作安全增益。复核公开表差异、条件化、聚合近似和伪造假设。 |
 | G-04 | `sign.go` 先预留和消费再返回 Round 2 | **库内实现复核通过** 核对 [G04 用例](audit/BATCH3_TEST_PLAN.zh-CN.md)及 fuzz 中的实际提交记录，持久账本与重启证据待宿主提供。 |
 | G-05 | `guard.go` 单调代次、原子校验与到期，`sign.go` 条件释放及独立清理诊断 | **库内实现复核通过** [迁移说明](../CHANGELOG.md)列出宿主事务和发送要求。防回滚与实际发送隔离待 G-08 验证。 |
@@ -84,7 +84,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
 | G-01 V-01 定点采样器 | [v5 算术复审通过，已记录 Windows 诊断](audit/G01_SAMPLER.zh-CN.md) | 待裸机 x86-64 和实体 ARM64 验收 |
-| G-02 完整安全归约 | [有限精度条件迁移定理](SECURITY_PROOF.zh-CN.md)待复核 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
+| G-02 完整安全归约 | [定理 1 已通过项目复核，条件模拟已起草](SECURITY_PROOF.zh-CN.md) | 解决 R2-02 与矩阵选择，补齐底层归约与历史损失 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
@@ -112,6 +112,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 阶段 1 第 2 批（`G-06`、`G-09`、`G-11`）**已实现，待审计方确认**，且已有 GitHub Actions run `48820473874`（`6b5c351` 于 `ubuntu-latest`：通过 `gofmt`、默认与 `-tags mldsa_testing` 的 `go vet` 与 `-race`、5 个有界 fuzz 冒烟与 benchmark 冒烟）。后续巩固（`startBatch` 去重重构与 `ErrModeBDisabled`）已在本地 Windows Go 1.25.0 完成复测（`go vet`、双构建 `go test` 与 5s fuzz 冒烟）。`4154e3e` 的 [CI 48822762603](https://github.com/C18519898242/threshold-mldsa/actions/runs/48822762603) 已在 `ubuntu-latest` 通过格式检查、双构建 vet 与 `-race`、5 个 fuzz 冒烟和 benchmark 冒烟。
 
 `1908737` 通过 [CI 48985912600](https://github.com/C18519898242/threshold-mldsa/actions/runs/48985912600) 和 G-01 算术、G-07 激活项目复审。本轮补充溢出拒绝、预算与参数对照以及堆分配核验。Windows 检测到虚拟化。两项硬件验收、宿主联验与 G-02 §4.1 的两个不等式仍待完成。
+
+`9c36707` 通过 [CI 49051545473](https://github.com/C18519898242/threshold-mldsa/actions/runs/49051545473)。项目复核确认 G-01 四项修正已落实，定理 1 可交外部评审。[G-02 §4.2–4.6](SECURITY_PROOF.zh-CN.md)给出本地提取、延迟开启、挑战编程与接受响应反推开启的步骤。[有理数复算](../scripts/audit/ideal_simulation.py)给出的球冠加法界按配置顺序为 135、134、137 位，后两档未达 192 位参考目标。备选乘性界依赖独立的条件拒绝假设。
 
 ## 7. 冻结清单
 

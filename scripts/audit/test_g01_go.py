@@ -40,8 +40,9 @@ class FixedMaskTests(unittest.TestCase):
         self.check_batches("direct")
         self.check_batches("windows")
 
-    def check_batches(self, run):
-        runs = observations("batch", run)
+    def check_batches(self, run, runs=None):
+        if runs is None:
+            runs = observations("batch", run)
         modes = ("float", "normalize", "direct", "strip-direct")
         self.assertEqual(len(runs), len(IDS)*len(modes)*6)
         for p in budget.profiles():
@@ -65,6 +66,8 @@ class FixedMaskTests(unittest.TestCase):
                     rate = 5*count/sum(int(r["trials"]) for r in kept)
                     volume = sum(int(r["logical_bytes"]) for r in kept)/5e6
                     usage.extend([f"{rate:.2%}", f"{volume:.3f}"])
+            if run is None:  # A fresh hardware run has no published table.
+                continue
             cells_ms = [f"{v:.3f}" for v in times]
             if run == "direct":
                 cells_ms.append(f"{times[3]/times[0]:.2f}×")
@@ -78,10 +81,24 @@ class FixedMaskTests(unittest.TestCase):
         self.check_welch("direct")
         self.check_welch("windows")
 
-    def check_welch(self, run):
-        rows = observations("welch", run)
+    def test_measurement_log(self):
+        lines = []
+        for name in ("batch", "welch"):
+            saved = (HERE / f"g01_windows_{name}.csv").read_text(encoding="utf-8")
+            lines.extend(f"{name},{row}" for row in saved.splitlines())
+        log = "\n".join(lines)
+        passed = "\n--- PASS: TestG01Measure (1.00s)\nPASS\n"
+        self.assertGreaterEqual(check_measurement(log + passed), 0)
+        with self.assertRaises(ValueError):
+            check_measurement(log + "\nPASS\n")
+        with self.assertRaises(AssertionError):
+            check_measurement("\n".join(lines[:-1]) + passed)
+
+    def check_welch(self, run, rows=None):
+        if rows is None:
+            rows = observations("welch", run)
         single_slot = {"normalize"}
-        if run == "windows":
+        if run != "direct":
             single_slot.add("decision")
         expected = {(pid, scope, k) for pid in IDS.values()
                     for scope in single_slot | {"coordinate32", "strip32"}
@@ -96,6 +113,31 @@ class FixedMaskTests(unittest.TestCase):
         self.assertFalse(expected)
         # Check the recorded observation. No significance threshold or CT claim.
         peak = max(abs(float(r["t"])) for r in rows)
+        if run is None:
+            return peak
         for lang in ("", ".zh-CN"):
             path = HERE.parents[1]/"docs"/"audit"/f"G01_SAMPLER{lang}.md"
             self.assertIn(f"{peak:.6f}", path.read_text(encoding="utf-8"))
+
+
+def check_measurement(log):
+    """Validate TestG01Measure stdout independently of historical timings."""
+    lines = log.splitlines()
+    if "PASS" not in lines or not any(s.startswith("--- PASS: TestG01Measure ") for s in lines):
+        raise ValueError("missing successful TestG01Measure run")
+
+    def records(prefix):
+        return list(csv.DictReader(s[len(prefix):] for s in lines if s.startswith(prefix)))
+
+    checks = FixedMaskTests()
+    checks.check_batches(None, records("batch,"))
+    return checks.check_welch(None, records("welch,"))
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=check_measurement.__doc__)
+    parser.add_argument("log", type=Path)
+    peak = check_measurement(parser.parse_args().log.read_text(encoding="utf-8"))
+    print(f"72 batches, 18 Welch groups, max |t| = {peak:.6f} (diagnostic only)")

@@ -50,6 +50,10 @@ Run `python -B scripts/audit/phase_a_budget.py` to check the separate [G-02 allo
 
 The saved analysis uses the public constants at `4b8137e`. Compare like-for-like models using the reports. The block size, Core-SVP exponent, MATZOV work estimate and conditional probability factor answer different questions.
 
+## G-02 ideal interaction
+
+Run `python -B scripts/audit/ideal_simulation.py` to check the numerical bounds in [§§4.3–4.6](../../docs/SECURITY_PROOF.md) and `python -B -m unittest discover -s scripts/audit -p test_ideal_simulation.py` for the bilingual table and signed-measure regression. These checks use exact fractions, including the rounding cells of a small one-dimensional example. The uniform matrix estimate requires separate setup analysis. No script estimates the R2-02 computational advantage. Run `go test -count=1 -run '^TestG01SignV5Golden$' .` to check the commitment input, aggregate challenge and accepted opening equation on both key generations.
+
 ## G-01 offline prototype replay
 
 From the repository root on little-endian Linux x86-64 with Python 3.12 and g++ 13, select an available logical CPU. The saved run used CPU 2.
@@ -87,5 +91,30 @@ python3 -B -m unittest discover -s scripts/audit -v
 `logical_bytes` counts bytes consumed from the stream, excluding unused buffer tails. Zero means uncounted for float or no generation for normalization. The `strip-` prefix selects the integer cumulative table. All sources use the same fixed-width mapping. Each group rotates mode order and triggers GC before the timer. Float retains the library's unbuffered reader. Compare end-to-end mask costs with that baseline, including its different entropy access pattern.
 
 The post-integration Windows [batches](g01_windows_batch.csv) and [Welch rows](g01_windows_welch.csv) were captured on 2026-12-13. See [G-01 §7.1](../../docs/audit/G01_SAMPLER.md) for environment and scope. Build as above with a Windows output path, set `G01_MEASURE=1`, and run only `-test.run ^TestG01Measure$ -test.v` with process affinity mask 4. The measured binary SHA-256 was `047994c1ce5db82aff4d450de663e197a00431850e2bcd8cd6443106d91fffb0`. The new `decision` rows time the sum and comparison with one common outcome. The earlier WSL files retain their original 15 groups. Replay those at `1908737`. CI checks recorded statistics without timing fresh executions.
+
+### Collect a fresh Linux hardware run
+
+Run from a clean checkout on each target separately. Set CPU to an available logical core. Keep the new directory with its raw log, build metadata and disassembly. Record the actual hardware, virtualization status, load, power policy and entropy path alongside it. A missing virtualization indicator does not certify a physical host.
+
+```sh
+set -eu
+CPU=2
+out=$(mktemp -d)
+echo "$out"
+git rev-parse HEAD > "$out/revision"
+git status --porcelain > "$out/status"
+uname -smr > "$out/kernel"
+LC_ALL=C lscpu > "$out/cpu"
+echo "$CPU" > "$out/core"
+CGO_ENABLED=0 go test -trimpath -c -tags g01proto -o "$out/g01.test" .
+go version -m "$out/g01.test" > "$out/build"
+sha256sum "$out/g01.test" > "$out/sha256"
+go tool objdump -s 'mldsa\.g01' "$out/g01.test" > "$out/g01.asm"
+test -s "$out/g01.asm"
+G01_MEASURE=1 taskset -c "$CPU" "$out/g01.test" -test.run '^TestG01Measure$' -test.v > "$out/raw.log"
+python3 -B scripts/audit/test_g01_go.py "$out/raw.log"
+```
+
+The final command checks mode and trial counts, logical byte totals, strata and Welch arithmetic without comparing new times to archived medians. Review the generated code, inlined callers and timing evidence on each platform separately. A successful replay makes no constant-time claim.
 
 Welch rows record fixed class 0, fresh class 1, sample variances and signed t. `coordinate32` and `strip32` group 32 repetitions of a coordinate with the same successful trial number. `normalize` has no retries. Use the difference of means divided by the square root of the sum of each variance divided by its sample count. Neither these measurements nor disassembly spot checks establish constant time.
