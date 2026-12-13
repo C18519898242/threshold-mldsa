@@ -115,6 +115,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `9c36707` 通过 [CI 49051545473](https://github.com/C18519898242/threshold-mldsa/actions/runs/49051545473)。项目复核确认 G-01 四项修正已落实，定理 1 可交外部评审。[G-02 §4.2–4.6](SECURITY_PROOF.zh-CN.md)给出本地提取、延迟开启、挑战编程与接受响应反推开启的步骤。[有理数复算](../scripts/audit/ideal_simulation.py)给出的球冠加法界按配置顺序为 135、134、137 位，后两档未达 192 位参考目标。备选乘性界依赖独立的条件拒绝假设。
 
+`1084364` 通过 [CI 49055300441](https://github.com/C18519898242/threshold-mldsa/actions/runs/49055300441)。项目复核认可 §4.2–4.4 的结构和 §4.5 的有符号测度恒等式。§4.3 的矩阵期望界和 §4.6 的有限采样常数尚未独立复核。[§4.5](SECURITY_PROOF.zh-CN.md) 已说明仅凭无条件像的区分界推导乘性路线仍会留下球冠加法项，并区分了该概率界与 G-03 工作量估值。
+
 ## 7. 冻结清单
 
 - 最终准确代码 commit／tag、脏工作区声明、源码／依赖／样本哈希及选定的受跟踪文件清单。

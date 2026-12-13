@@ -115,6 +115,8 @@ Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor s
 
 `9c36707` passed [CI 49051545473](https://github.com/C18519898242/threshold-mldsa/actions/runs/49051545473). Project review accepted all four G-01 follow-ups and Theorem 1 for external review. [G-02 §§4.2–4.6](SECURITY_PROOF.md) specify local extraction, delayed opening, challenge programming and reconstruction from accepted responses. [Exact arithmetic](../scripts/audit/ideal_simulation.py) gives additive cap bounds of 135, 134 and 137 bits in profile order. The latter two fall short of the 192-bit reference. The alternative multiplicative bound requires a separate conditional rejection assumption.
 
+`1084364` passed [CI 49055300441](https://github.com/C18519898242/threshold-mldsa/actions/runs/49055300441). Project review accepted the structure of §§4.2–4.4 and the signed-measure identity in §4.5. The matrix expectation in §4.3 and finite sampling constants in §4.6 still need independent review. [Section 4.5](SECURITY_PROOF.md) now shows why the unconditional image gap alone leaves an additive cap term and distinguishes this probability bound from G-03 work estimates.
+
 ## 7. Freeze checklist
 
 - Exact final code commit and tag, plus dirty-state declaration, source/dependency/fixture hashes and selected tracked-file manifest.

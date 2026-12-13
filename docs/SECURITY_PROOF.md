@@ -2,7 +2,7 @@
 
 [简体中文](SECURITY_PROOF.zh-CN.md) · [Specification §§2.1 and 7.3](PROTOCOL_SPEC.md) · [G-01 design](audit/G01_SAMPLER.md) · [Recompute the budget](../scripts/audit/phase_a_budget.py)
 
-**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally, §§4.2–4.6 proposed for review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
+**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally. The numerical arguments in §§4.3 and 4.6 await independent review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
 
 ## 1. Allocate the total loss first
 
@@ -253,6 +253,8 @@ $$
 
 Here J in the inequality denotes the finite version. Use the last two terms as the contribution to $\epsilon_{\rm transcript}$. The cap is an ideal-interaction cost separate from G-01's η. Even setting $\Delta=0$, this additive estimate with $h=3$ cannot certify the 192-bit reference for either 65 profile. The table bounds a proof cost and gives no lower bound on actual leakage.
 
+**Reading the units.** The 134 and 137 in §4.4 are rounded-down values of $-\log_2$ of an upper bound on an additive event-probability term for the two 65 profiles. [G-03 §3](audit/G03_ESTIMATES.md) reports 165.272 and 151.548 as estimated $\log_2$ work factors for a single share under the classical Core-SVP model. These quantities cannot be compared directly or combined into a security level.
+
 **Alternative requiring a separate assumption.** Write $R_v=(O_A-pV+pV_D)/(1-p+pe_v)$. Assume a bound $\epsilon_R$ for each reached hybrid on the averaged, rejection-mass-weighted difference between $R_v$ and $O_A$ against the same continuations. Replace only the conditional rejection law first. The remaining accepted submeasure is dominated by J's, and the rejection mass ratio is at most $g=1+p\bar e/(1-p)$. Thus for hybrids with the first j openings replaced, $H_j(E)\le g H_{j+1}(E)+\epsilon_R$, also on paths stopping early. For the ideal-law J this gives
 
 $$
@@ -261,9 +263,19 @@ $$
 
 If used, substitute this whole bound inside §3 before applying Hölder, accounting also for any approximation to J. Do not add both routes or infer a small $\epsilon_R$ from $\Delta$ alone.
 
-**Open R2-02.** Can either gap be bounded tightly for the full `PackModQ` image under the actual auxiliary information and query budget? For $\Delta$, a sufficient intermediate step is indistinguishability of each unconditioned outer and inner image from a fresh uniform ring vector in this joint experiment. Translation by the available $cT_i$ preserves uniformity. This would cost the sum of the two advantages. A reduction must supply the rest of the view and any remaining genuine responses without assuming unavailable shares. See §4.6 for finite sampling costs. These advantages, the actual setup model and the second inequality of §4.1 are open.
+**Why the cap returns.** Set $\rho_v=1-p+pe_v$. Subtracting $\rho_v O_A$ from the genuine rejection submeasure gives
 
-The subtraction approach is informed by [Efficient Threshold ML-DSA, Appendix G](https://eprint.iacr.org/2026/013.pdf#page=29). [Hint-MLWE §3](https://eprint.iacr.org/2023/623.pdf#page=11) and [Threshold Raccoon](https://eprint.iacr.org/2024/184) provide comparisons for auxiliary leakage and protocol organization. Applying any of them requires a distribution and interface reduction. Residual min-entropy alone gives no such reduction.
+$$
+ \rho_v(R_v-O_A)=p(O_A-V)+p(V_D-e_v O_A).
+$$
+
+For any $0\le D_R\le1$, the integrals against $V_D$ and $e_v O_A$ both lie in $[0,e_v]$. Their difference has magnitude at most $e_v$. With the same reached-state averaging and continuations as for $\Delta$, the resulting bound on the weighted gap is $p\Delta+p\bar e$. No division by $\rho_v$ is needed because $\epsilon_R$ already includes the rejection mass. Substitution contributes $p\bar e\sum_{j=0}^{M-1}g^j$ **additively** to the bound even if $\Delta=0$.
+
+For $e_v>0$, the second term is $pe_v(V_D/e_v-O_A)$. For $e_v=0$ it vanishes without defining a conditional law. To improve this step one must control the weighted cap difference or bound the full rejection gap directly. Indistinguishability of the cap-conditioned opening $V_D/e_v$ from $O_A$ with the same auxiliary view and weighting would suffice for the cap term. It is an additional, unproved claim.
+
+**Open R2-02.** Can either gap be bounded tightly for the full `PackModQ` image under the actual auxiliary information and query budget? For $\Delta$, a sufficient intermediate step is indistinguishability of each unconditioned outer and inner image from a fresh uniform ring vector in this joint experiment. In each image the two rounded blocks come from the same ellipsoid draw. The comparison must preserve their joint law, including the scaling of the first block. Translation by the available $cT_i$ preserves uniformity. This would cost the sum of the two advantages. A reduction must supply the rest of the view and any remaining genuine responses without assuming unavailable shares. See §4.6 for finite sampling costs. These advantages, the actual setup model and the second inequality of §4.1 are open.
+
+The subtraction approach is informed by [Efficient Threshold ML-DSA, Appendix G, Lemma G.2](https://eprint.iacr.org/2026/013.pdf#page=29). Open Cryptology also provides [page 29 of the PDF](https://opencryptology.org/2026/013.pdf#page=29) and [searchable text](https://opencryptology.org/2026/013/text). [Hint-MLWE §3](https://eprint.iacr.org/2023/623.pdf#page=11) and [Threshold Raccoon](https://eprint.iacr.org/2024/184) provide comparisons for auxiliary leakage and protocol organization. Applying any of them requires a distribution and interface reduction. Residual min-entropy alone gives no such reduction.
 
 ### 4.6 Finite draws for the simulated slots
 

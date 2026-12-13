@@ -67,12 +67,29 @@ class IdealSimulationTests(unittest.TestCase):
                     self.assertEqual(real[event]-sim[event], correction[event])
                     if event[1] is not None:
                         self.assertLessEqual(real[event], sim[event])
-                # Stop at disclosure. The two missing-cap terms cancel.
+                # missing = p*e_v. Work with the rejection submeasure, even
+                # when e_v is zero and the cap-conditioned law is undefined.
+                reject = 1-p+missing
+                positive = negative = 0
                 for w in range(7):
                     outer_w = Fraction(sum(image(y) == w for y in points(outer)), 4*outer)
                     inner_w = Fraction(sum(image(u-v) == w for u in points(r)), 4*r)
+                    # Stop at disclosure. The two missing-cap terms cancel.
                     self.assertEqual(sum(m for (x, _), m in correction.items() if x == w),
                                      p*(outer_w-inner_w))
+                    # With a rejection flag the centered cap term remains.
+                    cap_w = Fraction(sum(abs(u-v) > outer and image(u-v) == w
+                                         for u in points(r)), 4*r)
+                    centered = p*cap_w - missing*outer_w
+                    self.assertEqual(real[w, None] - reject*outer_w,
+                                     p*(outer_w-inner_w) + centered)
+                    positive += max(0, centered)
+                    negative += max(0, -centered)
+                # Extremal tests with values in [0,1] select one sign.
+                self.assertEqual(positive, negative)
+                self.assertLessEqual(positive, missing)
+                if missing:
+                    self.assertGreater(positive, 0)
 
 
 if __name__ == "__main__":
