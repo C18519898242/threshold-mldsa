@@ -6,6 +6,8 @@
 
 首次记录于 2026-12-09，进度更新于 2026-12-13。`audit-prep` 分支以 `27d0057` 为基线，首个提交 `9210b84e063b7d379531adbd4bfcbfa141ef442b` 加入了 `docs/PRE_AUDIT_MEMO.zh-CN.md` v9。实施时以备忘录当前版本为准。最终送审版本将另行确定提交和标签（§7）。
 
+**Phase A 快照。** `25575d76ebfe1f0b23aa9b91366900dbf469d959` 通过[运行 49086283303](https://github.com/C18519898242/threshold-mldsa/actions/runs/49086283303)和 Default KS2 项目复审。按[总览](../PHASE_A.zh-CN.md)、[复核清单](phase-a/REVIEW.zh-CN.md)和[第二式归约草案](phase-a/REDUCTION.zh-CN.md)定位材料。包内 `REVISION.json` 单列实际打包提交，`SHA256SUMS` 核对清单和内容。
+
 [audit/BASELINE.json](audit/BASELINE.json) 记录 Git blob 原始字节的 SHA-256 和源码清点数量。`files` 按 `code_baseline` 复核，历史备忘录按 `memo.commit` 复核。在 Bash 等保留原始字节的 shell 中，将记录的提交和路径代入 `git cat-file blob "$revision:$path" | sha256sum`。该命令在各平台使用相同字节，不受检出文件的换行格式影响。历史测试结果对应此前的运行记录。
 
 ## 2. 范围
@@ -90,7 +92,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
 | G-01 V-01 定点采样器 | [v5 算术复审通过，已记录 Windows 诊断](audit/G01_SAMPLER.zh-CN.md) | 待裸机 x86-64 和实体 ARM64 验收 |
 | G-02 完整安全归约 | [§4.9 第一式与 R2-02 加法路线候选闭合](SECURITY_PROOF.zh-CN.md)，待独立复核 | [A-R2 引理](audit/A_R2_STATISTICAL.zh-CN.md)及球冠界已通过项目复核。Default KS2 已强制 (E)。第二式与历史损失待证 |
-| G-10 最终冻结送审 | 尚未开始 | 按 §7 预冻结内部候选包。正式冻结另定。 |
+| G-10 最终冻结送审 | [Phase A 评审材料](../PHASE_A.zh-CN.md)已整理，尚未送审 | §7 的实机、宿主和正式冻结另计，未打标签 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
 

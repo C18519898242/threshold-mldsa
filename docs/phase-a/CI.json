@@ -1,0 +1,184 @@
+{
+  "run": {
+    "id": 49086283303,
+    "html_url": "https://github.com/C18519898242/threshold-mldsa/actions/runs/49086283303",
+    "event": "push",
+    "path": ".github/workflows/ci.yml",
+    "run_attempt": 1,
+    "head_branch": "audit-prep",
+    "head_sha": "25575d76ebfe1f0b23aa9b91366900dbf469d959",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "jobs": [
+    {
+      "id": 150992353839,
+      "name": "test",
+      "head_sha": "25575d76ebfe1f0b23aa9b91366900dbf469d959",
+      "conclusion": "success",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "number": 2,
+          "name": "Checkout",
+          "conclusion": "success"
+        },
+        {
+          "number": 3,
+          "name": "Setup Go",
+          "conclusion": "success"
+        },
+        {
+          "number": 4,
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "number": 5,
+          "name": "Go vet (default and mldsa_testing)",
+          "conclusion": "success"
+        },
+        {
+          "number": 6,
+          "name": "Check G-01 parameters against the Phase A budget",
+          "conclusion": "success"
+        },
+        {
+          "number": 7,
+          "name": "Check G-02 simulation bounds and signed masses",
+          "conclusion": "success"
+        },
+        {
+          "number": 8,
+          "name": "Check G-02 challenge tails and average cap bounds",
+          "conclusion": "success"
+        },
+        {
+          "number": 9,
+          "name": "Check A-R2 games and statistical bounds",
+          "conclusion": "success"
+        },
+        {
+          "number": 10,
+          "name": "G-01 v5 vectors, functional and oracle tests",
+          "conclusion": "success"
+        },
+        {
+          "number": 11,
+          "name": "Bounded native fuzz smoke checks",
+          "conclusion": "success"
+        },
+        {
+          "number": 12,
+          "name": "Smoke-check benchmarks",
+          "conclusion": "success"
+        },
+        {
+          "number": 23,
+          "name": "Post Setup Go",
+          "conclusion": "success"
+        },
+        {
+          "number": 24,
+          "name": "Post Checkout",
+          "conclusion": "success"
+        },
+        {
+          "number": 25,
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 150992353969,
+      "name": "race",
+      "head_sha": "25575d76ebfe1f0b23aa9b91366900dbf469d959",
+      "conclusion": "success",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "number": 2,
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "number": 3,
+          "name": "Run actions/setup-go@v5",
+          "conclusion": "success"
+        },
+        {
+          "number": 4,
+          "name": "Run full suite under the race detector",
+          "conclusion": "success"
+        },
+        {
+          "number": 7,
+          "name": "Post Run actions/setup-go@v5",
+          "conclusion": "success"
+        },
+        {
+          "number": 8,
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "number": 9,
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 150992354049,
+      "name": "race (mldsa_testing)",
+      "head_sha": "25575d76ebfe1f0b23aa9b91366900dbf469d959",
+      "conclusion": "success",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "number": 2,
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "number": 3,
+          "name": "Run actions/setup-go@v5",
+          "conclusion": "success"
+        },
+        {
+          "number": 4,
+          "name": "Run full suite under the race detector",
+          "conclusion": "success"
+        },
+        {
+          "number": 7,
+          "name": "Post Run actions/setup-go@v5",
+          "conclusion": "success"
+        },
+        {
+          "number": 8,
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "number": 9,
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ]
+}

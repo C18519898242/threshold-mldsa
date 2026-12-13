@@ -6,6 +6,8 @@
 
 First recorded on 2026-12-09. Progress updated on 2026-12-13. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
 
+**Phase A snapshot.** `25575d76ebfe1f0b23aa9b91366900dbf469d959` passed [run 49086283303](https://github.com/C18519898242/threshold-mldsa/actions/runs/49086283303) and project review of Default KS2. See the [brief](../PHASE_A.md), [review guide](phase-a/REVIEW.md) and [second inequality draft](phase-a/REDUCTION.md). The archive records the separate packaging commit in `REVISION.json` and covers the inventory and content in `SHA256SUMS`.
+
 [audit/BASELINE.json](audit/BASELINE.json) records SHA-256 hashes of Git blob bytes and source-inventory counts. Use `code_baseline` for `files` and `memo.commit` for the historical input memo. From a byte-preserving shell such as Bash, run `git cat-file blob "$revision:$path" | sha256sum` with the recorded revision and path. This uses the same bytes on all platforms regardless of checkout line endings. Historical test results refer to earlier runs.
 
 ## 2. Scope
@@ -90,7 +92,7 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
 | G-01 V-01 fixed-point sampler | [v5 arithmetic reviewed, Windows diagnostics recorded](audit/G01_SAMPLER.md) | Validate on bare-metal x86-64 and physical ARM64 |
 | G-02 Full security reduction | [§4.9 first inequality and additive R2-02 provisionally closed](SECURITY_PROOF.md), pending independent review | Project review covered [A-R2](audit/A_R2_STATISTICAL.md) and the cap bound. Default KS2 enforces (E). Second inequality and historical losses open. |
-| G-10 Final audit freeze | Pending | Prepare the untagged §7 candidate. Decide final freeze separately. |
+| G-10 Final audit freeze | [Phase A materials](../PHASE_A.md) prepared, no external submission | Hardware, host and formal §7 freeze remain separate. No tag. |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
 
