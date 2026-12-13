@@ -33,6 +33,16 @@ type g01Coins struct {
 	trials uint64
 }
 
+// Keep the batch buffer outside the caller's growable stack. Check escape
+// diagnostics for the target compiler. Allocation is not a language guarantee.
+//
+//go:noinline
+func newG01Coins(entropy io.Reader) *g01Coins {
+	c := new(g01Coins)
+	c.init(entropy)
+	return c
+}
+
 func (c *g01Coins) init(entropy io.Reader) {
 	c.src = entropy
 	c.off = len(c.buf)
@@ -319,14 +329,13 @@ func g01BatchFrom(out []g01Coordinate, p g01Params, entropy io.Reader) (trials u
 	if len(out) != p.d*p.slots {
 		panic("wrong batch size")
 	}
-	var c g01Coins
+	c := newG01Coins(entropy)
 	defer c.wipe()
 	defer func() {
 		if err != nil {
 			clear(out)
 		}
 	}()
-	c.init(entropy)
 	g := make([]g01Normal, p.d+2)
 	defer clear(g)
 	for s := 0; s < p.slots; s++ {
@@ -365,8 +374,9 @@ func (s *signSession) sampleMasks(r io.Reader) error {
 
 // Each coordinate is below 2^22 after weighting, including a shift of
 // Tau*EtaShare. With d < 2^12 the sum is below 2^(2F+56). The 2f+1
-// low limbs therefore suffice for the exact sum (f=4 or 5).
-type g01Sum [11]uint64
+// low limbs suffice (f=4 or 5). Limb 2f+1 records any overflow until
+// the final decision, even if subsequent additions fit.
+type g01Sum [12]uint64
 
 // Add (N + 2^F*(z-y))^2, with no sign-dependent branches.
 func (sum *g01Sum) add(c *g01Coordinate, z int32, f int) {
@@ -383,14 +393,16 @@ func (sum *g01Sum) add(c *g01Coordinate, z int32, f int) {
 	for i := 0; i <= 2*f; i++ {
 		sum[i], carry = bits.Add64(sum[i], sq[i], carry)
 	}
+	sum[2*f+1] |= sq[2*f+1] | carry
 	clear(sq[:])
 	clear(a[:])
 }
 
-// Compare (nu*R)^2 << 2F with a + nu^2*b. The final borrow alone
-// determines the public acceptance flag. Consume and erase both sums.
+// Compare (nu*R)^2 << 2F with a + nu^2*b. Fold all overflows into the
+// public decision without early exits. Both nu and r come from uint32.
 func g01Accept(a, b *g01Sum, f int, nu, r uint64) bool {
 	var carry, add, borrow uint64
+	high, threshold := bits.Mul64(nu*r, nu*r)
 	for i := 0; i <= 2*f; i++ {
 		hi, lo := bits.Mul64(b[i], nu*nu)
 		lo, c := bits.Add64(lo, carry, 0)
@@ -398,11 +410,12 @@ func g01Accept(a, b *g01Sum, f int, nu, r uint64) bool {
 		lo, add = bits.Add64(lo, a[i], add)
 		var limit uint64
 		if i == 2*f {
-			limit = nu * nu * r * r
+			limit = threshold
 		}
 		_, borrow = bits.Sub64(limit, lo, borrow)
 	}
+	reject := borrow | carry | add | high | a[2*f+1] | b[2*f+1]
 	clear(a[:])
 	clear(b[:])
-	return borrow == 0
+	return reject == 0
 }

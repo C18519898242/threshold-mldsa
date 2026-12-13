@@ -4,6 +4,7 @@ package mldsa
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"os"
@@ -93,7 +94,58 @@ func TestG01Measure(t *testing.T) {
 			g01TrialWelch(t, p.withTable(), k)
 		}
 		g01NormWelch(t, p)
+		g01DecisionWelch(t, p, uint64(params.R))
 	}
+}
+
+// Exercise the two sums and final comparison at one common public outcome.
+// Synthetic residuals only, not a sample from the mask distribution.
+func g01DecisionWelch(t *testing.T, p g01Params, radius uint64) {
+	var stats [2]g01Stats
+	input := make([]g01Coordinate, p.d)
+	fixed := make([]g01Coordinate, p.d)
+	fresh := make([]g01Coordinate, p.d)
+	for j := range fixed {
+		fixed[j].n[0] = 2
+	}
+	fixed[0].n[0] = 1
+	seed := g01Synthetic(12345678)
+	var word [8]byte
+	for i := 0; i < 1000; i++ {
+		for j := range fresh {
+			n := &fresh[j].n
+			for k := 0; k < p.f; k++ {
+				seed.Read(word[:])
+				n[k] = binary.LittleEndian.Uint64(word[:])
+			}
+			n[0] = n[0]&^3 | fixed[j].n[0]
+			n[p.f] = 0 - (n[p.f-1] >> 63) // sign extend, y = 0
+		}
+		order := g01Order(&seed)
+		for turn := 0; turn < 2; turn++ {
+			class := turn ^ order
+			if class == 0 {
+				copy(input, fixed)
+			} else {
+				copy(input, fresh)
+			}
+			var a, b g01Sum
+			start := time.Now()
+			for j := 0; j < p.split; j++ {
+				a.add(&input[j], 1, p.f)
+			}
+			for j := p.split; j < p.d; j++ {
+				b.add(&input[j], -1, p.f)
+			}
+			ok := g01Accept(&a, &b, p.f, p.nu, radius)
+			elapsed := time.Since(start)
+			if !ok {
+				t.Fatal("unexpected decision")
+			}
+			stats[class].add(elapsed)
+		}
+	}
+	g01Report(p, "decision", 0, stats)
 }
 
 type g01Stats struct {

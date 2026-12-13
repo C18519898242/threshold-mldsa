@@ -67,6 +67,8 @@ Both paths generate sign and magnitude grid indices with implicit midpoints. The
 
 ## Go v5 mask tests and diagnostics
 
+[Python](test_g01_go.py) derives F/64 and a from [the budget](phase_a_budget.py) and compares all three profiles to [the shared fixture](../../testdata/g01_config.json). The tagged Go test compares the compiled sampler to the same fixture. Test both sides when changing parameters. Recheck heap placement with `go build -gcflags=-m=2 .` for each GOOS/GOARCH pair and look for `new(g01Coins) escapes to heap` in the batch factory. Allocation and best-effort clearing require separate review.
+
 Run from the repository root. The default suite checks [signing vectors](../../testdata/sign_v5.json). The `g01proto` tag adds test files only. The timer requires an explicit environment switch.
 
 ```sh
@@ -83,5 +85,7 @@ python3 -B -m unittest discover -s scripts/audit -v
 [Measurement code](../../g01_measure_test.go) ran on 2026-12-12 using Go 1.25.0 cross-built on Windows for linux/amd64 v1, CGO disabled, on the same WSL2 CPU 2 as the C++ experiment. The [batch CSV](g01_direct_batch.csv) and [Welch CSV](g01_direct_welch.csv) contain the corresponding stdout records with the leading `batch,` or `welch,` removed. Keep the header and round 0. Profile IDs 3, 1 and 2 identify MLDSA44, MLDSA65Default and MLDSA65ExportCompat. The saved run includes 72 batches and 15 comparisons. Python recomputes both language tables, byte counts and Welch scores. The [old batches](g01_go_batch.csv) and [old diagnostics](g01_go_welch.csv) are unchanged historical evidence. Replay them at `82e36d1`.
 
 `logical_bytes` counts bytes consumed from the stream, excluding unused buffer tails. Zero means uncounted for float or no generation for normalization. The `strip-` prefix selects the integer cumulative table. All sources use the same fixed-width mapping. Each group rotates mode order and triggers GC before the timer. Float retains the library's unbuffered reader. Compare end-to-end mask costs with that baseline, including its different entropy access pattern.
+
+The post-integration Windows [batches](g01_windows_batch.csv) and [Welch rows](g01_windows_welch.csv) were captured on 2026-12-13. See [G-01 §7.1](../../docs/audit/G01_SAMPLER.md) for environment and scope. Build as above with a Windows output path, set `G01_MEASURE=1`, and run only `-test.run ^TestG01Measure$ -test.v` with process affinity mask 4. The measured binary SHA-256 was `047994c1ce5db82aff4d450de663e197a00431850e2bcd8cd6443106d91fffb0`. The new `decision` rows time the sum and comparison with one common outcome. The earlier WSL files retain their original 15 groups. Replay those at `1908737`. CI checks recorded statistics without timing fresh executions.
 
 Welch rows record fixed class 0, fresh class 1, sample variances and signed t. `coordinate32` and `strip32` group 32 repetitions of a coordinate with the same successful trial number. `normalize` has no retries. Use the difference of means divided by the square root of the sum of each variance divided by its sample count. Neither these measurements nor disassembly spot checks establish constant time.

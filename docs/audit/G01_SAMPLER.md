@@ -244,4 +244,20 @@ Inspected `g01Probability`, `g01Bernoulli`, `g01Trial` and the inlined strip sca
 
 [Six vectors](../../testdata/sign_v5.json) replay [Pure signing](../../sign_vectors_test.go) on frozen KS1 roots and deterministic KS2 roots from `g07Roots`. Message `sign-v5`, context `vectors`, session ID 05 followed by 31 zero bytes. For public tests only, each batch reads SHAKE256 over ASCII `sign-v5-vector`, single bytes profile, format and party, then uint32BE batch. Include the unused tail of the last 64 KiB mask refill before the salts. Hash the full signing context with SHA-256. For the transcript hash concatenate all batches including retries, then phases 31–33 and parties 1–3 in order within each batch. Each record is `phase || from || sessionID || uint32BE(payload length) || payload` with byte-sized phase and sender. Store SHA-256 of that stream and the complete verified FIPS signature.
 
+### 7.1 Arithmetic checks and Windows diagnostics · 2026-12-13
+
+The [shared fixture](../../testdata/g01_config.json) ties the active configuration to the Python derivation of F/64 and a. In the integer norm, limb 2f+1 retains any discarded square word or carry. The final comparison combines that marker with the weight and addition carries, high threshold word and borrow. Synthetic overflow tests require rejection and clearing. The bounds above exclude these events for valid inputs.
+
+The batch factory is deliberately out of line. Go 1.25.0 escape reports place its 64 KiB coin buffer on the heap for windows/amd64, linux/amd64 and linux/arm64. The previous windows/amd64 build already did so. [Go leaves placement to the implementation](https://go.dev/doc/faq#stack_or_heap). Recheck each toolchain. Wiping the live buffer cannot guarantee erasure of other copies.
+
+[Batch observations](../../scripts/audit/g01_windows_batch.csv) and [Welch statistics](../../scripts/audit/g01_windows_welch.csv) used the Windows 10.0.26300 host, i5-14600KF, logical CPU 2, Go 1.25.0, amd64 v1, CGO disabled, `g01proto`, direct `crypto/rand`. These are per-party mask batch medians in ms over rounds 1–5, excluding warmup and signing.
+
+| Profile | Historical float | Normalize only | Uniform | Strips |
+| --- | ---: | ---: | ---: | ---: |
+| `MLDSA44` | 5.607 | 5.656 | 37.122 | 13.218 |
+| `MLDSA65Default` | 4.059 | 5.178 | 30.281 | 10.531 |
+| `MLDSA65ExportCompat` | 2.561 | 3.002 | 18.573 | 7.000 |
+
+In addition to §6, `decision` measures the two fixed-width sums and final predicate for a single slot with shifts +1 and −1 in the two blocks. Compare fixed small residuals to fresh synthetic fractions with y = 0, 1,000 samples per class, both accepting. Across 18 groups the largest absolute t was 2.326413. Keep all samples. Scheduling noise is substantial and `HypervisorPresent=True`. These are diagnostic data only. Neither required hardware run is complete.
+
 **Platform acceptance.** After production integration repeat the batch comparison, stratified Welch diagnostics and assembly checks on bare-metal x86-64 and physical ARM64 using target kernels. Record CPU, kernel, Go version, entropy path, build flags and raw statistics. CI runs functional and oracle tests without timing thresholds. The WSL run cannot replace either hardware check.

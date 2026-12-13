@@ -1,5 +1,6 @@
 """Recompute the fixed-width Go tables and the stratified timing diagnostics."""
 import csv
+import json
 import math
 from pathlib import Path
 from statistics import median
@@ -11,12 +12,23 @@ HERE = Path(__file__).resolve().parent
 IDS = {"MLDSA44": "3", "MLDSA65Default": "1", "MLDSA65ExportCompat": "2"}
 
 
-def observations(kind):
-    with (HERE / f"g01_direct_{kind}.csv").open(encoding="utf-8", newline="") as f:
+def observations(kind, run="direct"):
+    with (HERE / f"g01_{run}_{kind}.csv").open(encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
 
 
 class FixedMaskTests(unittest.TestCase):
+    def test_go_config(self):
+        expected = {}
+        for p in budget.profiles():
+            w = budget.derive(p)
+            budget.validate(p, w)
+            budget.rejection_bounds(p, w)
+            self.assertEqual(w.f % 64, 0)
+            expected[IDS[p.name]] = {"Limbs": w.f // 64, "A": w.a}
+        fixture = budget.ROOT / "testdata" / "g01_config.json"
+        self.assertEqual(json.loads(fixture.read_text(encoding="utf-8")), expected)
+
     def test_newton(self):
         for p in budget.profiles():
             w = budget.derive(p)
@@ -25,7 +37,11 @@ class FixedMaskTests(unittest.TestCase):
                 budget.normalization_bound(p, w, 10)
 
     def test_batch_tables(self):
-        runs = observations("batch")
+        self.check_batches("direct")
+        self.check_batches("windows")
+
+    def check_batches(self, run):
+        runs = observations("batch", run)
         modes = ("float", "normalize", "direct", "strip-direct")
         self.assertEqual(len(runs), len(IDS)*len(modes)*6)
         for p in budget.profiles():
@@ -49,21 +65,30 @@ class FixedMaskTests(unittest.TestCase):
                     rate = 5*count/sum(int(r["trials"]) for r in kept)
                     volume = sum(int(r["logical_bytes"]) for r in kept)/5e6
                     usage.extend([f"{rate:.2%}", f"{volume:.3f}"])
-            cells_ms = [f"{v:.3f}" for v in times] + [f"{times[3]/times[0]:.2f}×"]
+            cells_ms = [f"{v:.3f}" for v in times]
+            if run == "direct":
+                cells_ms.append(f"{times[3]/times[0]:.2f}×")
             for lang in ("", ".zh-CN"):
                 path = HERE.parents[1]/"docs"/"audit"/f"G01_SAMPLER{lang}.md"
                 lines = path.read_text(encoding="utf-8").splitlines()
-                for cells in (cells_ms, usage):
+                for cells in ([cells_ms, usage] if run == "direct" else [cells_ms]):
                     self.assertIn(f"| `{p.name}` | " + " | ".join(cells) + " |", lines)
 
     def test_welch(self):
-        rows = observations("welch")
+        self.check_welch("direct")
+        self.check_welch("windows")
+
+    def check_welch(self, run):
+        rows = observations("welch", run)
+        single_slot = {"normalize"}
+        if run == "windows":
+            single_slot.add("decision")
         expected = {(pid, scope, k) for pid in IDS.values()
-                    for scope in ("coordinate32", "strip32", "normalize")
-                    for k in ([0] if scope == "normalize" else [1, 4])}
+                    for scope in single_slot | {"coordinate32", "strip32"}
+                    for k in ([0] if scope in single_slot else [1, 4])}
         for r in rows:
             expected.remove((r["profile"], r["scope"], int(r["count"])))
-            n = 1000 if r["scope"] == "normalize" else 10000
+            n = 1000 if r["scope"] in single_slot else 10000
             self.assertEqual((int(r["n0"]), int(r["n1"])), (n, n))
             diff = float(r["mean0_ns"])-float(r["mean1_ns"])
             se = math.sqrt((float(r["var0_ns2"])+float(r["var1_ns2"]))/n)

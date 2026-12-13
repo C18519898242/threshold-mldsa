@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"math/big"
+	"os"
 	"testing"
 )
 
@@ -334,6 +336,73 @@ func TestG01Table(t *testing.T) {
 		}
 		if c.trials <= 50000 || c.trials >= 65536 {
 			t.Fatal("unexpected acceptance", c.trials)
+		}
+	}
+}
+
+// The Python regression derives the same fixture from phase_a_budget.py.
+func TestG01BudgetConfig(t *testing.T) {
+	raw, err := os.ReadFile("testdata/g01_config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected map[Profile]struct{ Limbs, A int }
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatal(err)
+	}
+	if len(expected) != len(g01Profiles) {
+		t.Fatal("unexpected profile set")
+	}
+	for _, profile := range g01Profiles {
+		params, err := GetParamsV2(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := g01Config(params), expected[profile]
+		if got.f != want.Limbs || got.a != uint64(want.A) {
+			t.Errorf("profile %d: (F/64,a)=(%d,%d), want (%d,%d)", profile, got.f, got.a, want.Limbs, want.A)
+		}
+	}
+}
+
+func TestG01AcceptanceOverflow(t *testing.T) {
+	for _, profile := range g01Profiles {
+		params, _ := GetParams(profile)
+		p := g01Config(params)
+		top := 2 * p.f
+		check := func(label string, a, b g01Sum) {
+			t.Helper()
+			if g01Accept(&a, &b, p.f, p.nu, uint64(params.R)) {
+				t.Errorf("profile %d accepted %s overflow", profile, label)
+			}
+			if a != (g01Sum{}) || b != (g01Sum{}) {
+				t.Fatal("overflow retained")
+			}
+		}
+		var a, b g01Sum
+		// Each case would leave zero in all retained limbs after wraparound.
+		b[top] = 1 << 62
+		check("weight", a, b)
+		b[top] = 1
+		a[top] = 0 - p.nu*p.nu
+		check("weighted addition", a, b)
+		var c g01Coordinate
+		c.n[p.f] = 1 << 32
+		var square g01Sum
+		square.add(&c, 0, p.f)
+		square.add(&g01Coordinate{}, 0, p.f)
+		check("square", g01Sum{}, square)
+		var accumulated g01Sum
+		for i := 0; i <= top; i++ {
+			accumulated[i] = ^uint64(0)
+		}
+		c = g01Coordinate{}
+		c.n[0] = 1
+		accumulated.add(&c, 0, p.f)
+		check("sum", accumulated, g01Sum{})
+		var emptyA, emptyB g01Sum
+		if g01Accept(&emptyA, &emptyB, p.f, p.nu, 1<<31) {
+			t.Fatal("accepted overflowing threshold")
 		}
 	}
 }
