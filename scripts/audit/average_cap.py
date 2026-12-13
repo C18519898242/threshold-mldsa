@@ -55,14 +55,10 @@ def tail(n, tau, delta, t, moment, ratio):
     return min(F(1), SLACK + min(var/(var+gap**2), exp_upper(t*z)*moment))
 
 
-def setup_tail(row, model):
-    """One fresh, unscreened Mode A candidate, never a posterior on acceptance."""
-    check(row.name == model.name == "MLDSA65Default" and model.eta == 2, "setup model")
-    cut = F(model.bmax**2, 2*model.tau)-F(N*model.ell*model.eta**2, row.nu**2)
-    first = int(cut)+1
-    a = F(3, 2)
-    mgf = (1+2*a+2*a**4)/5
-    return first, mgf**(N*model.k)/a**first
+def energy_limit(row, model):
+    """Largest admissible U1 + nu^2 U2 for Default KS2."""
+    check(row.name == model.name == "MLDSA65Default", "energy profile")
+    return (row.nu*model.bmax)**2 // (2*model.tau)
 
 
 @dataclass(frozen=True)
@@ -127,8 +123,7 @@ def results():
         check(size == (32 if model.k == 4 else 48), "seed length")
         out[row.name] = certificate(row, model)
         if row.name == "MLDSA65Default":
-            first, risk = setup_tail(row, model)
-            check(first == 4716 and risk < neg(457), "Mode A candidate bound")
+            check(energy_limit(row, model) == 174893, "Default energy ceiling")
             out[row.name + " (E)"] = certificate(row, model, True)
     return out
 
@@ -137,4 +132,4 @@ if __name__ == "__main__":
     print("profile | 256 delta | tail85 per mille | tail95 bits | mean bits | cost bits | old bits")
     for name, cert in results().items():
         print(name, *cert.cells(), sep=" | ")
-    print("(E): energy condition only. Default Mode A fresh candidate exception < 2^-457.")
+    print("Default KS2 (E): U1 + 36 U2 <= 174893 per honest share. Use the universal row for unverified KS1.")

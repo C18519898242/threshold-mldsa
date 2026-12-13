@@ -2,7 +2,7 @@
 
 [简体中文](A_R2_STATISTICAL.zh-CN.md) · [Games](A_R2.md) · [G-02](../SECURITY_PROOF.md) · [Recompute](../../scripts/audit/a_r2_statistical.py) · [Tests](../../scripts/audit/test_a_r2_statistical.py)
 
-**Phase A question 1.** Can the statistical lemma below discharge the additive image comparison in [G-02 §4.5](../SECURITY_PROOF.md) for the intended setup? The derivation and its use in the games await independent review. The numerical checks verify arithmetic only.
+**Reviewed internally, pending independent review.** [G-02 §4.9](../SECURITY_PROOF.md) uses this lemma on the additive route. Review the proof, matrix oracle model and application to the games. The numerical checks verify arithmetic only.
 
 **Proposed lemma.** Take any of the six cases in [A-R2 §1](A_R2.md). Use a matrix A of independent uniform ring elements and an independent fresh ideal draw. Let $P_{A,R}$ be the law of $W_R=Aa+e$ for fixed A and let U be uniform on $R_q^k$. Write $\mathrm{CP}(P)=\sum_z P(z)^2$ and $\mathrm{SD}(P,Q)=\tfrac12\sum_z|P(z)-Q(z)|$. The proposed common bound is
 
@@ -100,7 +100,7 @@ $$
  \le H_R\frac{n}{q^\ell-n}.
 $$
 
-The last step bounds $\binom nj$ by $n^j$ and extends the weights alone to infinity. In particular $1\le q^{j(\ell+k)}\mathrm{CP}(\mu_S)\le1+H_R$ holds for every such S.
+The last step bounds $\binom nj$ by $n^j$ and extends the weights alone to infinity. In particular $1\le q^{j(\ell+k)}\mathrm{CP}(\mu_S)\le1+H_R$ holds for every such S. The extra decay matters. Using only $|J_m(x)|\le1$ would leave a constant bound per shell and this infinite sum would diverge.
 
 ## 4. Large subsets, 49 through 256 roots
 

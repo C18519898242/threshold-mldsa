@@ -62,7 +62,7 @@ Run `python -B scripts/audit/a_r2_statistical.py` for the Gaussian diagnostic fo
 
 ### Average cap replay
 
-Run `python -B scripts/audit/average_cap.py` and `python -B -m unittest discover -s scripts/audit -p test_average_cap.py -v` from the repository root for [G-02 §4.7](../../docs/SECURITY_PROOF.md). The 0.85 threshold column is in thousandths rounded up. The four loss columns use the floor of the negative base-two logarithm. The Default (E) line requires the stated share energy ceiling. The per-candidate exception needs its own setup budget.
+Run `python -B scripts/audit/average_cap.py` and `python -B -m unittest discover -s scripts/audit -p test_average_cap.py -v` from the repository root for [G-02 §4.7](../../docs/SECURITY_PROOF.md). The 0.85 threshold column is in thousandths rounded up. The four loss columns use the floor of the negative base-two logarithm. The Default (E) line requires the stated share energy ceiling. Default KS2 enforces U1 + 36 U2 ≤ 174893. Run `go test -count=1 -run 'TestDefaultEnergy|TestG07|TestG01SignV5Golden' .` for the boundary, compatibility and vector tests. Use the universal row for Default KS1 without separate energy evidence.
 
 The script uses rational arithmetic. For an exponential, divide the absolute argument by 256, sum the series through degree 32 and bound the remaining positive tail by twice the first omitted term. For negative arguments invert the partial sum. Round up on a 128-bit fractional grid initially and after each of eight squarings. The checks cover small signed supports, projected quadratic forms, setup thresholds and the bilingual results. They do not certify floating-point screening or the ROM assumptions.
 

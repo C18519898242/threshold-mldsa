@@ -119,7 +119,7 @@ type SessionGuard interface {
 
 ```text
 KeyParameterHash = H("mldsa-tss/key-params/v2" || u(p) || U(k,l,EtaShare,BMax,Nu,Tau)
-                     || LP("fft-negacyclic-v1") || U(1,1000))
+                     || LP(screeningID) || U(1,1000))
 KeySuiteID       = H("mldsa-tss/key-suite/v2" || u(p) || KeyParameterHash)
 SignParameterHash = H("mldsa-tss/sign-params/v5" || u(p) || U(k,l,Nu,R,RPrime,
                       ParallelSlots,MaxBatches,Log2QSign) || LP(samplerTag))
@@ -130,6 +130,7 @@ keyContextV2      = H("mldsa-tss/key-ctx/v5" || KeySuiteID || u(rootOrigin) || L
 
 - `rootOrigin` 是根分片的来源字节。新 DKG 写入 `KeyOriginModeADKG`（1）。根加载和恢复从记录读取或由可信元信息取得该值，按相同顺序重算 `wantKC`，同时检查来源合法性。子分片沿用根 `kc`，不代入自身来源 2 重算。只有 v2 根上下文输入增加这一个字节，文件长度和 v1 向量不变。该绑定检查一致性，记录认证仍依赖宿主 AEAD。v2 目前唯一合法的根来源为 1，改成 2 已由根路径与来源的一致性校验拒绝。此字节用于将来区分多个合法根来源，当前不增加独立的防篡改能力。
 - `fft-negacyclic-v1` 固定 [fft.go](../../internal/ring/fft.go) 在 `27d0057` 的方法，`s1` 权重为 `1/Nu²`，`s2` 权重为 1，`sqrt(Tau × max S_j) ≤ BMax − 1/1000`。`Tau` 对 65 为 49、44 为 39。`U(1,1000)` 编码余量的分子与分母。新筛选算法需新标识。
+- `screeningID` 对 44 和 ExportCompat 取 `fft-negacyclic-v1`，对 Default 取 `fft-negacyclic-energy-v1`。后者在同一 FFT 外，额外强制每个根或子分片满足 $98(\|s_1\|^2+36\|s_2\|^2)\le36\cdot690^2$。此前开发版 Default KS2/XK2 标识停止使用，见[迁移说明](../../CHANGELOG.md)。KS1/XK1 与 `SignSuiteID` 均不变。
 - v2 DKG 在 `dkg-p1`、`dkg-echo1` 中用 `KeySuiteID` 取代旧套件。v2 的 DKG、`rho`、`cc`、`share`、`hd-*`、`export-K` 域后缀统一改为 `/v5`，其余输入顺序沿用 §4–6。根建钥、加载与恢复共用一个上下文函数。子分片继承根身份，子 rho 使用对应版本的 `hd-rho`。混合版本禁止合并导出。
 - 版本化配置表按白名单给出套件组合、完整验证参数和上限。签名构造检查 `p,k,l,Nu` 相等、筛选规则匹配、`MaxQSign = 2^Log2QSign`。本次升级对每个既有 `D` 固定 `Log2QSign`、`MaxBatches` 和 `ParallelSlots`，不得按新套件重算旧账。未来若要改变这些上限，须先评审分版本计数与累计损失。v1 使用冻结映射检验兼容性。仅换签名算法不会改变 `KeySuiteID` 或既有 `kc`。签名行为或验收阈值如需改变必须分配新签名套件版本。本轮采用 `drop2-fx-strip-v1`，见[签名黄金向量](../../testdata/sign_v5.json)，未登记组合拒绝启动。
 

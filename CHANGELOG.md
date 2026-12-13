@@ -12,6 +12,12 @@ Use `FormatVersion()` to select metadata. `GetParams` and the original recovery 
 
 `NewDKGSession` 默认输出 KS2。旧钥原样读写，派生保留根格式。按 `FormatVersion()` 选择元数据，v2 使用 `GetParamsV2` 和经认证的 `RecoveryContextV2`，按原计数恢复。旧恢复入口只处理 v1。两代密钥统一用 `drop2-fx-strip-v1`、直接 `crypto/rand` 和整数拒采。`ErrSamplerExhausted` 在 Round 1 输出前终止，无回退。三轮均加 33 字节 v5 帧头，三方和帧长限制同步升级。套件冲突返回 `ErrSuiteMismatch` 且不归责。保留配额、历史公开量及代次高水位。FIPS 204 签名格式不变。
 
+### Default KS2 screening change
+
+Only MLDSA65Default v2 moves to `fft-negacyclic-energy-v1`. Root and child shares require the existing spectral test and an exact energy ceiling. This changes KeyParameterHash, KeySuiteID, key contexts and the Default KS2 signing vector. Earlier development Default KS2/XK2 files and recovery metadata are rejected with `ErrSuiteMismatch`. Keep their original build and authenticated backups for offline recovery. Never relabel records or reuse counters under a different suite. Use new DKG for the new suite. KS1/XK1, the other profiles and all v5 SignSuiteIDs are unchanged.
+
+仅 MLDSA65Default v2 改用 `fft-negacyclic-energy-v1`。根和子分片在原谱筛选之外增加精确能量上限，改变 KeyParameterHash、KeySuiteID、密钥上下文及 Default KS2 签名向量。旧开发版 Default KS2/XK2 与恢复元数据返回 `ErrSuiteMismatch`。保留原构建与经认证的备份供离线恢复，不得改写套件标签或跨套件沿用计数器。新套件须重新建钥。KS1/XK1、另两档配置及全部 v5 SignSuiteID 不变。
+
 ### Format accessors and copying
 
 Use `FormatVersion()`, `KeySuiteID()` and `KeyParameterHash()` on `ProfileParams`, `KeyShare` and `ExtendedRecoveryKey`. The v2 identifiers are zero on v1. `Origin()` reports provenance on both key types and returns zero for XK1. The new unexported fields on `ExtendedRecoveryKey` are retained by value assignment, but slice storage remains shared. Rebuilding a value from exported fields alone loses format information. Use a checked binary round trip for independent ownership and clear temporary plaintext.

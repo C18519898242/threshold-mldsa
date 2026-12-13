@@ -19,7 +19,7 @@ class AverageCapTests(unittest.TestCase):
             "MLDSA65ExportCompat": (135, 1, 59, 253, 213, 137),
         })
         self.assertGreater(rows["MLDSA65Default"].cost, neg(192))
-        self.assertLess(rows["MLDSA65Default (E)"].cost + neg(201), neg(192))
+        self.assertLess(rows["MLDSA65Default (E)"].cost, neg(206))
         self.assertLess(rows["MLDSA65ExportCompat"].cost, neg(192))
         self.assertLess(rows["MLDSA44"].cost, neg(128))
         for lang in ("", ".zh-CN"):
@@ -74,16 +74,13 @@ class AverageCapTests(unittest.TestCase):
                 mass = sum(k for z, k in hist.items() if z <= w*(1-x*x))
                 self.assertLessEqual(F(mass, count), cap.tail(n, w, delta, t, moment, x))
 
-    def test_setup(self):
+    def test_default_energy_threshold(self):
         row = next(p for p in profiles() if p.name == "MLDSA65Default")
         model = next(m for m in cap.PROFILES if m.name == row.name)
-        first, risk = cap.setup_tail(row, model)
-        cut = F(690**2, 98) - F(5*256*4, 36)
-        self.assertLessEqual(first-1, cut)
-        self.assertGreater(first, cut)
-        mgf = sum(F(3, 2)**(x*x) for x in range(-2, 3))/5
-        self.assertEqual(risk, mgf**1536 * F(2, 3)**first)
-        self.assertLess(2**256*risk, neg(201))
+        limit = cap.energy_limit(row, model)
+        self.assertEqual(limit, 174893)
+        self.assertLessEqual(F(limit, 36), F(238050, 49))
+        self.assertGreater(F(limit+1, 36), F(238050, 49))
         with self.assertRaises(ValueError):
             cap.certificate(row, cap.PROFILES[0], True)
 

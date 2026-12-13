@@ -337,7 +337,7 @@ func (s *dkgSession) sampleRootShare() error {
 			clear(prfK[:])
 			return err
 		}
-		if ring.PassesSpectralScreening(s1, s2, int(s.params.Nu), sc.Tau, int(s.params.BMax)) {
+		if s.params.passesShareScreening(s1, s2) {
 			s.s1Share = s1
 			s.s2Share = s2
 			s.prfKey = prfK
@@ -501,6 +501,10 @@ func buildKeyShare(
 	sc := params.scheme
 	if len(s1) != sc.L || len(s2) != sc.K {
 		return nil, fmt.Errorf("%w: share secret dimensions (%d,%d) mismatch profile", ErrInvalidMessage, len(s1), len(s2))
+	}
+	// Recovery uses the saved counter, never a new FFT search.
+	if err := params.validateShareBounds(s1, s2); err != nil {
+		return nil, err
 	}
 	tAgg := make(ring.Vec, sc.K)
 	var clonedT [3]ring.Vec

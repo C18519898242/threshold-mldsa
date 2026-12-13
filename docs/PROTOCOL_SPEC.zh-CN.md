@@ -143,6 +143,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 - **确定性有限精度筛选与跨构建恢复合同**：
   - **保守性**：固定采用纯 Go IEEE-754 `float64` 的**冻结旋转因子表（twiddle）+ 固定蝶形顺序的 512 点零填充基-2 Cooley-Tukey FFT 奇频点 $2j+1$** 计算 $\widehat{B}_{\text{spec}}(s^{(i)})$，并强制执行 $\widehat{B}_{\text{spec}}(s^{(i)}) \le B_{\max} - 10^{-3}$。
+  - **Default KS2 的附加能量条件 (E)**。令 $U_i=\|s_i\|_2^2$。根和子路径均须通过原谱筛选，并按整数检查 $98(U_1+36U_2)\le36\cdot690^2$，即 $U_1+36U_2\le174893$。失败时清除候选并推进计数器。保存计数器恢复、解码和使用前复查 (E)，失败返回 `ErrInvalidMessage`，不重新搜索。KS1、44 和 ExportCompat 保持原规则。见[套件标识](audit/STAGE1_BATCH3.zh-CN.md)和[证明 §4.7](SECURITY_PROOF.zh-CN.md)。下表的实测通过率只覆盖原谱筛选。
   - **恢复一致性**：因不同编译器/CPU/FMA 指令可能在阈值边界附近产生微小差异，**确定性恢复禁止仅靠“从 `ctr = 0` 重跑 FFT 筛选”作为唯一手段**。`KeyShare` 与备份元数据须额外持久化被选中的 `ctr`（`rootCtr` / 子路径 `pathCtr`），恢复时直接按该 `ctr` 生成分片并核验 $A s_1^{(i)} + s_2^{(i)} \equiv T^{(i)} \pmod q$（并配合冻结 FFT 的跨构建黄金测试向量）。
 - **强制谱界回归测试向量**：
   - **`ML-DSA-65`（`R2-01`）**（$n=256, \tau=49, s_1=0$）：$s_2$ 单非零多项式 $s(X) = -2 + X^{64} - X^{128} - X^{192}$，挑战 $c(X) = \sum_{j=0}^{15} X^j (-1 + X^{128} - X^{192}) + X^{16}$（权重 49），精确整数卷积范数 $= \sqrt{599} \approx 24.474477 \le$ 修正后谱上界 $24.903531$。
@@ -152,7 +153,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 | 属性 / 指标 | `ML-DSA-44`（`MLDSA44`，Solana / Tron 主配置） | `ML-DSA-65-Default`（**主配置**） | `ML-DSA-65-ExportCompat`（**显式可选**） |
 | :--- | :--- | :--- | :--- |
-| **分片分布与确定性筛选** | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 580 - 10^{-3}$（$\tau=39$） | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 690 - 10^{-3}$（$\tau=49$） | $\{-1, 0, 1\}$ 三元（$\eta_{\text{share}}=1$），$\widehat{B}_{\text{spec}} \le 405 - 10^{-3}$（$\tau=49$） |
+| **分片分布与确定性筛选** | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 580 - 10^{-3}$（$\tau=39$） | $[-2, 2]$ 均匀（$\eta_{\text{share}}=2$），$\widehat{B}_{\text{spec}} \le 690 - 10^{-3}$（$\tau=49$），KS2 另加 (E) | $\{-1, 0, 1\}$ 三元（$\eta_{\text{share}}=1$），$\widehat{B}_{\text{spec}} \le 405 - 10^{-3}$（$\tau=49$） |
 | **谱筛选通过率 / 单侧 99% 下限 p / −log₂ p（bit）** *（[G-03 §4](audit/G03_ESTIMATES.zh-CN.md)，各 20,000 次 MC，单方统计估计）* | 98.765% / 0.985709 / 0.02077 | 97.800% / 0.975466 / 0.03584 | 98.680% / 0.984799 / 0.02210 |
 | **标准单方参考基线** *（同口径简化 primal-uSVP/GSA；前导 $0.292\beta$ 启发式，非 NIST 安全等级直接换算）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit 经典 core-SVP，$\eta=2$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） | $\beta_{\text{BKZ}} \approx 624$（~182.2 bit 经典 core-SVP，$\eta=4$） |
 | **单分片、单目标攻击工作量参考** *（两方共谋后剩一个目标，逐方 $T^{(i)}$ 公开时也可针对单个分片；未筛选简化 primal-uSVP/GSA，i.i.d. dual/hybrid 结果和条件化限制见 G-03）* | $\beta_{\text{BKZ}} \approx 424$（~123.8 bit，仅在该未筛选简化模型下与标准 ML-DSA-44 同值——**不作完整安全性等强声明**） | $\beta_{\text{BKZ}} \approx 566$（~165.3 bit，**较标准 ML-DSA-65 低约 17 bit** / 含 $\log_2(8d)$ ~179.6 bit） | $\beta_{\text{BKZ}} \approx 519$（~151.5 bit，**较标准 ML-DSA-65 低约 31 bit** / 含 $\log_2(8d)$ ~165.8 bit —— **降低强度**） |
@@ -200,7 +201,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
        coeff = int32(eta_share) - int32(t)   // t=0..2*eta_share 映射为 +eta_share..-eta_share
        ```
        随后从同一 XOF 流读取 32B 作为 $K^{(i)}$。（若 `ctr` 溢出 `uint32`，返回 `ErrCounterOverflow`。）
-     - 取首个满足 $\widehat{B}_{\text{spec}}(s^{(i)}) \le B_{\max} - 10^{-3}$ 的 $\text{ctr}$，并将 **`rootCtr = ctr` 持久化进 `KeyShare`**。
+     - 取首个满足 $\widehat{B}_{\text{spec}}(s^{(i)}) \le B_{\max} - 10^{-3}$ 且通过 §3.3 适用能量检查的 $\text{ctr}$，并将 **`rootCtr = ctr` 持久化进 `KeyShare`**。
   4. 计算 $T^{(i)} = A s_1^{(i)} + s_2^{(i)} \pmod q$，采样 32B $\text{salt}_T^{(i)}$，广播 64B $\text{com}_T^{(i)} = \text{SHAKE256}(\text{"mldsa-tss/dkg-p3/v4"} \parallel \text{keyContext} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T^{(i)}),\; 64)$。
 - **Phase 4 — `RevealT` 与 `Finalize`**：广播 $(T^{(i)}, \text{salt}_T^{(i)}, \text{EchoTComHash})$；校验 `EchoTComHash` 与全部 $\text{com}_T^{(j)}$ 后聚合 $t, t_1, t_0, \text{pk}, tr = \text{SHAKE256}(\text{pk}, 64)$。
 - **DKG 线协议 `Payload` 字节布局（`RoundMessage.Payload`）**：
@@ -243,7 +244,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 0. **空路径与根种子检查**：若 `len(path) == 0`，必须立即返回 **`ErrEmptyPath`**（消除与根密钥 `pathBytes = uint32BE(0)` 配额键的编码冲突）。若当前 `KeyShare` 不含 `rootSeed`，调用确定性路径派生必须立即返回 **`ErrMissingRootSeed`**（严禁用全零种子替代；根密钥自身仍可正常签名）。
 1. $\text{pathBytes} = \text{uint32BE}(\text{len}(path)) \parallel \text{uint32BE}(path[0]) \parallel \dots$（若 `len(path)` 溢出 `uint32` 返回错误）。
 2. $\rho_{\text{path}} = \text{SHAKE256}(\text{"mldsa-tss/hd-rho/v4"} \parallel \text{keyContext} \parallel \text{pathBytes},\; 32)$，展开 $A_{\text{path}}$。
-3. 递增 $\text{ctr}$ 打开 **`SHAKE256-XOF` 流式读取器**（种子 $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$），按与 §4.1 完全相同的遍历、拒绝抽样与 `coeff = int32(eta_share) - int32(t)` 映射生成直至满足 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$，并将 `ShareCtr = ctr`（`pathCtr`）与子公钥上下文一并持久化（或直接 `MarshalBinary` 落盘子分片）。
+3. 递增 $\text{ctr}$ 打开 **`SHAKE256-XOF` 流式读取器**（种子 $\text{"mldsa-tss/share/v4"} \parallel \text{rootSeed}^{(i)} \parallel \text{uint8}(i) \parallel \text{keyContext} \parallel \rho_{\text{path}} \parallel \text{pathBytes} \parallel \text{uint32BE}(\text{ctr})$），按与 §4.1 完全相同的遍历、拒绝抽样与 `coeff = int32(eta_share) - int32(t)` 映射生成直至满足 $\widehat{B}_{\text{spec}} \le B_{\max} - 10^{-3}$ 且通过 §3.3 适用的能量检查，并将 `ShareCtr = ctr`（`pathCtr`）与子公钥上下文一并持久化（或直接 `MarshalBinary` 落盘子分片）。
 4. **2 阶段子公钥聚合（`Phase 11..12`）**：
    - **Phase 11（`CommitT`）**：采样 32B $\text{salt}_T^{(i)}$，广播 64B 承诺：
      $$\text{com}_{T,\text{path}}^{(i)} = \text{SHAKE256}\big(\text{"mldsa-tss/hd-p1/v4"} \parallel \text{keyContext} \parallel \text{pathBytes} \parallel \text{sessionID} \parallel \text{uint8}(i) \parallel \text{salt}_T^{(i)} \parallel \text{PackModQ}(T_{\text{path}}^{(i)}),\; 64\big)$$
@@ -278,7 +279,7 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
   - `ML-DSA-44`（$\gamma_2 = 95{,}232$）：`(w=190464, w1=1, w0=0, f=95232) => h=1`；`(w=8285185=q-gamma2, w1=0, w0=-95232, f=0) => h=0`。
   - 此外，Go 单元测试必须对 $\mathbb{Z}_q$ 中全部 $q = 8{,}380{,}417$ 个 $w$ 值在**两档 $\gamma_2$（`95,232` 下 `w1` 在 `43 <-> 0` 回绕；`261,888` 下 `w1` 在 `15 <-> 0` 回绕）**下穷举验证 `MakeHintFromLowBits` 与 `MakeHintFIPS` / `UseHint` 零不一致（含 `z0 = q - gamma2` 边界及 `f = gamma2 + 1` 对照组：`ML-DSA-44` 应产生 **`44`** 个恢复失败点，`ML-DSA-65` 应产生 **`16`** 个失败点；实现中绝不可把 `16` 计数或 `& 15` 回绕照搬到 ML-DSA-44）。
 
-### 7.3 双层采样与拒绝采样规范（`R2-02`，`V-01` 保持未闭合）
+### 7.3 双层采样与拒绝采样规范（R2-02 加法路线及 V-01 待独立复核）
 
 Layer A 定义连续参考实验，Layer B 按 [G-01 §3](audit/G01_SAMPLER.zh-CN.md) 使用定宽运算和精确判定。[G-02 定理 1](SECURITY_PROOF.zh-CN.md#21-定理-1--v5-有限精度的条件迁移)基于 G-01 §1 混合引理与 §4 格胞积分，在所列前提下迁移事件概率界。
 

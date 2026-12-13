@@ -2,7 +2,7 @@
 
 [English](A_R2_STATISTICAL.md) · [比较实验](A_R2.zh-CN.md) · [G-02](../SECURITY_PROOF.zh-CN.md) · [复算](../../scripts/audit/a_r2_statistical.py) · [测试](../../scripts/audit/test_a_r2_statistical.py)
 
-**Phase A 首要问题。** 下述统计引理能否在预期建钥模型下解决 [G-02 §4.5](../SECURITY_PROOF.zh-CN.md) 加法路线的像分布比较？推导和实验衔接均待独立复核。数值检查只验证算术。
+**项目复核通过，待独立复核。** [G-02 §4.9](../SECURITY_PROOF.zh-CN.md) 在加法路线中使用下述统计引理。请复核其推导、矩阵预言机模型和实验衔接。数值检查只验证算术。
 
 **候选引理。** 取 [A-R2 §1](A_R2.zh-CN.md) 的任一组参数。矩阵 A 的各环元素独立均匀，理想掩码独立新鲜抽取。记固定 A 下 $W_R=Aa+e$ 的分布为 $P_{A,R}$，$R_q^k$ 上的均匀分布为 U。令 $\mathrm{CP}(P)=\sum_z P(z)^2$，$\mathrm{SD}(P,Q)=\tfrac12\sum_z|P(z)-Q(z)|$。六组参数共同满足的候选界为
 
@@ -100,7 +100,7 @@ $$
  \le H_R\frac{n}{q^\ell-n}.
 $$
 
-最后一步用 $n^j$ 控制 $\binom nj$，只对权重求无穷和。特别地，每个这样的小子集都满足 $1\le q^{j(\ell+k)}\mathrm{CP}(\mu_S)\le1+H_R$。
+最后一步用 $n^j$ 控制 $\binom nj$，只对权重求无穷和。特别地，每个这样的小子集都满足 $1\le q^{j(\ell+k)}\mathrm{CP}(\mu_S)\le1+H_R$。 此处需要额外衰减。仅用 $|J_m(x)|\le1$ 会使逐壳上界与 t 无关，无法按本方法求无穷和。
 
 ## 4. 大子集，49 至 256 个根
 

@@ -175,6 +175,43 @@ func validateKeyShareDimensions(k *KeyShare, sc fips204.Scheme) error {
 	return nil
 }
 
+// meetsEnergyBound checks G-02 §4.7 (E) after sampling or coefficient validation.
+// For Default, U1 + 36 U2 <= 5120 + 36*6144. Both products fit in uint64.
+func (p ProfileParams) meetsEnergyBound(s1, s2 ring.IntVec) bool {
+	squares := func(v ring.IntVec) uint64 {
+		var sum uint64
+		for i := range v {
+			for j := range v[i] {
+				x := int64(v[i][j])
+				sum += uint64(x * x)
+			}
+		}
+		return sum
+	}
+	nu, b, w := uint64(p.Nu), uint64(p.BMax), uint64(p.scheme.Tau)
+	return 2*w*(squares(s1)+nu*nu*squares(s2)) <= nu*nu*b*b
+}
+
+func (p ProfileParams) allowsShareEnergy(s1, s2 ring.IntVec) bool {
+	return p.key.format != KeyFormatV2 || p.screeningID() != energyScreeningID || p.meetsEnergyBound(s1, s2)
+}
+
+// Only fresh candidates run the FFT. A rejection advances the existing counter.
+func (p ProfileParams) passesShareScreening(s1, s2 ring.IntVec) bool {
+	return ring.PassesSpectralScreening(s1, s2, int(p.Nu), p.scheme.Tau, int(p.BMax)) &&
+		p.allowsShareEnergy(s1, s2)
+}
+
+func (p ProfileParams) validateShareBounds(s1, s2 ring.IntVec) error {
+	if ring.InfNormIntVec(s1) > int64(p.EtaShare) || ring.InfNormIntVec(s2) > int64(p.EtaShare) {
+		return fmt.Errorf("%w: KeyShare secret exceeds profile eta_share", ErrInvalidMessage)
+	}
+	if !p.allowsShareEnergy(s1, s2) {
+		return fmt.Errorf("%w: KeyShare exceeds profile energy bound", ErrInvalidMessage)
+	}
+	return nil
+}
+
 func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (ProfileParams, []byte, bool, error) {
 	if k == nil {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: nil KeyShare", ErrInvalidMessage)
@@ -216,8 +253,8 @@ func validateKeyShareForUse(k *KeyShare, requireExplicitPathBytes bool) (Profile
 	if k.hasRootSeed && k.origin != KeyOriginModeADKG {
 		return ProfileParams{}, nil, false, fmt.Errorf("%w: rootSeed only permitted on Mode A root KeyShare", ErrInvalidMessage)
 	}
-	if ring.InfNormIntVec(k.s1Share) > int64(params.EtaShare) || ring.InfNormIntVec(k.s2Share) > int64(params.EtaShare) {
-		return ProfileParams{}, nil, false, fmt.Errorf("%w: KeyShare secret exceeds profile eta_share", ErrInvalidMessage)
+	if err := params.validateShareBounds(k.s1Share, k.s2Share); err != nil {
+		return ProfileParams{}, nil, false, err
 	}
 	return params, pathBytes, isRoot, nil
 }
@@ -431,26 +468,20 @@ func UnmarshalKeyShare(data []byte) (*KeyShare, error) {
 		}
 	}()
 
-	maxEta := int32(params.EtaShare)
 	for a := 0; a < sc.L; a++ {
 		for u := 0; u < ring.N; u++ {
-			c := int32(int8(data[off]))
+			s1[a][u] = int32(int8(data[off]))
 			off++
-			if c < -maxEta || c > maxEta {
-				return nil, fmt.Errorf("%w: KeyShare s1 coeff %d exceeds eta_share=%d", ErrInvalidMessage, c, maxEta)
-			}
-			s1[a][u] = c
 		}
 	}
 	for b := 0; b < sc.K; b++ {
 		for u := 0; u < ring.N; u++ {
-			c := int32(int8(data[off]))
+			s2[b][u] = int32(int8(data[off]))
 			off++
-			if c < -maxEta || c > maxEta {
-				return nil, fmt.Errorf("%w: KeyShare s2 coeff %d exceeds eta_share=%d", ErrInvalidMessage, c, maxEta)
-			}
-			s2[b][u] = c
 		}
+	}
+	if err := params.validateShareBounds(s1, s2); err != nil {
+		return nil, err
 	}
 	copy(prfKey[:], data[off:off+32])
 	off += 32

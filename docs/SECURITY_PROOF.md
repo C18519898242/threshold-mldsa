@@ -2,7 +2,7 @@
 
 [简体中文](SECURITY_PROOF.zh-CN.md) · [Specification §§2.1 and 7.3](PROTOCOL_SPEC.md) · [G-01 design](audit/G01_SAMPLER.md) · [Recompute the budget](../scripts/audit/phase_a_budget.py)
 
-**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally. The numerical arguments in §§4.3 and 4.6 and the §4.7 average cap bound await independent review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
+**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally. Section 4.9 summarizes the additive candidate pending independent review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
 
 ## 1. Allocate the total loss first
 
@@ -124,7 +124,7 @@ Each honest party starts every batch with a fresh buffer of directly read bytes.
 
 **Online simulation.** Fix the public setup, corrupt view and authorized request interface. Specify a stateful simulator without honest shares that answers each scheduled step before learning future delivery choices. Its state must preserve the same commitment, salt and opening on replay, the same challenge on a repeated oracle input and a consistent joint distribution across honest parties. The distinguishing experiment must allow stopping after any prefix, including a disclosed w without a decision. Bound the gap for the whole execution by $\epsilon_{\rm transcript}$, assigning any oracle programming failures once to $\epsilon_{\rm oracle}$. A simulator given only the final signature has no such guarantee.
 
-**Reduction interface.** Define a simulated game J with the same authorization log and verification event E as §3. The outstanding inequalities are
+**Reduction interface.** Define a simulated game J with the same authorization log and verification event E as §3. See §4.9 for the first inequality. The second is the primary open question.
 
 $$
  I(E)\le J(E)+\epsilon_{\rm transcript}+\epsilon_{\rm oracle},\qquad
@@ -194,7 +194,7 @@ $$
 
 Charge the three terms once in $\epsilon_{\rm oracle}$ for this hop. Public A may determine the offsets and target lists. The fixed-A bound is simultaneous over both. This is a classical-query argument only.
 
-**Optional setup model.** In an independent unprogrammed SHAKE128 ROM, [ExpandA](../internal/fips204/sample.go) uses distinct column and row suffixes for each fixed 32-byte seed. Rejecting out-of-range 23-bit integers yields independent uniform NTT coordinates. The NTT is invertible. A union over every seed and all three profiles gives $\delta_A\le3\cdot2^{256}2^{-876}<2^{-618}$ even with prior queries, adaptive selection and reuse across paths. Independence across matrices is unnecessary. Conditioning on setup success with probability $s_0>0$ requires division by $s_0$. Keep $\delta_A$ symbolic outside this model or with a programmed matrix oracle.
+**Setup model for numerical additive bounds.** In an independent unprogrammed SHAKE128 ROM, [ExpandA](../internal/fips204/sample.go) uses distinct column and row suffixes for each fixed 32-byte seed. Rejecting out-of-range 23-bit integers yields independent uniform NTT coordinates. The NTT is invertible. A union over every seed and all three profiles gives $\delta_A\le3\cdot2^{256}2^{-876}<2^{-618}$ even with prior queries, adaptive selection and reuse across paths. Independence across matrices is unnecessary. Conditioning on setup success with probability $s_0>0$ requires division by $s_0$. Keep $\delta_A$ symbolic outside this model or with a programmed matrix oracle.
 
 ### 4.4 Accepted slots and the missing cap
 
@@ -229,7 +229,7 @@ $$
 | MLDSA65Default | 2202 | 2033 | 173 | 134 |
 | MLDSA65ExportCompat | 2197 | 2033 | 175 | 137 |
 
-### 4.5 Conditional rejection lemma · Phase A question 1
+### 4.5 Conditional rejection lemma · additive route
 
 **J, rejection branch.** With probability $1-p$ draw an independent opening from $O_A$ and cache rejection. Both branches supply the opening at Round 2. J needs only public data and the simulated state, never an honest signing share. The following argument compares whole executions including prefixes with no visible flag.
 
@@ -255,6 +255,9 @@ Here J in the inequality denotes the finite version. Use the last two terms as t
 
 **Reading the units.** The 134 and 137 in §4.4 are rounded-down values of $-\log_2$ of an upper bound on an additive event-probability term for the two 65 profiles. [G-03 §3](audit/G03_ESTIMATES.md) reports 165.272 and 151.548 as estimated $\log_2$ work factors for a single share under the classical Core-SVP model. These quantities cannot be compared directly or combined into a security level.
 
+<details>
+<summary>Note · multiplicative alternative and conditioning on the cap, outside the main proof</summary>
+
 **Alternative requiring a separate assumption.** Write $R_v=(O_A-pV+pV_D)/(1-p+pe_v)$. Assume a bound $\epsilon_R$ for each reached hybrid on the averaged, rejection-mass-weighted difference between $R_v$ and $O_A$ against the same continuations. Replace only the conditional rejection law first. The remaining accepted submeasure is dominated by J's, and the rejection mass ratio is at most $g=1+p\bar e/(1-p)$. Thus for hybrids with the first j openings replaced, $H_j(E)\le g H_{j+1}(E)+\epsilon_R$, also on paths stopping early. For the ideal-law J this gives
 
 $$
@@ -273,9 +276,11 @@ For any $0\le D_R\le1$, the integrals against $V_D$ and $e_v O_A$ both lie in $[
 
 For $e_v>0$, the second term is $pe_v(V_D/e_v-O_A)$. For $e_v=0$ it vanishes without defining a conditional law. To improve this step one must control the weighted cap difference or bound the full rejection gap directly. Indistinguishability of the cap-conditioned opening $V_D/e_v$ from $O_A$ with the same auxiliary view and weighting would suffice for the cap term. It is an additional, unproved claim.
 
-**Open R2-02.** The [A-R2 review draft](audit/A_R2.md) formalizes the sufficient condition below as two single-image experiments. With matching resources and auxiliary views, their advantages would give $\Delta\le\alpha_{r'}+\alpha_r$. These subscripts denote radii, independently of the Rényi order in §1. Section 4.8 proposes a conditional statistical bound pending independent review.
+</details>
 
-Can either gap be bounded tightly for the full `PackModQ` image under the actual auxiliary information and query budget? For $\Delta$, a sufficient intermediate step is indistinguishability of each unconditioned outer and inner image from a fresh uniform ring vector in this joint experiment. In each image the two rounded blocks come from the same ellipsoid draw. The comparison must preserve their joint law, including the scaling of the first block. Translation by the available $cT_i$ preserves uniformity. This would cost the sum of the two advantages. A computational reduction must supply the rest of the view and any remaining genuine responses without assuming unavailable shares. See §4.6 for finite sampling costs. Applicability to the actual setup and the second inequality of §4.1 remain open.
+**R2-02 additive route provisionally closed pending independent review.** The [A-R2 review draft](audit/A_R2.md) formalizes the sufficient condition below as two single-image experiments. With matching resources and auxiliary views, their advantages would give $\Delta\le\alpha_{r'}+\alpha_r$. These subscripts denote radii, independently of the Rényi order in §1. Section 4.8 proposes a conditional statistical bound pending independent review.
+
+Both experiments use full `PackModQ` images. Both rounded blocks come from a single ellipsoid draw, preserving the scaling of the first block. Translation by a fixed $cT_i$ preserves uniformity. Section 4.6 bounds finite sampling and §4.9 combines the losses.
 
 The subtraction approach is informed by [Efficient Threshold ML-DSA, Appendix G, Lemma G.2](https://eprint.iacr.org/2026/013.pdf#page=29). Open Cryptology also provides [page 29 of the PDF](https://opencryptology.org/2026/013.pdf#page=29) and [searchable text](https://opencryptology.org/2026/013/text). [Hint-MLWE §3](https://eprint.iacr.org/2023/623.pdf#page=11) and [Threshold Raccoon](https://eprint.iacr.org/2024/184) provide comparisons for auxiliary leakage and protocol organization. Applying any of them requires a distribution and interface reduction. Residual min-entropy alone gives no such reduction.
 
@@ -329,7 +334,7 @@ $$
  G\sim N(0,H_0/\delta),\qquad f(g)=1-u+u\cos(\sqrt{2\lambda_c\delta}\,g).
 $$
 
-The marginals are standard normal, the covariance is at most $I/\delta$ and f is positive. Apply [Chen, Dafnis and Paouris, Theorem 1(i)](https://arxiv.org/pdf/1306.2410#page=2) with all exponents $1/\delta$. For $M_j=\mathbb E[f(G_1)^j]$ and $a=\lfloor1/\delta\rfloor$, Hölder interpolation gives
+The marginals are standard normal, the covariance is at most $I/\delta$ and f is positive. Apply [Chen, Dafnis and Paouris, Theorem 1(i)](https://arxiv.org/pdf/1306.2410#page=1) with $p_i=1/\delta$, so $T=\mathrm{Cov}(G)\preceq\mathrm{diag}(p_i T_{ii})=I/\delta$. For $M_j=\mathbb E[f(G_1)^j]$ and $a=\lfloor1/\delta\rfloor$, Hölder interpolation gives
 
 $$
  \mathbb E\prod_i f(G_i)\le M_{1/\delta}^{n\delta}
@@ -391,16 +396,16 @@ Use the same ideal J prefix until the finite-draw transfer. On exceptional table
 | MLDSA65Default (E) | 128 | 1 | 55 | 247 | 206 | 134 |
 | MLDSA65ExportCompat | 135 | 1 | 59 | 253 | 213 | 137 |
 
-**(E) for Default only.** Each honest share satisfies $S\le b^2/(2w)=238050/49$. This gives $\delta=1/2$. Spectral compliance alone has not established (E). To account for exceptions in a fresh Mode A setup, [SampleShareFromXOF](../internal/ring/sample.go) accepts the low three bits of an independent byte when at most four, giving independent uniform coefficients on $[-2,2]$ before screening. The first block contributes at most $5120/36$. A violation requires $U_2=\sum_j s_{2,j}^2\ge4716$. Applying Markov to $(3/2)^{U_2}$ for one fresh candidate gives
+**(E) for Default.** Write $U_i=\|s_i\|_2^2$. For every honest share require $S=U_1/\nu^2+U_2\le b^2/(2w)=238050/49$. This permits the common choice $\delta=1/2$ in §4.7.1. The exact integer test is
 
 $$
- \Pr[\neg{\rm(E)}]\le
- (2/3)^{4716}\left(\frac{1+2(3/2)+2(3/2)^4}{5}\right)^{1536}<2^{-457}.
+ 2w(U_1+\nu^2 U_2)\le\nu^2 b^2
+ \quad\Longleftrightarrow\quad U_1+36U_2\le\left\lfloor36\cdot690^2/98\right\rfloor=174893.
 $$
 
-Let $Q_{\rm sh}$ bound distinct eligible share-stream inputs at first use, including advance queries, every party, counter, path and restart. Require the unprogrammed classical ROM at those inputs. The [root](../dkg.go) and [derived](../derive.go) encodings have lengths 95 and $123+4\,\mathrm{len(path)}$, disjoint from the programmed commitment domain and the 832-byte X inputs. Charge at most $Q_{\rm sh}2^{-457}$ once to setup before conditioning, or divide by $s_0$ when conditioning. This covers selection by screening without assuming independent accepted coefficients. For instance, under $Q_{\rm sh}\le2^{256}$ without conditioning, the (E) cost plus this exception is below $2^{-206}+2^{-201}<2^{-192}$. This query budget is illustrative. Use the universal row if provenance, selection or conditioning is unknown.
+**KS2.** The Default [key suite](../suite.go) binds `fft-negacyclic-energy-v1`. Both [root](../dkg.go) and [child](../derive.go) accept the first candidate passing the FFT screen and (E). [Recovery, decoding and use](../keyshare.go) enforce (E) without a new FFT search. The 206-bit cap row therefore needs no share-query budget or energy exception. A local check establishes only the local share's energy. Spectral compliance, the honest-generation or authenticated-history premise and the oracle conditions remain separate. In the second inequality the public shares still follow a law conditioned by both screens.
 
-**Decision.** The cap alone meets its reference for every eligible 44 and ExportCompat share. The universal Default certificate stops at 181 bits. Its 206-bit row requires (E) or a separate exception budget. Neither row bounds $\Delta$, proves R2-02 or establishes a security level for the protocol.
+**KS1.** Preserve the original derivation, acceptance and encoding. Use the 181-bit row unless (E) has been independently verified for every relevant honest share. The [regression](../energy_test.go) exhibits a share that passes the FFT alone and fails (E). Check children separately. Never apply (E) to an aggregate recovery key. For eligible 44 and ExportCompat shares the respective cap bounds remain 190 and 213 bits. These are additive proof costs.
 
 ### 4.8 Conditional statistical lemma for A-R2 (pending independent review)
 
@@ -415,4 +420,18 @@ $$
 
 For the unconditioned experiment take $s_0=1$, giving $Mp\Delta<2^{-981}$ per path. The advantages already include the bad-table cost. Retain §4.3 programming, §4.6 finite simulation and §4.7 cap losses separately. This argument does not bound the multiplicative route's $\epsilon_R$ or cover arbitrary fixed matrices or concrete SHAKE outside the model.
 
-**Phase A criteria.** Review freshness and opening counts, G-01 bin probabilities and cell volumes, and the order of the two transfers. Certify fixed-point tables and the implemented law. Full ideal simulation, concrete reductions and historical losses remain open. Unknown terms cannot be set to zero.
+### 4.9 First inequality · additive route provisionally closed pending independent review
+
+Under §§4.2–4.8, combine the $I\to I'$ hop with the chronological replacements and one finite-draw transfer to J. For one path take
+
+$$
+ \begin{aligned}
+ I(E)&\le J(E)+\epsilon_{\rm oracle}+\epsilon_{\rm transcript},\\
+ \epsilon_{\rm oracle}&=\epsilon_{\rm bind}+\delta_A+M Q_X 2^{-512},\\
+ \epsilon_{\rm transcript}&=Mp(\alpha_{r'}+\alpha_r)+C_{\rm cap}+\epsilon_{\rm impl}.
+ \end{aligned}
+$$
+
+Here $\epsilon_{\rm impl}$ includes §4.6's finite-draw error once. Section 4.8 bounds the **weighted** image contribution by $2^{-981}$ in the unconditioned matrix ROM. Apply any setup conditioning separately to the bad-table terms of §§4.3, 4.7 and 4.8. Delayed commitments stay in §3. Query counts and path multiplicities remain parameters. The candidate requires neither the multiplicative route nor a cap-conditioned image assumption. Independent review must check the full schedule, model, constants and implementation correspondence.
+
+**Primary open question for Phase A.** Establish the second inequality in §4.1 from J to MLWE and SelfTargetMSIS/MSIS. J uses public inputs for honest responses, but the opening and response are correlated. The marginal statistical comparison does not justify replacing W independently of its response. The joint setup view, resource losses and historical exposure remain open.

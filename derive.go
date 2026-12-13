@@ -131,7 +131,7 @@ func (d *deriveSession) sampleChildShare() error {
 			clear(prfK[:])
 			return err
 		}
-		if ring.PassesSpectralScreening(s1, s2, int(d.params.Nu), sc.Tau, int(d.params.BMax)) {
+		if d.params.passesShareScreening(s1, s2) {
 			d.s1Share = s1
 			d.s2Share = s2
 			d.prfKey = prfK

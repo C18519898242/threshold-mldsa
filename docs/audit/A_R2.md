@@ -1,8 +1,8 @@
 # A-R2 · One opening in the Phase A review
 
-[简体中文](A_R2.zh-CN.md) · [G-02 §§4.2–4.8](../SECURITY_PROOF.md) · [Scope](../AUDIT_SCOPE.md) · [Checks](../../scripts/audit/test_a_r2.py)
+[简体中文](A_R2.zh-CN.md) · [G-02 §§4.2–4.9](../SECURITY_PROOF.md) · [Scope](../AUDIT_SCOPE.md) · [Checks](../../scripts/audit/test_a_r2.py)
 
-**Decision requested.** Does the [proposed statistical lemma](A_R2_STATISTICAL.md) bound both advantages under the intended setup and signing view? Review this route first. Consider a computational assumption separately if the premises fail. R2-02 remains under review. The sole proposed use is the $\Delta$ term of the additive route in G-02 §4.5.
+**Reviewed internally, pending independent review.** The [statistical lemma](A_R2_STATISTICAL.md) supplies conditional bounds for both radii. The additive R2-02 route is provisionally closed in [G-02 §4.9](../SECURITY_PROOF.md). These games address $\Delta$ alone. No new computational assumption is adopted.
 
 ## 1. Distribution to review
 
@@ -88,7 +88,7 @@ Here J on the right is the finite simulator after charging its approximation onc
 | Question | Evidence to request | Status |
 | --- | --- | --- |
 | Does a statistical argument cover both radii? | Check the [joint CRT sum, dual spacing, rounded periodization and both subset bounds](A_R2_STATISTICAL.md). | Pending independent review |
-| Does the joint public matrix and auxiliary view survive? | Check the all-seed union, setup conditioning, target independence and use of the source solely via W in later responses. | Open |
+| Does the joint public matrix and auxiliary view survive? | Check the all-seed union, setup conditioning, target independence and use of the source solely via W in later responses. | Pending independent review |
 | Is the bound sufficient for this protocol? | Specify the resources, both advantages, any setup loss, and the single-path or multi-path allocation. | Open |
 
 [Efficient Threshold ML-DSA, Appendix G, Lemma G.2](https://opencryptology.org/2026/013/text) motivates comparing two source laws. Its interface and distributions require a separate mapping. [G-03](G03_ESTIMATES.md) covers different inputs. No cost there is used as either advantage. The [regressions](../../scripts/audit/test_a_r2.py) check parameter transcription, a joint-support witness and the uniform translation argument in a toy experiment. They cannot establish hardness.

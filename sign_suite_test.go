@@ -17,7 +17,7 @@ func TestG07SuiteSeparation(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantKey := map[Profile]string{
-			MLDSA65Default:      "ee2c3546e81a23fb21d95c4692aa4fc0416e23e64a973a7ea195ab69e8817136",
+			MLDSA65Default:      "ba6f48dce3b6842cbff71be4700d336bac6b397e840fbc7a7f1c9456857f701c",
 			MLDSA65ExportCompat: "2352efd9b6b4af8fadbb44d01a38bd3f8f67ac8b46b7a1d7982489fe231f5ba7",
 			MLDSA44:             "fe27a3b6273f9b3ebb0af73d204abe1a35888834ad002bdc86d8467dd1f6a75f",
 		}
@@ -32,7 +32,7 @@ func TestG07SuiteSeparation(t *testing.T) {
 		tag := activeProtocol().samplerTag
 		_, id := signHashesV5(p, tag)
 		_, other := signHashesV5(p, tag+"-other")
-		if id == other || p.key == keySuiteV2(p, screeningID+"-other") {
+		if id == other || p.key == keySuiteV2(p, p.screeningID()+"-other") {
 			t.Fatal("ignored sampler or screening tag")
 		}
 		for _, field := range []string{"nu", "radius", "screen", "slots", "batches", "logq", "maxq", "verify", "version"} {
@@ -67,7 +67,7 @@ func TestG07SuiteSeparation(t *testing.T) {
 			if field == "screen" && changed != id {
 				t.Fatal("screen changed signing suite")
 			}
-			if (field == "nu") != (keySuiteV2(q, screeningID) != p.key) {
+			if (field == "nu") != (keySuiteV2(q, q.screeningID()) != p.key) {
 				t.Fatal("wrong key hash dependency")
 			}
 		}

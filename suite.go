@@ -7,9 +7,9 @@ import (
 
 // Storage format and signing protocol versions are independent.
 const (
-	KeyFormatV1 uint8 = 1
-	KeyFormatV2 uint8 = 2
-	screeningID       = "fft-negacyclic-v1"
+	KeyFormatV1       uint8 = 1
+	KeyFormatV2       uint8 = 2
+	energyScreeningID       = "fft-negacyclic-energy-v1"
 )
 
 type keySuite struct {
@@ -54,6 +54,13 @@ func suiteHashes(kind string, version string, profile byte, values []uint32, tag
 	return
 }
 
+func (p ProfileParams) screeningID() string {
+	if p.Profile == MLDSA65Default {
+		return energyScreeningID
+	}
+	return "fft-negacyclic-v1"
+}
+
 func keySuiteV2(p ProfileParams, screen string) keySuite {
 	h, id := suiteHashes("key", "v2", p.ProfileID, []uint32{p.K, p.L, p.EtaShare, p.BMax, p.Nu, uint32(p.scheme.Tau)}, screen, true)
 	return keySuite{KeyFormatV2, id, h}
@@ -69,7 +76,7 @@ func paramsForFormat(profile Profile, format uint8) (ProfileParams, error) {
 	switch format {
 	case KeyFormatV1:
 	case KeyFormatV2:
-		p.key = keySuiteV2(p, screeningID)
+		p.key = keySuiteV2(p, p.screeningID())
 		p.SuiteID = [59]byte{}
 		p.ParameterHash = [32]byte{}
 	default:

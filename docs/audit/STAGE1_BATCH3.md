@@ -119,7 +119,7 @@ Fix the input order below. `H` is SHAKE256 with 32 output bytes, `U` is uint32BE
 
 ```text
 KeyParameterHash = H("mldsa-tss/key-params/v2" || u(p) || U(k,l,EtaShare,BMax,Nu,Tau)
-                     || LP("fft-negacyclic-v1") || U(1,1000))
+                     || LP(screeningID) || U(1,1000))
 KeySuiteID       = H("mldsa-tss/key-suite/v2" || u(p) || KeyParameterHash)
 SignParameterHash = H("mldsa-tss/sign-params/v5" || u(p) || U(k,l,Nu,R,RPrime,
                       ParallelSlots,MaxBatches,Log2QSign) || LP(samplerTag))
@@ -130,6 +130,7 @@ keyContextV2      = H("mldsa-tss/key-ctx/v5" || KeySuiteID || u(rootOrigin) || L
 
 - `rootOrigin` is the root share's origin byte. Fresh DKG sets it to `KeyOriginModeADKG` (1). Root loading and recovery take it from the record or trusted metadata, recompute `wantKC` in this order and validate the allowed origin. Children inherit the root `kc` without substituting their own origin 2. The extra byte affects only the v2 root context input. File lengths and v1 vectors stay unchanged. This consistency check still requires host AEAD for record authentication. The sole valid v2 root origin is 1. Changing it to 2 already fails the root path and origin check. The byte separates future valid root origins and currently adds no independent tamper protection.
 - `fft-negacyclic-v1` freezes [fft.go](../../internal/ring/fft.go) at `27d0057` with weight `1/Nu²` for `s1`, weight 1 for `s2` and `sqrt(Tau × max S_j) ≤ BMax − 1/1000`. `Tau` is 49 for 65 and 39 for 44. `U(1,1000)` encodes the margin numerator and denominator. A changed screening algorithm needs a new identifier.
+- `screeningID` is `fft-negacyclic-v1` for 44 and ExportCompat and `fft-negacyclic-energy-v1` for Default. The latter keeps the FFT and additionally requires $98(\|s_1\|^2+36\|s_2\|^2)\le36\cdot690^2$ on each root and child share. The previous development Default KS2/XK2 identity is retired. See [migration](../../CHANGELOG.md). KS1/XK1 and `SignSuiteID` stay unchanged.
 - v2 DKG uses `KeySuiteID` in place of the old suite in `dkg-p1` and `dkg-echo1`. Use `/v5` suffixes for v2 DKG, `rho`, `cc`, `share`, `hd-*` and `export-K` domains. Preserve the remaining input order from §§4–6. Share one context function across root generation, loading and recovery. Children inherit root identity and use the versioned `hd-rho` for child rho. Reject mixed-version exports.
 - An allowlisted registry sets suite combinations, complete verifier parameters and caps. Signing startup checks matching `p,k,l,Nu`, screening compatibility and `MaxQSign = 2^Log2QSign`. This upgrade fixes `Log2QSign`, `MaxBatches` and `ParallelSlots` for each existing `D`. Preserve historical accounting under its original parameters. Future changes to those limits require review of version-specific counts and cumulative loss first. Use the frozen mapping for v1 compatibility. A signing-only change leaves `KeySuiteID` and `kc` stable. Changes to signing behavior or acceptance thresholds require a new signing suite version. The registered tag is `drop2-fx-strip-v1`. See [signing vectors](../../testdata/sign_v5.json). Reject unregistered combinations at startup.
 
