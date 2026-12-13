@@ -4,7 +4,7 @@
 
 ## 1. Identity and status
 
-First recorded on 2026-12-09. Progress updated on 2026-12-12. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
+First recorded on 2026-12-09. Progress updated on 2026-12-13. The `audit-prep` branch is based on `27d0057`. Its first commit, `9210b84e063b7d379531adbd4bfcbfa141ef442b`, added v9 of `docs/PRE_AUDIT_MEMO.zh-CN.md`. Use the current revision of that brief for implementation. The final audit release will have a separate commit and tag (§7).
 
 [audit/BASELINE.json](audit/BASELINE.json) records SHA-256 hashes of Git blob bytes and source-inventory counts. Use `code_baseline` for `files` and `memo.commit` for the historical input memo. From a byte-preserving shell such as Bash, run `git cat-file blob "$revision:$path" | sha256sum` with the recorded revision and path. This uses the same bytes on all platforms regardless of checkout line endings. Historical test results refer to earlier runs.
 
@@ -21,7 +21,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | ID | Current source evidence | Required closure evidence |
 | --- | --- | --- |
 | G-01 | [Fixed-width implementation](../g01_mask.go) with strips, direct `crypto/rand` and exact rejection in [sign.go](../sign.go) | Review the [hybrid lemma](audit/G01_SAMPLER.md), generated code, erasure and hardware timing. |
-| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the full rejected opening be simulated under the actual auxiliary view with a sufficiently small loss? Review §§4.2–4.7, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
+| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the full rejected opening be simulated under the actual auxiliary view with a sufficiently small loss? Review the [A-R2 games](audit/A_R2.md), §§4.2–4.7, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
 | G-03 | [Two controls and 12 cases](audit/G03_ESTIMATES.md) cleared for Phase A | **Open question. How much preprocessing can be shared across multiple targets using the same A on one path?** Assess other paths with their derived ρ separately. No security credit for sequential +1 or +1.585 bits. Review table differences, conditioning, aggregate proxy and forgery assumptions. |
 | G-04 | `sign.go` reserves and consumes before returning Round 2 | **Library review passed.** Review [G04 cases](audit/BATCH3_TEST_PLAN.md) and actual commits in fuzz tests. Durable restart evidence remains with the host. |
 | G-05 | `guard.go` monotonic tokens, atomic checks and expiry. `sign.go` conditional release and cleanup diagnostics | **Library review passed.** See [migration](../CHANGELOG.md) for host transaction and admission requirements. Rollback resistance and outbound fencing require G-08. |
@@ -36,13 +36,12 @@ Analyze `T^(i)` as public; do not claim that AEAD storage automatically conceals
 
 G-07 additionally requires `nu` in both `KeyParameterHash` and `SignParameterHash`, with the spectral-screening algorithm/version, margin and `1/nu^2` weighting frozen as part of key generation; signing startup must check key/sign-suite compatibility. The new v2 format must also include `origin` in authenticated suite/metadata binding so `KeyOriginModeBImport` cannot be rewritten in plaintext to `KeyOriginModeADKG`. Explain that legacy `"drop2-f64-v1"` bytes identify the historical key suite, not the active sampler. Require synchronized three-party upgrades or an explicit sign-suite version in frames for early mismatch rejection, plus mixed-version rejection tests. Derived-child fixtures must test the lack of independent root-context recomputation, not treat the child-rho relation as suite authentication.
 
-## 4. Immediate execution batches
+## 4. Review sequence and scope
 
-1. Establish this source/evidence baseline and bilingual threat/scope documents; correct misleading exposure-dependent table labels without changing numerical estimates.
-2. Produce and review a concrete isolation/fuzz patch plan. Preserve default DKG/signing coverage and tagged Mode B CIRCL coverage; keep full-key export policy separate from a claim that one party can reconstruct a key.
-3. The [batch 3 design](audit/STAGE1_BATCH3.md) passed its second review. Check the revisions against the [review record](audit/BATCH3_REVIEW.md) and [acceptance plan](audit/BATCH3_TEST_PLAN.md) before implementation. See §6.
-4. Review the G-03 models, then the sampler and proof designs for Phase A. Track unsupported models and open lemmas separately.
-5. Implement the reviewed design, verify the complete enabled-build matrix, and freeze the Phase B package only after open obligations have closure evidence.
+1. **Internal Phase B candidate.** Prepare the proof, implementation, test and hardware evidence in §7. Identify a reproducible candidate by commit and manifest, list every remaining assumption and keep the package untagged. The candidate is internal work in progress.
+2. **First external engagement, Phase A only.** Request review of the design, assumptions, proof obligations and their correspondence to the implementation. Supply code and test records as supporting evidence. Prioritize [A-R2](audit/A_R2.md), the scope of the Default energy condition, and the matrix and finite-sampling arguments. Record written findings and their disposition.
+3. **Early review trigger.** If completion would require adopting a new critical assumption or changing the protocol, bring the affected question to Phase A before further dependent validation. Drafting a candidate assumption does not adopt it.
+4. **After Phase A.** Address findings and rerun affected checks. Decide the scope of formal Phase B implementation review and the final freeze separately. Phase A alone grants no release approval.
 
 ## 5. Reproduction commands and missing targets
 
@@ -63,7 +62,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, and `FuzzSignStateMachine`. Invoke each target separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` inside the isolated environment. Parser round trips run only on accepted canonical input; state-machine fuzzing verifies failure-state invariants (aborted/done state, lease release, and zeroized original backing buffers).
 
-[Replay instructions](../scripts/audit/README.md) cover G-03 offline checks, G-01 C++ coordinate timings and Go mask batches. Full signing is outside these timings.
+[Replay instructions](../scripts/audit/README.md) cover G-03 evidence, G-02 numerical bounds, A-R2 review inputs and G-01 coordinate and mask timings. Full signing is outside these timings.
 
 ## 6. Execution status
 
@@ -84,8 +83,8 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
 | G-01 V-01 fixed-point sampler | [v5 arithmetic reviewed, Windows diagnostics recorded](audit/G01_SAMPLER.md) | Validate on bare-metal x86-64 and physical ARM64 |
-| G-02 Full security reduction | [Theorem 1 reviewed internally, average cap bound pending review](SECURITY_PROOF.md) | Resolve R2-02 and matrix selection, then complete the reduction and historical losses |
-| G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
+| G-02 Full security reduction | [Theorem 1 reviewed internally, average cap bound pending review](SECURITY_PROOF.md) | [A-R2 candidate](audit/A_R2.md) pending review. R2-02, matrix selection, underlying reduction and history remain open. |
+| G-10 Final audit freeze | Pending | Prepare the untagged §7 candidate. Decide final freeze separately. |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
 
@@ -119,7 +118,11 @@ Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor s
 
 `0e9a3ff` passed [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006). [G-02 §4.7](SECURITY_PROOF.md) gives a challenge tail bound and [average cap replay](../scripts/audit/average_cap.py). Under exact spectral compliance, coefficient bounds and the classical ROM, the single-path cap costs for 44, 65Default and 65ExportCompat are below $2^{-190}$, $2^{-181}$ and $2^{-213}$. Default reaches $2^{-206}$ under energy condition (E). Using fresh Mode A setup to justify (E) requires accounting for candidate selection and conditioning. Independent review and the R2-02 distinguishing advantage remain open.
 
+`0c5bab8` passed [CI 49077263197](https://github.com/C18519898242/threshold-mldsa/actions/runs/49077263197). The [A-R2 review draft](audit/A_R2.md) defines the outer and inner comparisons for three profiles and relates them to the G-02 additive bound. No new assumption has been adopted or concrete advantage established.
+
 ## 7. Freeze checklist
+
+For the internal candidate use the checklist below, reserving tags for a formal freeze. Identify missing evidence, outstanding reviews and dependencies explicitly.
 
 - Exact final code commit and tag, plus dirty-state declaration, source/dependency/fixture hashes and selected tracked-file manifest.
 - Include `docs/PRE_AUDIT_MEMO.zh-CN.md` in the manifest. Exclude `docs/superpowers/`, `docs/opus-review/`, `docs/opus-review.zip` and external `reviews/`.

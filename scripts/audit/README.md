@@ -54,6 +54,10 @@ The saved analysis uses the public constants at `4b8137e`. Compare like-for-like
 
 Run `python -B scripts/audit/ideal_simulation.py` to check the numerical bounds in [§§4.3–4.6](../../docs/SECURITY_PROOF.md) and `python -B -m unittest discover -s scripts/audit -p test_ideal_simulation.py` for the bilingual table and signed-measure regression. These checks use exact fractions, including the rounding cells of a small one-dimensional example. The uniform matrix estimate requires separate setup analysis. No script estimates the R2-02 computational advantage. Run `go test -count=1 -run '^TestG01SignV5Golden$' .` to check the commitment input, aggregate challenge and accepted opening equation on both key generations.
 
+### A-R2 review checks
+
+Run `python -B -m unittest discover -s scripts/audit -p test_a_r2.py -v` to check the [Phase A input table](../../docs/audit/A_R2.md), the dependence of the two rounded blocks and the common uniform comparison in a toy experiment. The table uses the Go profiles and the full canonical opening width. Its final column is the ceiling of the single-path multiplier for three honest parties. This check supplies no numerical distinguishing advantage.
+
 ### Average cap replay
 
 Run `python -B scripts/audit/average_cap.py` and `python -B -m unittest discover -s scripts/audit -p test_average_cap.py -v` from the repository root for [G-02 §4.7](../../docs/SECURITY_PROOF.md). The 0.85 threshold column is in thousandths rounded up. The four loss columns use the floor of the negative base-two logarithm. The Default (E) line requires the stated share energy ceiling. The per-candidate exception needs its own setup budget.

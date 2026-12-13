@@ -58,6 +58,9 @@ jobs:
       - name: Check G-02 challenge tails and average cap bounds
         run: python3 -B -m unittest discover -s scripts/audit -p test_average_cap.py
 
+      - name: Check A-R2 review parameters and uniform comparison
+        run: python3 -B -m unittest discover -s scripts/audit -p test_a_r2.py
+
       - name: G-01 v5 vectors, functional and oracle tests
         run: go test -count=1 -tags g01proto -run 'G01|Oracle' -skip '^TestG01Measure$' .
 
