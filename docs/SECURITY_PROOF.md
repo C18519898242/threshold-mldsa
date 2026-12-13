@@ -2,7 +2,7 @@
 
 [简体中文](SECURITY_PROOF.zh-CN.md) · [Specification §§2.1 and 7.3](PROTOCOL_SPEC.md) · [G-01 design](audit/G01_SAMPLER.md) · [Recompute the budget](../scripts/audit/phase_a_budget.py)
 
-**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally. The numerical arguments in §§4.3 and 4.6 await independent review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
+**Phase A · v5 implementation baseline `1908737`, Theorem 1 reviewed internally. The numerical arguments in §§4.3 and 4.6 and the §4.7 average cap bound await independent review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
 
 ## 1. Allocate the total loss first
 
@@ -251,7 +251,7 @@ $$
  I'(E)\le J(E)+M p(\Delta+\bar e)+\epsilon_{\rm impl}.
 $$
 
-Here J in the inequality denotes the finite version. Use the last two terms as the contribution to $\epsilon_{\rm transcript}$. The cap is an ideal-interaction cost separate from G-01's η. Even setting $\Delta=0$, this additive estimate with $h=3$ cannot certify the 192-bit reference for either 65 profile. The table bounds a proof cost and gives no lower bound on actual leakage.
+Here J in the inequality denotes the finite version. Use the last two terms as the contribution to $\epsilon_{\rm transcript}$. The cap is an ideal-interaction cost separate from G-01's η. Even setting $\Delta=0$, this additive estimate with $h=3$ cannot certify the 192-bit reference for either 65 profile. The table bounds a proof cost and gives no lower bound on actual leakage. Section 4.7 refines the cap term in the classical ROM.
 
 **Reading the units.** The 134 and 137 in §4.4 are rounded-down values of $-\log_2$ of an upper bound on an additive event-probability term for the two 65 profiles. [G-03 §3](audit/G03_ESTIMATES.md) reports 165.272 and 151.548 as estimated $\log_2$ work factors for a single share under the classical Core-SVP model. These quantities cannot be compared directly or combined into a security level.
 
@@ -293,5 +293,111 @@ $$
 $$
 
 Charge this once within $\epsilon_{\rm impl}$ in the additive route, or replace $J(E)$ by its finite counterpart plus $\epsilon_{\rm draw}$ before multiplying by $g^M$. This bounds at most $M(d+2)2^{16}$ kernel evaluations. The full reduction still needs resource accounting for the remaining protocol and oracle work.
+
+### 4.7 Average cap cost for a random challenge
+
+**Scope.** Refine only the cap part of §4.5. Keep the worst-case table in §4.4. The per-share proof assumes the exact spectral bound of [specification §3.3](PROTOCOL_SPEC.md) and the coefficient bounds of the profile. A numerical guarantee for [FFT screening](../internal/ring/fft.go) is a separate premise. The auxiliary energy condition (E) below is not an extra production check.
+
+#### 4.7.1 One fixed share and a reference challenge
+
+Take $n=256$, $w=\tau$, $b=B_{\max}$ and a fixed share $s=(s_1,s_2)$. Start with a uniform w-subset of positions and independent uniform signs. For one fresh ideal XOF stream, [SampleInBall](../internal/fips204/sample.go) consumes an independent 8-byte sign header, with $w\le64$. Rejection gives a uniform index in $[0,i]$ at each insertion. Moving the old entry to i and inserting the new sign is partial Fisher–Yates. Each final signed support has $w!$ histories, one per ordering of the inserted entries. The actual finite seed table is handled in §4.7.3.
+
+Let $L_s x=(xs_1/\nu,xs_2)$ use real negacyclic products. The spectral premise bounds the operator on **all** real x by Parseval. The columns are signed shifts with the same squared length $S=\|s\|_\nu^2$. Define
+
+$$
+ H=I-\frac{w}{b^2}L_s^\top L_s,\quad 0\preceq H\preceq I,\quad
+ H_{ii}=\delta_s=1-wS/b^2,\qquad
+ Z=c^\top Hc=w(1-\|cs\|_\nu^2/b^2).
+$$
+
+Set $S_* = n\eta_{\rm share}^2(k+\ell/\nu^2)$ or use a smaller certified ceiling. Choose $\delta=\lfloor n(1-w S_*/b^2)\rfloor/n$. In the table $1/3\le\delta\le\delta_s$. Then $H_0=(\delta/\delta_s)H$ is a positive contraction with diagonal δ and $Z_0=c^\top H_0c\le Z$. For $x\in[0,b]$ put $z_x=w(1-x^2/b^2)$. A tail bound for any $\lambda_c>0$ is
+
+$$
+ \Pr[\|cs\|_\nu\ge x]\le
+ \min\left(1,\frac{\sigma^2}{\sigma^2+(w\delta-z_x)_+^2},
+ e^{\lambda_c z_x} B_c\right),\qquad
+ \sigma^2=\frac{2w(w-1)\delta(1-\delta)}{n-1}.
+$$
+
+Indeed $\mathbb E Z_0=w\delta$. In the variance only matching off-diagonal pairs survive the signs. Each ordered pair is selected with probability $w(w-1)/(n(n-1))$ and $\sum_{i\ne j}(H_0)_{ij}^2\le n\delta(1-\delta)$ by $H_0^2\preceq H_0$. This gives the stated variance bound and the one-sided Chebyshev term. The exponential term follows by Markov from the following bound on $\mathbb E\exp(-\lambda_c Z)$.
+
+**Laplace bound.** Draw independent ternary coordinates with masses $(u/2,1-u,u/2)$ for $0<u<1/2$. Conditioning their weight on w gives exactly the reference law. For the nonnegative exponential of the quadratic form with $H_0$, keeping only weight w costs at most the reciprocal of its binomial probability. By the Gaussian characteristic function, the unconditioned expectation is $\mathbb E\prod_i f(G_i)$ where
+
+$$
+ G\sim N(0,H_0/\delta),\qquad f(g)=1-u+u\cos(\sqrt{2\lambda_c\delta}\,g).
+$$
+
+The marginals are standard normal, the covariance is at most $I/\delta$ and f is positive. Apply [Chen, Dafnis and Paouris, Theorem 1(i)](https://arxiv.org/pdf/1306.2410#page=2) with all exponents $1/\delta$. For $M_j=\mathbb E[f(G_1)^j]$ and $a=\lfloor1/\delta\rfloor$, Hölder interpolation gives
+
+$$
+ \mathbb E\prod_i f(G_i)\le M_{1/\delta}^{n\delta}
+ \le M_a^{n((a+1)\delta-1)}M_{a+1}^{n(1-a\delta)},\qquad
+ B_c=\frac{M_a^{n((a+1)\delta-1)}M_{a+1}^{n(1-a\delta)}}
+ {\binom nw u^w(1-u)^{n-w}}.
+$$
+
+Omit zero powers. Both exponents are nonnegative integers. For $C=\exp(-\lambda_c\delta)$ the first three cosine moments are $C,(1+C^4)/2,(3C+C^9)/4$. Expand the powers of f using these moments. Thus $\mathbb E e^{-\lambda_c Z}\le\mathbb E e^{-\lambda_c Z_0}\le B_c$. The ternary proposal is only a proof device.
+
+#### 4.7.2 Integrate the cap using an exponential envelope
+
+One threshold such as $0.85b$ can give a loose split. Use the whole Laplace bound instead. Set $m=d/2$, $y=1-z/w$, $a_0=b^2/(4r^2)$ and $h_0=(r'^2-r^2)/b^2>1$. For $z=Z$ the squared cap threshold of §4.4 is $1-F(z)$ with
+
+$$
+ F(z)=1-a_0(h_0-y)^2/y,\qquad t_b=(r'^2-r^2-b^2)/(2rb),\quad
+ K_0=\frac{4^m}{3\binom d m(d+1)t_b}.
+$$
+
+For $y=0$ or $F(z)\le0$ the cap is empty up to a null set. Otherwise $e_{cs}\le K_0 F(z)^m$ since its threshold is at least $t_b$. The term $-a_0 h_0^2/y$ makes F concave, so $\log F$ is concave on its positive interval. Take its tangent at $z_*=w/7$, with $y_*=6/7$ and
+
+$$
+ \lambda_c=-m F'(z_*)/F(z_*)=
+ \frac{ma_0(h_0^2/y_*^2-1)}{w F(z_*)}>0,\qquad
+ \mathbb E_{\rm ref} e_{cs}\le K_0 F(z_*)^m e^{\lambda_c z_*} B_c.
+$$
+
+Use $u=0.30$ for $\delta<1/2$ and $0.37$ otherwise. These are fixed witness choices. No substitution of an RMS norm into a nonlinear cap function is needed.
+
+#### 4.7.3 Shared oracle and adaptive delivery
+
+Reserve the 32- and 48-byte input tables of the classical SHAKE256 ROM conceptually. These inputs are never programmed in §4.2. Existing queries, repeated seeds and the two 65 profiles all use the same streams. For each fixed profile the entries over distinct seeds are independent reference challenges before conditioning on any view.
+
+For a fixed eligible share, apply the bounded-variable Hoeffding inequality to $e_{cs}/\bar e$ and each distinct tail indicator over this table. Here $\bar e=K_0 F(0)^m$ is the §4.4 worst case. For each test in $[0,1]$, the chance its table mean exceeds its reference mean by $\xi_c=2^{-110}$ is at most $\exp(-2\cdot2^{256}\xi_c^2)$. There are at most $4\cdot5^{2816}(3^{256}+2)$ tests across the four rows, every eligible share and all thresholds, since there are at most $3^{256}$ challenge values. A union bound costs $\beta_{\rm tab}<2^{-512}$. This argument uses no independence between profiles.
+
+On a good table the tail bound gains at most $\xi_c$, truncated at one, and the mean cap for a fresh uniform seed is at most
+
+$$
+ e_*=\min\{\bar e,\ K_0 F(z_*)^m e^{\lambda_c z_*}B_c+\xi_c\bar e\}.
+$$
+
+**Charge at group creation.** In §4.5 replace the earliest j openings first. Just before the next replacement, its reached prefix has J's law. Consequently the sum of the cap penalties is at most p times the expectation under J of the sum of $e_{cs_i}$ over actual honest openings. A later opening may have been selected using an earlier frame correlated with c. At each group-slot's first opening, before its private seed is sampled, charge all h possible honest contributors, whether they open or not. The charges are nonnegative. There are at most M group-slots since each has at least one distinct honest opening. This yields the following single-path additive replacement, with $h\le3$, $M=hL$.
+
+$$
+ I'(E)\le J(E)+Mp\Delta+C_{\rm cap}+\epsilon_{\rm impl},\qquad
+ C_{\rm cap}=\min\{Mp\bar e,\ hMp(e_*+\beta_{\rm tab}\bar e)\}.
+$$
+
+Use the same ideal J prefix until the finite-draw transfer. On exceptional tables use the pointwise bound for the cap only. The table failure is already included above for the unconditioned experiment. For setup conditioned on success of probability $s_0$, replace $\beta_{\rm tab}$ by at most $\min(1,2^{-512}/s_0)$. No mean bound is asserted after conditioning on a later opening or successful programming. The same charge bounds the centered cap contribution in §4.5's weighted difference, with the geometric factors retained if that recurrence is used. The pointwise multiplier g still uses $\bar e$. Do not replace it with a mean.
+
+#### 4.7.4 Results and the scope of the energy condition
+
+[Exact replay](../scripts/audit/average_cap.py) takes $h=3$. The third column rounds $\Pr[\|cs\|_\nu\ge0.85b]$ **up in thousandths**. The last four columns give $\lfloor-\log_2(\text{upper bound})\rfloor$ for the 0.95b tail, the mean cap, total cap cost and previous total cost. Tails and means refer to good tables. Costs include the exceptional-table charge.
+
+| Profile | $256\delta$ | 0.85b (‰) | 0.95b | $e_*$ | $C_{\rm cap}$ | §4.4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MLDSA44 | 104 | 101 | 36 | 231 | 190 | 135 |
+| MLDSA65Default | 90 | 243 | 29 | 221 | 181 | 134 |
+| MLDSA65Default (E) | 128 | 1 | 55 | 247 | 206 | 134 |
+| MLDSA65ExportCompat | 135 | 1 | 59 | 253 | 213 | 137 |
+
+**(E) for Default only.** Each honest share satisfies $S\le b^2/(2w)=238050/49$. This gives $\delta=1/2$. Spectral compliance alone has not established (E). To account for exceptions in a fresh Mode A setup, [SampleShareFromXOF](../internal/ring/sample.go) accepts the low three bits of an independent byte when at most four, giving independent uniform coefficients on $[-2,2]$ before screening. The first block contributes at most $5120/36$. A violation requires $U_2=\sum_j s_{2,j}^2\ge4716$. Applying Markov to $(3/2)^{U_2}$ for one fresh candidate gives
+
+$$
+ \Pr[\neg{\rm(E)}]\le
+ (2/3)^{4716}\left(\frac{1+2(3/2)+2(3/2)^4}{5}\right)^{1536}<2^{-457}.
+$$
+
+Let $Q_{\rm sh}$ bound distinct eligible share-stream inputs at first use, including advance queries, every party, counter, path and restart. Require the unprogrammed classical ROM at those inputs. The [root](../dkg.go) and [derived](../derive.go) encodings have lengths 95 and $123+4\,\mathrm{len(path)}$, disjoint from the programmed commitment domain and the 832-byte X inputs. Charge at most $Q_{\rm sh}2^{-457}$ once to setup before conditioning, or divide by $s_0$ when conditioning. This covers selection by screening without assuming independent accepted coefficients. For instance, under $Q_{\rm sh}\le2^{256}$ without conditioning, the (E) cost plus this exception is below $2^{-206}+2^{-201}<2^{-192}$. This query budget is illustrative. Use the universal row if provenance, selection or conditioning is unknown.
+
+**Decision.** The cap alone meets its reference for every eligible 44 and ExportCompat share. The universal Default certificate stops at 181 bits. Its 206-bit row requires (E) or a separate exception budget. Neither row bounds $\Delta$, proves R2-02 or establishes a security level for the protocol.
 
 **Phase A criteria.** Review freshness and opening counts, G-01 bin probabilities and cell volumes, and the order of the two transfers. Certify fixed-point tables and the implemented law. Full ideal simulation, concrete reductions and historical losses remain open. Unknown terms cannot be set to zero.

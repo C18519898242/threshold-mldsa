@@ -54,6 +54,12 @@ The saved analysis uses the public constants at `4b8137e`. Compare like-for-like
 
 Run `python -B scripts/audit/ideal_simulation.py` to check the numerical bounds in [§§4.3–4.6](../../docs/SECURITY_PROOF.md) and `python -B -m unittest discover -s scripts/audit -p test_ideal_simulation.py` for the bilingual table and signed-measure regression. These checks use exact fractions, including the rounding cells of a small one-dimensional example. The uniform matrix estimate requires separate setup analysis. No script estimates the R2-02 computational advantage. Run `go test -count=1 -run '^TestG01SignV5Golden$' .` to check the commitment input, aggregate challenge and accepted opening equation on both key generations.
 
+### Average cap replay
+
+Run `python -B scripts/audit/average_cap.py` and `python -B -m unittest discover -s scripts/audit -p test_average_cap.py -v` from the repository root for [G-02 §4.7](../../docs/SECURITY_PROOF.md). The 0.85 threshold column is in thousandths rounded up. The four loss columns use the floor of the negative base-two logarithm. The Default (E) line requires the stated share energy ceiling. The per-candidate exception needs its own setup budget.
+
+The script uses rational arithmetic. For an exponential, divide the absolute argument by 256, sum the series through degree 32 and bound the remaining positive tail by twice the first omitted term. For negative arguments invert the partial sum. Round up on a 128-bit fractional grid initially and after each of eight squarings. The checks cover small signed supports, projected quadratic forms, setup thresholds and the bilingual results. They do not certify floating-point screening or the ROM assumptions.
+
 ## G-01 offline prototype replay
 
 From the repository root on little-endian Linux x86-64 with Python 3.12 and g++ 13, select an available logical CPU. The saved run used CPU 2.

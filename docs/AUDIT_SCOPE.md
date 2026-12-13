@@ -21,7 +21,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | ID | Current source evidence | Required closure evidence |
 | --- | --- | --- |
 | G-01 | [Fixed-width implementation](../g01_mask.go) with strips, direct `crypto/rand` and exact rejection in [sign.go](../sign.go) | Review the [hybrid lemma](audit/G01_SAMPLER.md), generated code, erasure and hardware timing. |
-| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the full rejected opening be simulated under the actual auxiliary view with a sufficiently small loss? Review §§4.2–4.6, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
+| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the full rejected opening be simulated under the actual auxiliary view with a sufficiently small loss? Review §§4.2–4.7, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
 | G-03 | [Two controls and 12 cases](audit/G03_ESTIMATES.md) cleared for Phase A | **Open question. How much preprocessing can be shared across multiple targets using the same A on one path?** Assess other paths with their derived ρ separately. No security credit for sequential +1 or +1.585 bits. Review table differences, conditioning, aggregate proxy and forgery assumptions. |
 | G-04 | `sign.go` reserves and consumes before returning Round 2 | **Library review passed.** Review [G04 cases](audit/BATCH3_TEST_PLAN.md) and actual commits in fuzz tests. Durable restart evidence remains with the host. |
 | G-05 | `guard.go` monotonic tokens, atomic checks and expiry. `sign.go` conditional release and cleanup diagnostics | **Library review passed.** See [migration](../CHANGELOG.md) for host transaction and admission requirements. Rollback resistance and outbound fencing require G-08. |
@@ -84,7 +84,7 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
 | G-01 V-01 fixed-point sampler | [v5 arithmetic reviewed, Windows diagnostics recorded](audit/G01_SAMPLER.md) | Validate on bare-metal x86-64 and physical ARM64 |
-| G-02 Full security reduction | [Theorem 1 reviewed internally, conditional simulation drafted](SECURITY_PROOF.md) | Resolve R2-02 and matrix selection, then complete the reduction and historical losses |
+| G-02 Full security reduction | [Theorem 1 reviewed internally, average cap bound pending review](SECURITY_PROOF.md) | Resolve R2-02 and matrix selection, then complete the reduction and historical losses |
 | G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
@@ -116,6 +116,8 @@ Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor s
 `9c36707` passed [CI 49051545473](https://github.com/C18519898242/threshold-mldsa/actions/runs/49051545473). Project review accepted all four G-01 follow-ups and Theorem 1 for external review. [G-02 §§4.2–4.6](SECURITY_PROOF.md) specify local extraction, delayed opening, challenge programming and reconstruction from accepted responses. [Exact arithmetic](../scripts/audit/ideal_simulation.py) gives additive cap bounds of 135, 134 and 137 bits in profile order. The latter two fall short of the 192-bit reference. The alternative multiplicative bound requires a separate conditional rejection assumption.
 
 `1084364` passed [CI 49055300441](https://github.com/C18519898242/threshold-mldsa/actions/runs/49055300441). Project review accepted the structure of §§4.2–4.4 and the signed-measure identity in §4.5. The matrix expectation in §4.3 and finite sampling constants in §4.6 still need independent review. [Section 4.5](SECURITY_PROOF.md) now shows why the unconditional image gap alone leaves an additive cap term and distinguishes this probability bound from G-03 work estimates.
+
+`0e9a3ff` passed [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006). [G-02 §4.7](SECURITY_PROOF.md) gives a challenge tail bound and [average cap replay](../scripts/audit/average_cap.py). Under exact spectral compliance, coefficient bounds and the classical ROM, the single-path cap costs for 44, 65Default and 65ExportCompat are below $2^{-190}$, $2^{-181}$ and $2^{-213}$. Default reaches $2^{-206}$ under energy condition (E). Using fresh Mode A setup to justify (E) requires accounting for candidate selection and conditioning. Independent review and the R2-02 distinguishing advantage remain open.
 
 ## 7. Freeze checklist
 
