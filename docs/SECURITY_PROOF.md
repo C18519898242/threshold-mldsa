@@ -2,7 +2,7 @@
 
 [简体中文](SECURITY_PROOF.zh-CN.md) · [Specification §§2.1 and 7.3](PROTOCOL_SPEC.md) · [G-01 design](audit/G01_SAMPLER.md) · [Recompute the budget](../scripts/audit/phase_a_budget.py)
 
-**Phase A revision · reviewed baseline `4d09f81`.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
+**Phase A · v5 implementation baseline `1908737`, conditional theorem pending review.** The claims require delayed commitments, accounting for openings and the implementation premises of the [G-01 hybrid lemma](audit/G01_SAMPLER.md). Current Go code uses fixed-width masks and charges before opening in Round 2. The full threshold EUF-CMA reduction remains open.
 
 ## 1. Allocate the total loss first
 
@@ -46,6 +46,45 @@ $$
 
 The last expression uses slot-equivalent charges. This allows adaptive retries without independence of queries. See conditional multiplicativity in [Bai et al., Journal of Cryptology 2018](https://doi.org/10.1007/s00145-017-9265-9), numbered in the [six-author full text, Lemma 2.9, p. 8](https://opencryptology.org/2015/483/versions/20190225T170753Z.pdf#page=8). See also the logarithmic formulation in [Mironov, Proposition 1](https://arxiv.org/pdf/1702.07476#page=4).
 
+### 2.1 Theorem 1 · Conditional finite-precision transfer for v5
+
+Fix one profile and path, valid Mode A shares, a static corruption set and an interactive adversary in the classical ROM. Let $d=256(k+\ell)$. In the three delayed experiments above, every event A of the complete observable execution satisfies
+
+$$
+   \Pr_P[A]\ \le\ 2^{\kappa B}
+   \min\{1,\Pr_I[A]+\eta\}^{\kappa},
+   \qquad \kappa=1-1/\alpha,\quad \alpha=1024.
+$$
+
+**Hypotheses.** The following conditions apply to the entire execution, including adversarial stopping.
+
+1. G-04 commits S and a unique batch record B before disclosure. G-05 and the host prevent stale sends, rollback and reuse. Count the first opening of each honest slot once, including unanswered slots. An exact retransmission uses the same block. Thus $M\le hL$. This uses the ledger record B and the divergence budget $B$ of §1 in distinct roles.
+2. Delayed commitments and independent entropy allow unused indices to remain hidden up to first opening. All games use the same auxiliary randomness for trial counts and cap aborts, including attempts ending in Round 1. Conditioned on those coins, success indices are independent with the laws in [G-01 §§1–3](audit/G01_SAMPLER.md). The fixed-width map obeys its error bounds and never overflows for registered inputs.
+3. Each honest slot has at most one challenge decision. For fixed other tapes, oracle and scheduler coins, before that decision the slot influences observations only via its rounded integer y. Its shift $v(y)$ may depend arbitrarily on y. Neither residuals nor further timing information are visible.
+
+**Proof, P to Q.** By strip cancellation and normalization, the per-coordinate likelihood error $u=P_j/Q_j-1$ has $|u|\le\delta=2^{-\xi}$ and $\mathbb E_Q u=0$. Here $P_j,Q_j$ denote coordinate laws, with $\xi=42,42,41$ in §1 table order. Taylor expansion of $(1+u)^\alpha$ and $\ln(1+x)\le x$ give
+
+$$
+ D_\alpha^{\rm bits}(P_j\Vert Q_j)
+ \le \frac{\alpha(1+\delta)^{\alpha-2}}{2\ln 2}\delta^2
+ \le 1024\delta^2,\qquad
+ M(d+2)1024\delta^2\le M d_*\le B.
+$$
+
+Apply the bound to the padded index tape. The transcript is common post-processing, even with adaptive scheduling. Hölder applied to its event indicator gives $P(A)\le 2^{\kappa B}Q(A)^\kappa$. No conditional bound given a particular opening is used.
+
+**Proof, Q to I.** Couple each ideal normal to a truncated one by resampling tails, then use its fine bin for Q. Apart from tails and ideal norms below one, [G-01 §4](audit/G01_SAMPLER.md) bounds physical and weighted displacement by $E=2^{30-F}$. Integrate the first possible discrepancy on the ideal run, fixing other tapes. The continuous mask is uniform in the outer ellipsoid. In each unit rounding cube, y fixes whether a decision occurs and its shift. Face strips have volume at most $2dE$. If a decision occurs and the shell intersects the cube, choose a largest scaled coordinate at a witness. Its sign stays fixed and the absolute derivative of the shifted norm along it is at least $1/(2\nu\sqrt d)$ throughout the cube since $r\ge 3E+3\sqrt d$. The shell thus occupies at most $4\nu\sqrt d\,E$ by line integration. There is no union over challenges.
+
+All intersecting cubes have combined volume at most $\exp(d\sqrt d/r')<2$ times that of the ellipsoid. Integrate over full cubes using the original ellipsoid volume as denominator. Off the bad sets rounding and decisions agree, so the integer responses, scheduling and observations agree by induction. Union over the padded slots, without conditioning on continuation, gives
+
+$$
+ \Pr[{\rm first\ difference}]\le
+ M\left[(d+2)2^{1-\lfloor5a^2/7\rfloor}
+       +2^{-650}+2(2d+4\nu\sqrt d)\,E\right]\le\eta .
+$$
+
+Thus $Q(A)\le\min(1,I(A)+\eta)$, proving the claim. [Budget replay](../scripts/audit/phase_a_budget.py) checks the profile inequalities. Theorem 1 transfers an event bound only. The cost of reaching P from real execution is outside the power in §3. An ideal transcript simulator and a bound on $I(A)$ are still required.
+
 ## 3. Event and order of reductions
 
 Fix a static corruption set with $t\le2$. The adversary schedules, selects messages, retries and aborts. The event is a valid forgery on a fresh unauthorized message under the target key. Record the mode, context and message in the actual verification domain. External `mu` requires trusted binding. Count authorized requests in the freshness set once accepted by an honest signer, even when it sent its response but never received a signature. This excludes the stronger property concerning authorized but aborted requests. The ledger counts openings separately.
@@ -80,5 +119,18 @@ Each honest party starts every batch with a fresh buffer of directly read bytes.
 | Round 3 and selection | $\epsilon_{\rm transcript}$ must cover all openings without responses, R2-02 rejections and accepted but unselected `w` and responses. Separate rejected-commitment indistinguishability from posterior share Hint-MLWE. Cover no-echo forks, R3-02 deterministic full scan, `IdentifiableAbortError`, exhaustion and successful signatures despite cleanup failure. Slot attribution does not guarantee availability. |
 | Forgery and oracles | $U_{\rm base}$ requires explicit MLWE, SelfTargetMSIS / MSIS instances, advantages, running times and query losses. $\epsilon_{\rm oracle}$ must cover challenge programming, query collisions and freshness. [G-03](audit/G03_ESTIMATES.md) gives work estimates only. Review shared matrices and multiple targets separately. Classical ROM first, QROM remains open. |
 | Upgrades | $\epsilon_{\rm other}$ includes multi-user selection, legacy `drop2-f64-v1` and historical uncharged Round 2 openings. G-07 retains ledgers and separates `SignSuiteID` and `sign-ctx/v5`. Without reliable history, restrict the claim to fresh DKG keys. |
+
+### 4.1 Next proof obligations for the ideal game
+
+**Online simulation.** Fix the public setup, corrupt view and authorized request interface. Specify a stateful simulator without honest shares that answers each scheduled step before learning future delivery choices. Its state must preserve the same commitment, salt and opening on replay, the same challenge on a repeated oracle input and a consistent joint distribution across honest parties. The distinguishing experiment must allow stopping after any prefix, including a disclosed w without a decision. Bound the gap for the whole execution by $\epsilon_{\rm transcript}$, assigning any oracle programming failures once to $\epsilon_{\rm oracle}$. A simulator given only the final signature has no such guarantee.
+
+**Reduction interface.** Define a simulated game J with the same authorization log and verification event E as §3. The outstanding inequalities are
+
+$$
+ I(E)\le J(E)+\epsilon_{\rm transcript}+\epsilon_{\rm oracle},\qquad
+ J(E)\le U_{\rm base}+\epsilon_{\rm setup}+\epsilon_{\rm other}.
+$$
+
+For the second inequality, specify how the MLWE instance supplies the public per-party T values, aggregate key and corrupt shares after screening. For each remaining forgery case identify the exact SelfTargetMSIS or MSIS instance, the nonzero witness and norm bound, the success probability and resource loss of the reduction. Account for shared matrices, oracle query counts and related paths. No implication from a single ordinary ML-DSA public key to this joint view has been assumed. Neither inequality follows from Theorem 1.
 
 **Phase A criteria.** Review freshness and opening counts, G-01 bin probabilities and cell volumes, and the order of the two transfers. Certify fixed-point tables and the implemented law. Full ideal simulation, concrete reductions and historical losses remain open. Unknown terms cannot be set to zero.

@@ -322,7 +322,7 @@ For phases 31–33 the wire payload is `0x05 || SignSuiteID[32] || Body`. Add 33
 
 ### 7.3 Two-Layer Sampling & Rejection Specification (`R2-02`, `V-01` Remains Open)
 
-To resolve `R2-02` cleanly without false finite-precision claims, the specification explicitly separates two layers:
+Layer A defines the continuous reference experiment. Layer B implements [G-01 §3](audit/G01_SAMPLER.md) with fixed-width arithmetic and an exact decision. [G-02 Theorem 1](SECURITY_PROOF.md#21-theorem-1--conditional-finite-precision-transfer-for-v5) uses the G-01 §1 hybrid lemma and §4 cell integral to transfer event bounds under explicit assumptions.
 
 - **Layer A — Ideal Real-Number Reference Model ($\mathbb{R}^D$)**
   - Sample $\tilde{y} \in \mathbb{R}^D$ uniformly from $\mathcal{E}_\nu(0, r')$ via exact continuous Drop-2 scaling.

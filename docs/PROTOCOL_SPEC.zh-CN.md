@@ -280,6 +280,8 @@ $$\|(c s_1^{(i)}, c s_2^{(i)})\|_{\nu, 2}^2 = \frac{1}{n} \sum_{j=0}^{n-1} |c(\z
 
 ### 7.3 双层采样与拒绝采样规范（`R2-02`，`V-01` 保持未闭合）
 
+Layer A 定义连续参考实验，Layer B 按 [G-01 §3](audit/G01_SAMPLER.zh-CN.md) 使用定宽运算和精确判定。[G-02 定理 1](SECURITY_PROOF.zh-CN.md#21-定理-1--v5-有限精度的条件迁移)基于 G-01 §1 混合引理与 §4 格胞积分，在所列前提下迁移事件概率界。
+
 - **Layer A — 理想实数参考模型（$\mathbb{R}^D$）**：
   - 精确连续 Drop-2 在 $\mathcal{E}_\nu(0, r')$ 上均匀采样 $\tilde{y}$，平移 $\tilde{z} = \tilde{y} + v$，连续内球拒采 $\|\tilde{z}\|_{\nu, 2} \le r$，然后释放 $z = \lfloor \tilde{z} + 0.5 \rfloor = \lfloor \tilde{y} + 0.5 \rfloor + v$，由 Rényi 数据处理不等式导出表 §3.3 局部 $(z, \text{ABORT})$ 组成界。
 - **Layer B — v5 定宽实现**

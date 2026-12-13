@@ -28,7 +28,7 @@
 | G-06 | `modeb_disabled.go`、`modeb_testing.go`、`errors.go`、`keyshare.go` | **已实现，待审计方确认。** 默认构建已将 Mode B 构造函数隔离在 `//go:build mldsa_testing` 后，并在加载／序列化／签名／派生／导出路径拒绝 `KeyOriginModeBImport`（返回包装 `ErrModeBDisabled` 的 `ErrInvalidMessage`；无 `rootSeed` 的合法 Mode B 派生返回 `ErrMissingRootSeed`；`TestModeB_RejectedInDefaultBuild`）作为防止误用的 API／格式策略（明文防篡改仍依赖宿主 AEAD）。`-tags mldsa_testing` 保留 Mode B + CIRCL 交叉验证，并已核查工作区 `go-mpc-sdk` 与 `mpc-node-api` 尚未导入 `threshold-mldsa`。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race`）；后续 `ErrModeBDisabled` 细分已在本地 Windows Go 1.25.0 复测。 |
 | G-07 | 冻结 v1 映射，支持 KS2/XK2，新建钥默认 KS2，两代密钥均使用 v5 签名 | G-08 联验宿主迁移和防回滚，保留历史公开量及配额记录。 |
 | G-08 | 纯库把认证传输、AEAD 和持久状态交给宿主 | [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md) 记录必要契约；后续验证身份绑定、需要时的全帧签名、防回滚及运行告警／隔离。 |
-| G-09 | `fuzz_test.go`、`sign.go`、`.github/workflows/ci.yml` | **已实现，待审计方确认。** 已补建 5 个有界原生 fuzz 目标（`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`），含 ML-DSA-44/65 确定性种子（直接调用生产 `startBatch`/`sampleDrop2MaskFrom`）、规范往返与中止／租约释放／原始缓冲区清零不变量，及 CI 5s 冒烟步骤。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race` 与 5 个 fuzz 冒烟）；后续 `startBatch` 去重重构已在本地 Windows Go 1.25.0 复测。 |
+| G-09 | `fuzz_test.go`、`sign.go`、`.github/workflows/ci.yml` | **已实现，待审计方确认。** 已补建 5 个有界原生 fuzz 目标（`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`），含 ML-DSA-44/65 确定性种子（直接调用生产 `startBatch`/`sampleMasks`）、规范往返与中止／租约释放／原始缓冲区清零不变量，及 CI 5s 冒烟步骤。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race` 与 5 个 fuzz 冒烟）；后续 `startBatch` 去重重构已在本地 Windows Go 1.25.0 复测。 |
 | G-10 | 未形成最终审计发行版或可复现交付清单 | 冻结准确 commit／tag、选定的受跟踪文件清单和哈希；真实命令输出／工具版本；排除审查归档与生产秘密。 |
 | G-11 | `keyshare.go`、`params.go`、`dkg_derive_test.go` | **已实现，待审计方确认。** 已将 `CombineExportStandardPrivateKey` / `CombineExportExtendedKey` 定性为显式 opt-in 3-of-3 离线恢复接口（在线签名节点禁用，强制用后清零与 AEAD 静态保护且声明不防回滚），明确 `MLDSA65ExportCompat` 为降格强度 opt-in 配置，并补充 `TestCombineExport_RecoveryBoundariesAndZeroize`。已通过 Linux CI run `48820473874`（`6b5c351`，`ubuntu-latest`，`-race`）。 |
 
@@ -67,7 +67,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 ## 6. 执行状态
 
-### 2026-12-12 进度
+### 2026-12-13 进度
 
 阶段 1 第 3 批从 `audit-prep` 的 `4154e3e` 开始。阶段 2 以通过复审的 `4b8137e` 为源码基线。各项正式闭合仍以 §3 的证据和评审记录为准。
 
@@ -76,15 +76,15 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | 双语威胁模型、审计范围、证据基线 | 已建立 | 保留历史输入与执行证据 |
 | 规格书 §3.3 安全估值措辞 | 已修正 | 新的数值评估由 G-03 负责 |
 | G-06 Mode B 隔离 | 已实现，待审计确认 | 默认拒绝和测试标签对拍 |
-| G-09 五个原生 Fuzz 目标及 CI | 已实现，待审计确认 | 更新签名状态机后重测 |
+| G-09 五个原生 Fuzz 目标及 CI | 已实现，待审计确认 | `1908737` 已通过 v5 回归 |
 | G-11 私钥导出安全边界 | 已实现，待审计确认 | 核对离线恢复限制 |
 | **G-04 Round 2 配额前移** | **库内实现复核通过** | 公开前记账、重传、提交回执丢失与同 ID 重启回归 |
 | **G-05 SessionGuard 租约** | **库内实现复核通过** | 代次、TTL、并发争用及 G05-06 清理诊断回归 |
-| **G-07 新旧密钥套件兼容** | **v5 已激活，待复核本轮修订** | [旧样本清单](../testdata/legacy_v1/manifest.json)、[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)、[签名向量](../testdata/sign_v5.json) |
+| **G-07 新旧密钥套件兼容** | **v5 激活复审通过** | [旧样本清单](../testdata/legacy_v1/manifest.json)、[验收矩阵](audit/BATCH3_TEST_PLAN.zh-CN.md)、[签名向量](../testdata/sign_v5.json) |
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
-| G-01 V-01 定点采样器 | [分段采样](audit/G01_SAMPLER.zh-CN.md)已接入 v5 | 待裸机 x86-64 和实体 ARM64 验收 |
-| G-02 完整安全归约 | [分档预算与分层框架](SECURITY_PROOF.zh-CN.md)，证明未闭合 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
+| G-01 V-01 定点采样器 | [v5 算术复审通过，已记录 Windows 诊断](audit/G01_SAMPLER.zh-CN.md) | 待裸机 x86-64 和实体 ARM64 验收 |
+| G-02 完整安全归约 | [有限精度条件迁移定理](SECURITY_PROOF.zh-CN.md)待复核 | 验证新鲜性和计数，补齐模拟、底层归约与历史损失 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 汇总 Phase B 交付包 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
@@ -110,6 +110,8 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 ### 阶段 1 第 2 批验证记录
 
 阶段 1 第 2 批（`G-06`、`G-09`、`G-11`）**已实现，待审计方确认**，且已有 GitHub Actions run `48820473874`（`6b5c351` 于 `ubuntu-latest`：通过 `gofmt`、默认与 `-tags mldsa_testing` 的 `go vet` 与 `-race`、5 个有界 fuzz 冒烟与 benchmark 冒烟）。后续巩固（`startBatch` 去重重构与 `ErrModeBDisabled`）已在本地 Windows Go 1.25.0 完成复测（`go vet`、双构建 `go test` 与 5s fuzz 冒烟）。`4154e3e` 的 [CI 48822762603](https://github.com/C18519898242/threshold-mldsa/actions/runs/48822762603) 已在 `ubuntu-latest` 通过格式检查、双构建 vet 与 `-race`、5 个 fuzz 冒烟和 benchmark 冒烟。
+
+`1908737` 通过 [CI 48985912600](https://github.com/C18519898242/threshold-mldsa/actions/runs/48985912600) 和 G-01 算术、G-07 激活项目复审。本轮补充溢出拒绝、预算与参数对照以及堆分配核验。Windows 检测到虚拟化。两项硬件验收、宿主联验与 G-02 §4.1 的两个不等式仍待完成。
 
 ## 7. 冻结清单
 

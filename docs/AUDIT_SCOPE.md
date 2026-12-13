@@ -28,7 +28,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | G-06 | `modeb_disabled.go`, `modeb_testing.go`, `errors.go`, `keyshare.go` | **Implemented; pending auditor sign-off.** Default build isolates Mode B constructors behind `//go:build mldsa_testing` and rejects `KeyOriginModeBImport` across unmarshal/marshal/sign/derive/export (`ErrModeBDisabled` wrapping `ErrInvalidMessage`; `ErrMissingRootSeed` for valid Mode B derivation without `rootSeed`; `TestModeB_RejectedInDefaultBuild`) as an API/format misuse policy (plaintext tamper protection relies on host AEAD). `-tags mldsa_testing` preserves Mode B + CIRCL cross-checks. Workspace check confirmed `go-mpc-sdk` and `mpc-node-api` do not yet import `threshold-mldsa`. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race`); follow-up `ErrModeBDisabled` refinement verified locally on Windows Go 1.25.0. |
 | G-07 | Frozen v1 mapping, KS2/XK2, default KS2 DKG and v5 signing for both generations | Repeat host migration and rollback checks with G-08. Preserve historical exposure and quota records. |
 | G-08 | Pure library delegates authenticated transport, AEAD and persistent state to hosts | [THREAT_MODEL.md](THREAT_MODEL.md) records required contracts; later integration evidence for identity binding, full-frame signatures where needed, anti-rollback and operational alert/quarantine. |
-| G-09 | `fuzz_test.go`, `sign.go`, `.github/workflows/ci.yml` | **Implemented; pending auditor sign-off.** Implemented 5 bounded native fuzz targets (`FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, `FuzzSignStateMachine`) with ML-DSA-44/65 deterministic seeds (calling production `startBatch`/`sampleDrop2MaskFrom`), canonical round-trip and abort/lease-release/zeroize invariants, and 5s CI smoke step. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race` + 5 fuzz targets); follow-up `startBatch` deduplication verified locally on Windows Go 1.25.0. |
+| G-09 | `fuzz_test.go`, `sign.go`, `.github/workflows/ci.yml` | **Implemented; pending auditor sign-off.** Implemented 5 bounded native fuzz targets (`FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, `FuzzSignStateMachine`) with ML-DSA-44/65 deterministic seeds (calling production `startBatch`/`sampleMasks`), canonical round-trip and abort/lease-release/zeroize invariants, and 5s CI smoke step. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race` + 5 fuzz targets); follow-up `startBatch` deduplication verified locally on Windows Go 1.25.0. |
 | G-10 | No final audit release or reproducible delivery manifest | Freeze exact final commit/tag, selected tracked-file package manifest and hashes; actual command outputs/tool versions; no review archives or production secrets. |
 | G-11 | `keyshare.go`, `params.go`, `dkg_derive_test.go` | **Implemented; pending auditor sign-off.** Documented `CombineExportStandardPrivateKey` / `CombineExportExtendedKey` as opt-in 3-of-3 offline recovery APIs (prohibited on online signing nodes; mandatory zeroization and AEAD-at-rest without rollback protection), `MLDSA65ExportCompat` as explicit opt-in reduced-strength profile, and added `TestCombineExport_RecoveryBoundariesAndZeroize`. Verified on Linux CI run `48820473874` (`6b5c351`, `ubuntu-latest`, `-race`). |
 
@@ -67,7 +67,7 @@ Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `Fuz
 
 ## 6. Execution status
 
-### Progress on 2026-12-12
+### Progress on 2026-12-13
 
 Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed `4b8137e` source. Formal closure requires the evidence and review decisions in §3.
 
@@ -76,15 +76,15 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | Bilingual threat model, scope and baseline | Established | Preserve historical inputs and evidence |
 | Security estimate wording in §3.3 | Revised | G-03 covers new estimates |
 | G-06 Mode B isolation | Implemented, awaiting auditor review | Default rejection and tagged interoperability |
-| G-09 Five native fuzz targets and CI | Implemented, awaiting auditor review | Rerun after signing state changes |
+| G-09 Five native fuzz targets and CI | Implemented, awaiting auditor review | v5 regression passed on `1908737` |
 | G-11 Private key export boundary | Implemented, awaiting auditor review | Check offline recovery restrictions |
 | **G-04 Round 2 accounting** | **Library review passed** | Pre-opening commits, replay, lost acknowledgements and same-ID restart regressions |
 | **G-05 SessionGuard leases** | **Library review passed** | Generations, expiry, contention and G05-06 diagnostic regressions |
-| **G-07 Key suite compatibility** | **v5 active, review follow-up pending** | [Legacy manifest](../testdata/legacy_v1/manifest.json), [matrix](audit/BATCH3_TEST_PLAN.md), [signing vectors](../testdata/sign_v5.json) |
+| **G-07 Key suite compatibility** | **v5 activation reviewed** | [Legacy manifest](../testdata/legacy_v1/manifest.json), [matrix](audit/BATCH3_TEST_PLAN.md), [signing vectors](../testdata/sign_v5.json) |
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
-| G-01 V-01 fixed-point sampler | [Strip sampling](audit/G01_SAMPLER.md) integrated in v5 | Validate on bare-metal x86-64 and physical ARM64 |
-| G-02 Full security reduction | [Profile allocations and framework](SECURITY_PROOF.md), incomplete proof | Check freshness and counts, then complete simulation, reduction and historical losses |
+| G-01 V-01 fixed-point sampler | [v5 arithmetic reviewed, Windows diagnostics recorded](audit/G01_SAMPLER.md) | Validate on bare-metal x86-64 and physical ARM64 |
+| G-02 Full security reduction | [Conditional transfer theorem](SECURITY_PROOF.md) pending review | Check freshness and counts, then complete simulation, reduction and historical losses |
 | G-10 Final audit freeze | Pending | Assemble the Phase B package under §7 |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
@@ -110,6 +110,8 @@ Re-review of `7a79762..4b8137e` accepted all six revisions. [CI 48930673859](htt
 ### Stage 1 batch 2 verification record
 
 Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor sign-off**, with Linux CI verification recorded in GitHub Actions run `48820473874` (`6b5c351` on `ubuntu-latest`: `gofmt`, default & `mldsa_testing` `go vet` + `-race`, 5 bounded fuzz smoke runs, and benchmark smoke passed). Follow-up hardening (`startBatch` deduplication and `ErrModeBDisabled`) is verified locally on Windows Go 1.25.0 (`go vet`, default & tagged `go test`, and 5s fuzz smoke). [CI 48822762603](https://github.com/C18519898242/threshold-mldsa/actions/runs/48822762603) passed on `4154e3e` under `ubuntu-latest`, including formatting, both builds of vet and `-race`, all five fuzz smoke checks and benchmark smoke.
+
+`1908737` passed [CI 48985912600](https://github.com/C18519898242/threshold-mldsa/actions/runs/48985912600) and project review of G-01 arithmetic and G-07 activation. Follow-up checks cover overflow rejection, budget/configuration agreement and heap placement. Windows reported a hypervisor. Both hardware runs, host validation and the two inequalities in G-02 §4.1 remain open.
 
 ## 7. Freeze checklist
 
