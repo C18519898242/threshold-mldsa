@@ -1,8 +1,8 @@
 # A-R2 · One opening in the Phase A review
 
-[简体中文](A_R2.zh-CN.md) · [G-02 §§4.2–4.7](../SECURITY_PROOF.md) · [Scope](../AUDIT_SCOPE.md) · [Checks](../../scripts/audit/test_a_r2.py)
+[简体中文](A_R2.zh-CN.md) · [G-02 §§4.2–4.8](../SECURITY_PROOF.md) · [Scope](../AUDIT_SCOPE.md) · [Checks](../../scripts/audit/test_a_r2.py)
 
-**Decision requested.** Can the two single-image comparisons below be justified for the actual signing view with a concrete advantage and resource bound? A-R2 is a **candidate** assumption. Neither comparison has a certified bound. R2-02 stays open. The sole proposed use is the $\Delta$ term of the additive route in G-02 §4.5.
+**Decision requested.** Does the [proposed statistical lemma](A_R2_STATISTICAL.md) bound both advantages under the intended setup and signing view? Review this route first. Consider a computational assumption separately if the premises fail. R2-02 remains under review. The sole proposed use is the $\Delta$ term of the additive route in G-02 §4.5.
 
 ## 1. Distribution to review
 
@@ -38,7 +38,7 @@ Use the full [`PackModQ`](../../internal/fips204/pack.go) encoding. W bytes excl
 
 ## 2. The comparison game
 
-The isolated comparison $(A,W_R)$ versus $(A,U_q)$, with $U_q$ independently uniform on $R_q^k$, describes the algebraic inputs. A-R2 additionally binds the following environment. Any argument starting from an independent uniform A must reconstruct the joint setup and continuation, with losses.
+The isolated comparison $(A,W_R)$ versus $(A,U_q)$, with $U_q$ independently uniform on $R_q^k$, describes the algebraic inputs. A-R2 additionally binds the following environment. The statistical route preserves the joint view directly on good matrix tables. A computational reduction starting with a standalone sample must reconstruct the joint setup and continuation, with losses.
 
 1. **Fix the experiment before the run.** Choose the profile, path, setup law, static corrupt set of size $t\le2$, scheduler, final test and target ordinal $1\le j\le M=(3-t)L$. Count distinct honest party-slot openings chronologically. Within a frame use slot order, with one fixed ordering for concurrent returns. An exact replay retains its ordinal. Include both key generations only under the separate historical premises of G-02 §3.
 2. **Run the common prefix.** Use the actual setup and authorization interface of §§3–4.2, including the public per-party T, corrupt state, any allowed related-path view, one shared oracle and all earlier scheduling choices. Simulate the first $j-1$ openings by the ideal-law J of §§4.4–4.5. At the target use the group seed and c fixed by §4.2, before inserting this mask and before testing its programming conflicts. If j is never reached, both experiments output 0. No resampling until delivery.
@@ -57,7 +57,7 @@ This forced branch evaluates $D_R$ of §4.5 on a chosen input. It does **not** d
 
 ## 3. Conditional implication for G-02
 
-**Candidate A-R2.** Fix a setup law and a resource-bounded class $\mathcal B$ of scheduler and test pairs $\mathcal D$. Write G for the games in §2. The two claims requiring justification are
+**A-R2 comparison target.** Fix a setup law and a specified class $\mathcal B$ of scheduler and test pairs $\mathcal D$. Write G for the games in §2. The two claims requiring justification are
 
 $$
  \max_{1\le j\le M}\ \sup_{\mathcal D\in\mathcal B}
@@ -66,7 +66,7 @@ $$
  \le\alpha_R,\qquad R\in\{r',r\}.
 $$
 
-Use the same pair in both experiments and include the §3 forgery test of G-02 in the class. Take the absolute value **after** averaging over the complete setup, reached prefixes and continuations. A budget must bound time, memory, setup and related-path access, oracle queries, sessions and openings, including work to simulate genuine suffixes. Charge Round 1-only attempts separately. No numerical $\alpha_R$ or resource budget is assumed here.
+Use the same pair in both experiments and include the §3 forgery test of G-02 in the class. Take the absolute value **after** averaging over the complete setup, reached prefixes and continuations. A computational budget must bound time, memory, setup and related-path access, oracle queries, sessions and openings, including work to simulate genuine suffixes. Charge Round 1-only attempts separately. The [statistical route §6](A_R2_STATISTICAL.md) proposes resource-independent bounds under its matrix oracle and fresh-draw premises.
 
 **Uniform intermediate experiment.** For each reached prefix, translating fresh $U_q$ by the fixed $-cT_i$ is a bijection. The continuation sees only W and the same latent flag. Therefore the two uniform experiments have identical output probabilities, even when later decisions depend on W. Let $o_j,v_j,u_j$ be these output-one probabilities for the outer image, shifted inner image and common uniform case. The triangle inequality gives
 
@@ -87,8 +87,8 @@ Here J on the right is the finite simulator after charging its approximation onc
 
 | Question | Evidence to request | Status |
 | --- | --- | --- |
-| Can an existing assumption cover both radii? | A distribution-preserving argument for the rounded joint law, or an explicit loss. Separate any independent-coordinate approximation. | Open |
-| Can the public matrix and auxiliary state be provided jointly? | Explain screening, seed expansion, corrupt shares, paths, restarts, oracle consistency and remaining genuine responses. | Open |
+| Does a statistical argument cover both radii? | Check the [joint CRT sum, dual spacing, rounded periodization and both subset bounds](A_R2_STATISTICAL.md). | Pending independent review |
+| Does the joint public matrix and auxiliary view survive? | Check the all-seed union, setup conditioning, target independence and use of the source solely via W in later responses. | Open |
 | Is the bound sufficient for this protocol? | Specify the resources, both advantages, any setup loss, and the single-path or multi-path allocation. | Open |
 
 [Efficient Threshold ML-DSA, Appendix G, Lemma G.2](https://opencryptology.org/2026/013/text) motivates comparing two source laws. Its interface and distributions require a separate mapping. [G-03](G03_ESTIMATES.md) covers different inputs. No cost there is used as either advantage. The [regressions](../../scripts/audit/test_a_r2.py) check parameter transcription, a joint-support witness and the uniform translation argument in a toy experiment. They cannot establish hardness.

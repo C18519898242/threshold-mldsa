@@ -21,7 +21,7 @@
 | ID | 当前源码依据 | 闭合所需证据 |
 | --- | --- | --- |
 | G-01 | [定宽分段采样](../g01_mask.go)直接使用 `crypto/rand`，[sign.go](../sign.go) 执行精确整数拒采 | 待复核[混合引理](audit/G01_SAMPLER.zh-CN.md)、机器码、清零和硬件时序。 |
-| G-02 | [定理 1 与在线模拟](SECURITY_PROOF.zh-CN.md) | **Phase A 首要问题 R2-02**。在实际辅助视图下，能否以足够小的损失模拟拒绝槽的完整开启？复核 [A-R2 比较实验](audit/A_R2.zh-CN.md)、§4.2–4.7、建钥选择、有限模拟、底层归约、旧钥损失和 ROM/QROM 边界。 |
+| G-02 | [定理 1 与在线模拟](SECURITY_PROOF.zh-CN.md) | **Phase A 首要问题 R2-02**。[统计引理](audit/A_R2_STATISTICAL.zh-CN.md)能否在实际辅助视图下解决 [A-R2 两个实验](audit/A_R2.zh-CN.md)的像分布比较？复核 §4.2–4.8、建钥选择、有限模拟、底层归约、旧钥损失和 ROM/QROM 边界。 |
 | G-03 | [两组标准对照和 12 个场景](audit/G03_ESTIMATES.zh-CN.md)已获准进入 Phase A | **开放问题：同一路径的三方共享 A，预处理能在多个目标间分摊多少？** 跨路径按各自派生的 ρ 另审。顺序重复的 +1、+1.585 bit 不能计作安全增益。复核公开表差异、条件化、聚合近似和伪造假设。 |
 | G-04 | `sign.go` 先预留和消费再返回 Round 2 | **库内实现复核通过** 核对 [G04 用例](audit/BATCH3_TEST_PLAN.zh-CN.md)及 fuzz 中的实际提交记录，持久账本与重启证据待宿主提供。 |
 | G-05 | `guard.go` 单调代次、原子校验与到期，`sign.go` 条件释放及独立清理诊断 | **库内实现复核通过** [迁移说明](../CHANGELOG.md)列出宿主事务和发送要求。防回滚与实际发送隔离待 G-08 验证。 |
@@ -39,7 +39,7 @@ G-07 还要求 `KeyParameterHash` 与 `SignParameterHash` 都绑定 `nu`，并�
 ## 4. 评审顺序与委托范围
 
 1. **内部准备 Phase B 候选包。** 按 §7 整理证明、实现、测试和实机证据。用提交号和文件清单标识可复现的候选版本，列全未闭合假设，预冻结时不打标签。内部候选包仍在准备中。
-2. **首次对外只委托 Phase A。** 评审设计、假设、证明义务及其与实现的对应关系。源码和测试记录作为辅助证据。优先核对 [A-R2](audit/A_R2.zh-CN.md)、Default 能量条件的适用范围、矩阵与有限采样论证。记录书面意见和处理结果。
+2. **首次对外只委托 Phase A。** 评审设计、假设、证明义务及其与实现的对应关系。源码和测试记录作为辅助证据。优先核对 [A-R2 统计界](audit/A_R2_STATISTICAL.zh-CN.md)、Default 能量条件的适用范围、矩阵与有限采样论证。记录书面意见和处理结果。
 3. **提前评审条件。** 若继续完成证明必须采纳新的关键假设或改动协议，先把相关问题提至 Phase A，再继续依赖这些结论的验证。起草候选假设不代表已经采纳。
 4. **收到 Phase A 意见后。** 逐条处理并重跑受影响的验证，再决定正式 Phase B 实现审计范围和最终冻结安排。仅通过 Phase A 不构成发布批准。
 
@@ -62,7 +62,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `fuzz_test.go` 中已实现的原生 fuzz 目标：`FuzzUnmarshalKeyShare`、`FuzzUnmarshalExtendedRecoveryKey`、`FuzzDecodeRound3Payload`、`FuzzDKGAndDeriveStateMachine`、`FuzzSignStateMachine`。在隔离环境中逐个用有界命令 `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` 执行。解析器 round trip 只对接受的规范输入执行；状态机 fuzz 必须检查失败状态不变量（中止／结束状态、租约释放与原始底层缓冲区清零），不能仅检查无 panic。
 
-[复算说明](../scripts/audit/README.md)覆盖 G-03 离线校验、G-02 数值界、A-R2 评审输入及 G-01 坐标和整批掩码计时。计时范围不含完整签名。
+[复算说明](../scripts/audit/README.md)覆盖 G-03 离线校验、G-02 数值界、A-R2 评审输入与统计界及 G-01 坐标和整批掩码计时。计时范围不含完整签名。
 
 ## 6. 执行状态
 
@@ -83,7 +83,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 | G-08 宿主契约 | 已记录，待集成验证 | 认证传输、发送端租约校验、AEAD、防回滚和告警 |
 | G-03 格攻击建模 | [基线复审无阻塞](audit/G03_ESTIMATES.zh-CN.md) | Phase A 复核共享矩阵多目标、标准对照、聚合近似与条件概率界 |
 | G-01 V-01 定点采样器 | [v5 算术复审通过，已记录 Windows 诊断](audit/G01_SAMPLER.zh-CN.md) | 待裸机 x86-64 和实体 ARM64 验收 |
-| G-02 完整安全归约 | [定理 1 已通过项目复核，平均球冠界待复核](SECURITY_PROOF.zh-CN.md) | [A-R2 候选定义](audit/A_R2.zh-CN.md)待评审。R2-02、矩阵选择、底层归约与历史损失未闭合 |
+| G-02 完整安全归约 | [定理 1 已通过项目复核，平均球冠界待专家确认](SECURITY_PROOF.zh-CN.md) | [A-R2 条件统计引理](audit/A_R2_STATISTICAL.zh-CN.md)待独立复核。R2-02、矩阵选择、底层归约与历史损失未闭合 |
 | G-10 最终冻结送审 | 尚未开始 | 按 §7 预冻结内部候选包。正式冻结另定。 |
 
 **本批交付**包括[评审记录](audit/BATCH3_REVIEW.zh-CN.md)、[详细设计](audit/STAGE1_BATCH3.zh-CN.md)、[测试验收方案](audit/BATCH3_TEST_PLAN.zh-CN.md)和[旧版公开向量](audit/LEGACY_V1_VECTORS.json)。评审范围 `4154e3e..7a79762`，阶段 2 可使用 G-04 预算界和 G-07 签名上下文。`7a79762` 的 [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) 通过。此次提交没有改变 Go 行为，CI 未执行第 3 批计划用例。
@@ -116,9 +116,11 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 `1084364` 通过 [CI 49055300441](https://github.com/C18519898242/threshold-mldsa/actions/runs/49055300441)。项目复核认可 §4.2–4.4 的结构和 §4.5 的有符号测度恒等式。§4.3 的矩阵期望界和 §4.6 的有限采样常数尚未独立复核。[§4.5](SECURITY_PROOF.zh-CN.md) 已说明仅凭无条件像的区分界推导乘性路线仍会留下球冠加法项，并区分了该概率界与 G-03 工作量估值。
 
-`0e9a3ff` 通过 [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006)。[G-02 §4.7](SECURITY_PROOF.zh-CN.md) 给出挑战尾界和[平均球冠复算](../scripts/audit/average_cap.py)。在精确谱界、系数界和经典 ROM 前提下，44、65Default、65ExportCompat 的单路径球冠项分别小于 $2^{-190}$、$2^{-181}$、$2^{-213}$。65Default 满足分片能量条件 (E) 时可到 $2^{-206}$。以新 Mode A 建钥支持 (E) 时需另计候选选择和条件化代价。结果待独立复核，未界定 R2-02 的区分优势。
+`0e9a3ff` 通过 [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006)。[G-02 §4.7](SECURITY_PROOF.zh-CN.md) 给出挑战尾界和[平均球冠复算](../scripts/audit/average_cap.py)。在精确谱界、系数界和经典 ROM 前提下，44、65Default、65ExportCompat 的单路径球冠项分别小于 $2^{-190}$、$2^{-181}$、$2^{-213}$。65Default 满足分片能量条件 (E) 时可到 $2^{-206}$。以新 Mode A 建钥支持 (E) 时需另计候选选择和条件化代价。球冠界只处理几何损失。
 
-`0c5bab8` 通过 [CI 49077263197](https://github.com/C18519898242/threshold-mldsa/actions/runs/49077263197)。[A-R2 评审稿](audit/A_R2.zh-CN.md)定义三档配置的内外层实验及其与 G-02 加法界的关系。尚未采纳新假设，也未给出具体优势界。
+`0c5bab8` 通过 [CI 49077263197](https://github.com/C18519898242/threshold-mldsa/actions/runs/49077263197)。[A-R2 评审稿](audit/A_R2.zh-CN.md)定义三档配置的内外层实验及其与 G-02 加法界的关系。该提交只定义比较目标。
+
+`0750aa5` 通过 [CI 49079129491](https://github.com/C18519898242/threshold-mldsa/actions/runs/49079129491)。项目复核重现 §4.7 数值并核对 A-R2 实验。请 Phase A 独立确认 Chen–Dafnis–Paouris 定理 1(i) 的协方差条件及其在 §4.7.1 的应用。[§4.8 复算](../scripts/audit/a_r2_statistical.py)覆盖三档六组半径，待复核重点为联合支撑求和、舍入和选种后的实验衔接。
 
 ## 7. 冻结清单
 

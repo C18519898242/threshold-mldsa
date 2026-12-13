@@ -54,9 +54,11 @@ The saved analysis uses the public constants at `4b8137e`. Compare like-for-like
 
 Run `python -B scripts/audit/ideal_simulation.py` to check the numerical bounds in [§§4.3–4.6](../../docs/SECURITY_PROOF.md) and `python -B -m unittest discover -s scripts/audit -p test_ideal_simulation.py` for the bilingual table and signed-measure regression. These checks use exact fractions, including the rounding cells of a small one-dimensional example. The uniform matrix estimate requires separate setup analysis. No script estimates the R2-02 computational advantage. Run `go test -count=1 -run '^TestG01SignV5Golden$' .` to check the commitment input, aggregate challenge and accepted opening equation on both key generations.
 
-### A-R2 review checks
+### A-R2 statistical comparison and review checks
 
-Run `python -B -m unittest discover -s scripts/audit -p test_a_r2.py -v` to check the [Phase A input table](../../docs/audit/A_R2.md), the dependence of the two rounded blocks and the common uniform comparison in a toy experiment. The table uses the Go profiles and the full canonical opening width. Its final column is the ceiling of the single-path multiplier for three honest parties. This check supplies no numerical distinguishing advantage.
+Run `python -B -m unittest discover -s scripts/audit -p 'test_a_r2*.py' -v` to check the [Phase A input table](../../docs/audit/A_R2.md), the dependence of the two rounded blocks and the common uniform comparison in a toy experiment. The table uses the Go profiles and the full canonical opening width. Its final column is the ceiling of the single-path multiplier for three honest parties. The regressions also check joint CRT projections, inverse-root pairing, an ungrouped sum and both languages of the [statistical lemma](../../docs/audit/A_R2_STATISTICAL.md).
+
+Run `python -B scripts/audit/a_r2_statistical.py` for the Gaussian diagnostic followed by six exact bounds. The rational calculation uses the rounded ellipsoid and sums over all nonempty root supports. The last line assumes fresh ideal draws and an independent unprogrammed classical matrix oracle without setup conditioning. Review the argument and these premises separately.
 
 ### Average cap replay
 

@@ -21,7 +21,7 @@ The rows below are engineering/proof obligations, not independently validated vu
 | ID | Current source evidence | Required closure evidence |
 | --- | --- | --- |
 | G-01 | [Fixed-width implementation](../g01_mask.go) with strips, direct `crypto/rand` and exact rejection in [sign.go](../sign.go) | Review the [hybrid lemma](audit/G01_SAMPLER.md), generated code, erasure and hardware timing. |
-| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the full rejected opening be simulated under the actual auxiliary view with a sufficiently small loss? Review the [A-R2 games](audit/A_R2.md), §§4.2–4.7, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
+| G-02 | [Theorem 1 and online simulation](SECURITY_PROOF.md) | **Phase A question 1, R2-02.** Can the [statistical lemma](audit/A_R2_STATISTICAL.md) cover [both A-R2 comparisons](audit/A_R2.md) in the actual auxiliary view? Review §§4.2–4.8, setup selection, finite simulation, underlying reductions, legacy losses and ROM/QROM boundaries. |
 | G-03 | [Two controls and 12 cases](audit/G03_ESTIMATES.md) cleared for Phase A | **Open question. How much preprocessing can be shared across multiple targets using the same A on one path?** Assess other paths with their derived ρ separately. No security credit for sequential +1 or +1.585 bits. Review table differences, conditioning, aggregate proxy and forgery assumptions. |
 | G-04 | `sign.go` reserves and consumes before returning Round 2 | **Library review passed.** Review [G04 cases](audit/BATCH3_TEST_PLAN.md) and actual commits in fuzz tests. Durable restart evidence remains with the host. |
 | G-05 | `guard.go` monotonic tokens, atomic checks and expiry. `sign.go` conditional release and cleanup diagnostics | **Library review passed.** See [migration](../CHANGELOG.md) for host transaction and admission requirements. Rollback resistance and outbound fencing require G-08. |
@@ -39,7 +39,7 @@ G-07 additionally requires `nu` in both `KeyParameterHash` and `SignParameterHas
 ## 4. Review sequence and scope
 
 1. **Internal Phase B candidate.** Prepare the proof, implementation, test and hardware evidence in §7. Identify a reproducible candidate by commit and manifest, list every remaining assumption and keep the package untagged. The candidate is internal work in progress.
-2. **First external engagement, Phase A only.** Request review of the design, assumptions, proof obligations and their correspondence to the implementation. Supply code and test records as supporting evidence. Prioritize [A-R2](audit/A_R2.md), the scope of the Default energy condition, and the matrix and finite-sampling arguments. Record written findings and their disposition.
+2. **First external engagement, Phase A only.** Request review of the design, assumptions, proof obligations and their correspondence to the implementation. Supply code and test records as supporting evidence. Prioritize [A-R2 statistical bounds](audit/A_R2_STATISTICAL.md), the scope of the Default energy condition, and the matrix and finite-sampling arguments. Record written findings and their disposition.
 3. **Early review trigger.** If completion would require adopting a new critical assumption or changing the protocol, bring the affected question to Phase A before further dependent validation. Drafting a candidate assumption does not adopt it.
 4. **After Phase A.** Address findings and rerun affected checks. Decide the scope of formal Phase B implementation review and the final freeze separately. Phase A alone grants no release approval.
 
@@ -62,7 +62,7 @@ GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -run=NONE -bench=. -benchtime=
 
 Implemented native fuzz targets in `fuzz_test.go`: `FuzzUnmarshalKeyShare`, `FuzzUnmarshalExtendedRecoveryKey`, `FuzzDecodeRound3Payload`, `FuzzDKGAndDeriveStateMachine`, and `FuzzSignStateMachine`. Invoke each target separately with a bounded `go test -run='^$' -fuzz='^TargetName$' -fuzztime=5s -parallel=1 .` inside the isolated environment. Parser round trips run only on accepted canonical input; state-machine fuzzing verifies failure-state invariants (aborted/done state, lease release, and zeroized original backing buffers).
 
-[Replay instructions](../scripts/audit/README.md) cover G-03 evidence, G-02 numerical bounds, A-R2 review inputs and G-01 coordinate and mask timings. Full signing is outside these timings.
+[Replay instructions](../scripts/audit/README.md) cover G-03 evidence, G-02 numerical bounds, A-R2 review inputs and statistical bounds and G-01 coordinate and mask timings. Full signing is outside these timings.
 
 ## 6. Execution status
 
@@ -83,7 +83,7 @@ Stage 1 batch 3 started at `4154e3e` on `audit-prep`. Stage 2 uses the reviewed 
 | G-08 Host contracts | Documented, integration evidence pending | Authenticated transport, outbound lease enforcement, AEAD, rollback protection and alerts |
 | G-03 Lattice modeling | [Review found no blocker](audit/G03_ESTIMATES.md) | Phase A review of same-matrix targets, controls, aggregate proxy and conditional bounds |
 | G-01 V-01 fixed-point sampler | [v5 arithmetic reviewed, Windows diagnostics recorded](audit/G01_SAMPLER.md) | Validate on bare-metal x86-64 and physical ARM64 |
-| G-02 Full security reduction | [Theorem 1 reviewed internally, average cap bound pending review](SECURITY_PROOF.md) | [A-R2 candidate](audit/A_R2.md) pending review. R2-02, matrix selection, underlying reduction and history remain open. |
+| G-02 Full security reduction | [Theorem 1 reviewed internally, average cap bound awaits expert confirmation](SECURITY_PROOF.md) | [Conditional A-R2 statistical lemma](audit/A_R2_STATISTICAL.md) pending independent review. R2-02, matrix selection, underlying reduction and history remain open. |
 | G-10 Final audit freeze | Pending | Prepare the untagged §7 candidate. Decide final freeze separately. |
 
 Batch 3 delivers the [review record](audit/BATCH3_REVIEW.md), [design](audit/STAGE1_BATCH3.md), [acceptance plan](audit/BATCH3_TEST_PLAN.md) and [legacy public vectors](audit/LEGACY_V1_VECTORS.json). Review of `4154e3e..7a79762` cleared the G-04 budget and G-07 signing context for stage 2. [CI 48929613919](https://github.com/C18519898242/threshold-mldsa/actions/runs/48929613919) passed on `7a79762`. That commit left Go behavior unchanged. CI did not execute the proposed batch 3 cases.
@@ -116,9 +116,11 @@ Stage 1 batch 2 (`G-06`, `G-09`, `G-11`) is **implemented and awaiting auditor s
 
 `1084364` passed [CI 49055300441](https://github.com/C18519898242/threshold-mldsa/actions/runs/49055300441). Project review accepted the structure of §§4.2–4.4 and the signed-measure identity in §4.5. The matrix expectation in §4.3 and finite sampling constants in §4.6 still need independent review. [Section 4.5](SECURITY_PROOF.md) now shows why the unconditional image gap alone leaves an additive cap term and distinguishes this probability bound from G-03 work estimates.
 
-`0e9a3ff` passed [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006). [G-02 §4.7](SECURITY_PROOF.md) gives a challenge tail bound and [average cap replay](../scripts/audit/average_cap.py). Under exact spectral compliance, coefficient bounds and the classical ROM, the single-path cap costs for 44, 65Default and 65ExportCompat are below $2^{-190}$, $2^{-181}$ and $2^{-213}$. Default reaches $2^{-206}$ under energy condition (E). Using fresh Mode A setup to justify (E) requires accounting for candidate selection and conditioning. Independent review and the R2-02 distinguishing advantage remain open.
+`0e9a3ff` passed [CI 49070384006](https://github.com/C18519898242/threshold-mldsa/actions/runs/49070384006). [G-02 §4.7](SECURITY_PROOF.md) gives a challenge tail bound and [average cap replay](../scripts/audit/average_cap.py). Under exact spectral compliance, coefficient bounds and the classical ROM, the single-path cap costs for 44, 65Default and 65ExportCompat are below $2^{-190}$, $2^{-181}$ and $2^{-213}$. Default reaches $2^{-206}$ under energy condition (E). Using fresh Mode A setup to justify (E) requires accounting for candidate selection and conditioning. This cap bound addresses only the geometric loss.
 
-`0c5bab8` passed [CI 49077263197](https://github.com/C18519898242/threshold-mldsa/actions/runs/49077263197). The [A-R2 review draft](audit/A_R2.md) defines the outer and inner comparisons for three profiles and relates them to the G-02 additive bound. No new assumption has been adopted or concrete advantage established.
+`0c5bab8` passed [CI 49077263197](https://github.com/C18519898242/threshold-mldsa/actions/runs/49077263197). The [A-R2 review draft](audit/A_R2.md) defines the outer and inner comparisons for three profiles and relates them to the G-02 additive bound. That commit only defined the comparison target.
+
+`0750aa5` passed [CI 49079129491](https://github.com/C18519898242/threshold-mldsa/actions/runs/49079129491). Project review reproduced §4.7 and checked the A-R2 games. Ask Phase A to confirm the covariance condition of Chen–Dafnis–Paouris Theorem 1(i) and its use in §4.7.1. The [§4.8 replay](../scripts/audit/a_r2_statistical.py) covers six cases. Prioritize the joint support sum, rounding and the game transition after seed selection.
 
 ## 7. Freeze checklist
 
